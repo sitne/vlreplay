@@ -53,10 +53,12 @@ func (f *fakeRunner) recorded() []fakeCall {
 }
 
 // successRunner makes the fake yt-dlp leave a source file and the fake ffmpeg
-// write frames, so the pipeline runs end to end.
+// write frames, so the pipeline runs end to end. The start probe answers with
+// the requested position (a zero container timestamp), so the copy strategy sees
+// a cut that landed where it was asked to.
 func successRunner(t *testing.T, frames, frameSize int) *fakeRunner {
 	t.Helper()
-	return &fakeRunner{fn: func(_ context.Context, call fakeCall, stdout, _ io.Writer) error {
+	return &fakeRunner{fn: func(_ context.Context, call fakeCall, stdout, stderr io.Writer) error {
 		switch call.exe {
 		case fakeTools.YTDLP:
 			out := argValue(t, call.args, "-o")
@@ -67,12 +69,30 @@ func successRunner(t *testing.T, frames, frameSize int) *fakeRunner {
 			fmt.Fprintln(stdout, "[download]  50.0% of 10.00MiB at 1.00MiB/s ETA 00:05")
 			fmt.Fprintln(stdout, "[download] 100.0% of 10.00MiB in 00:05")
 		case fakeTools.FFmpeg:
+			if isProbeArgs(call.args) {
+				fmt.Fprintln(stderr, "  demuxer -> ist_index:0:0 type:video pkt_pts:0 pkt_pts_time:0.000000")
+				return nil
+			}
 			writeFrames(t, call.args[len(call.args)-1], frames, frameSize)
 			fmt.Fprintln(stdout, "out_time_us=30000000")
 			fmt.Fprintln(stdout, "progress=end")
 		}
 		return nil
 	}}
+}
+
+// isProbeArgs reports whether the fake ffmpeg was asked for the start probe
+// rather than for the frame sampling.
+func isProbeArgs(args []string) bool {
+	return hasArg(args, "-debug_ts")
+}
+
+// probeAnswer makes the fake ffmpeg report a container timestamp of seconds for
+// the start probe.
+func probeAnswer(seconds float64) func(w io.Writer) {
+	return func(w io.Writer) {
+		fmt.Fprintf(w, "  demuxer -> ist_index:0:0 type:video pkt_pts:0 pkt_pts_time:%f\n", seconds)
+	}
 }
 
 func testOptions(outDir string) ExtractOptions {
@@ -166,6 +186,7 @@ func (p *progressLog) snapshot() []progressEvent {
 func TestExtractFramesBuildsTheCommands(t *testing.T) {
 	outDir := t.TempDir()
 	opts := testOptions(outDir)
+	opts.Encoder = EncoderCPU
 	run := successRunner(t, 3, 10)
 	opts.runner = run
 	var progress progressLog
@@ -237,9 +258,13 @@ func TestExtractFramesBuildsTheCommands(t *testing.T) {
 		t.Errorf("output pattern = %q, want %q", got, filepath.Join(outDir, "frame_%06d.jpg"))
 	}
 
-	// The result counts exactly what is on disk, in order.
+	// The result counts exactly what is on disk, in order, and names the
+	// strategy that produced it.
 	if res.Dir != outDir || res.Frames != 3 || res.Bytes != 30 {
 		t.Fatalf("unexpected result: %+v", res)
+	}
+	if res.Encoder != EncoderCPU || res.ActualStartSec != 60 {
+		t.Errorf("a cpu run must report encoder=cpu and the requested start, got %+v", res)
 	}
 	if len(res.Files) != 3 || filepath.Base(res.Files[0]) != "frame_000001.jpg" {
 		t.Fatalf("unexpected frames: %v", res.Files)
@@ -299,12 +324,25 @@ func TestExtractFramesNormalizesFPS(t *testing.T) {
 			if _, err := ExtractFrames(context.Background(), opts); err != nil {
 				t.Fatalf("ExtractFrames: %v", err)
 			}
-			calls := run.recorded()
-			if got := argValue(t, calls[1].args, "-vf"); got != tc.want {
+			if got := argValue(t, lastConvertArgs(t, run), "-vf"); got != tc.want {
 				t.Errorf("fps %v produced %q, want %q", tc.fps, got, tc.want)
 			}
 		})
 	}
+}
+
+// lastConvertArgs returns the arguments of the frame-sampling ffmpeg call: an
+// extraction may run the start probe, the sampler never takes -progress.
+func lastConvertArgs(t *testing.T, run *fakeRunner) []string {
+	t.Helper()
+	for i := len(run.recorded()) - 1; i >= 0; i-- {
+		call := run.recorded()[i]
+		if call.exe == fakeTools.FFmpeg && hasArg(call.args, "-progress") {
+			return call.args
+		}
+	}
+	t.Fatalf("no frame-sampling ffmpeg call in %+v", run.recorded())
+	return nil
 }
 
 func TestExtractFramesFormatsPNG(t *testing.T) {
@@ -318,12 +356,12 @@ func TestExtractFramesFormatsPNG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractFrames: %v", err)
 	}
-	calls := run.recorded()
-	if got := calls[1].args[len(calls[1].args)-1]; got != filepath.Join(outDir, "frame_%06d.png") {
+	convertArgs := lastConvertArgs(t, run)
+	if got := convertArgs[len(convertArgs)-1]; got != filepath.Join(outDir, "frame_%06d.png") {
 		t.Errorf("output pattern = %q, want frame_%%06d.png", got)
 	}
-	if hasArg(calls[1].args, "-q:v") {
-		t.Errorf("-q:v is a JPEG option and must not be passed for PNG: %v", calls[1].args)
+	if hasArg(convertArgs, "-q:v") {
+		t.Errorf("-q:v is a JPEG option and must not be passed for PNG: %v", convertArgs)
 	}
 	if res.Frames != 1 || filepath.Ext(res.Files[0]) != ".png" {
 		t.Errorf("unexpected result: %+v", res)
@@ -560,12 +598,16 @@ func TestExtractFramesWarnsAboutALongBudget(t *testing.T) {
 // produce.
 func budgetRunner(t *testing.T, duration float64) *fakeRunner {
 	t.Helper()
-	return &fakeRunner{fn: func(_ context.Context, call fakeCall, _ io.Writer, _ io.Writer) error {
+	return &fakeRunner{fn: func(_ context.Context, call fakeCall, _ io.Writer, stderr io.Writer) error {
 		switch call.exe {
 		case fakeTools.YTDLP:
 			out := argValue(t, call.args, "-o")
 			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("fake section bytes"), 0o644)
 		case fakeTools.FFmpeg:
+			if isProbeArgs(call.args) {
+				probeAnswer(0)(stderr)
+				return nil
+			}
 			raw := strings.TrimPrefix(argValue(t, call.args, "-vf"), "fps=")
 			fps, err := strconv.ParseFloat(raw, 64)
 			if err != nil {
@@ -852,6 +894,10 @@ func TestExtractFramesCapturesFullToolStderr(t *testing.T) {
 			fmt.Fprintln(stderr, "yt-dlp warning one")
 			fmt.Fprintln(stderr, "yt-dlp warning two")
 		case fakeTools.FFmpeg:
+			if isProbeArgs(call.args) {
+				probeAnswer(0)(stderr)
+				return nil
+			}
 			writeFrames(t, call.args[len(call.args)-1], 2, 4)
 			fmt.Fprintln(stdout, "out_time_us=1000000")
 			fmt.Fprintln(stderr, "ffmpeg error one")
@@ -866,12 +912,13 @@ func TestExtractFramesCapturesFullToolStderr(t *testing.T) {
 	if res.Frames != 2 {
 		t.Fatalf("frames = %d, want 2", res.Frames)
 	}
-	if counter != 2 {
-		t.Fatalf("runner calls = %d, want 2", counter)
+	if counter != 3 {
+		t.Fatalf("runner calls = %d, want 3 (yt-dlp, start probe, sampler)", counter)
 	}
 	text := diag.String()
 	for _, want := range []string{
 		"--- yt-dlp stderr ---\nyt-dlp warning one\nyt-dlp warning two",
+		"--- ffmpeg start probe stderr ---",
 		"--- ffmpeg stderr ---\nffmpeg error one",
 	} {
 		if !strings.Contains(text, want) {
@@ -908,6 +955,10 @@ func TestExtractFramesCleansUpOnConvertFailure(t *testing.T) {
 		if call.exe == fakeTools.YTDLP {
 			out := argValue(t, call.args, "-o")
 			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		if isProbeArgs(call.args) {
+			probeAnswer(0)(stderr)
+			return nil
 		}
 		// ffmpeg wrote two frames before it gave up.
 		writeFrames(t, call.args[len(call.args)-1], 2, 4)
@@ -972,10 +1023,14 @@ func TestExtractFramesEnforcesFrameLimit(t *testing.T) {
 	outDir := t.TempDir()
 	opts := testOptions(outDir)
 	opts.StartSec, opts.EndSec, opts.FPS = 0, 1200, 1
-	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, _ io.Writer) error {
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, stderr io.Writer) error {
 		if call.exe == fakeTools.YTDLP {
 			out := argValue(t, call.args, "-o")
 			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		if isProbeArgs(call.args) {
+			probeAnswer(0)(stderr)
+			return nil
 		}
 		// More frames than the budget allows, as a runaway filter would.
 		writeFrames(t, call.args[len(call.args)-1], MaxFrames+1, 1)
@@ -992,10 +1047,14 @@ func TestExtractFramesEnforcesFrameLimit(t *testing.T) {
 func TestExtractFramesEnforcesByteLimit(t *testing.T) {
 	outDir := t.TempDir()
 	opts := testOptions(outDir)
-	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, _ io.Writer) error {
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, stderr io.Writer) error {
 		if call.exe == fakeTools.YTDLP {
 			out := argValue(t, call.args, "-o")
 			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		if isProbeArgs(call.args) {
+			probeAnswer(0)(stderr)
+			return nil
 		}
 		pattern := call.args[len(call.args)-1]
 		writeFrames(t, pattern, 1, 4)

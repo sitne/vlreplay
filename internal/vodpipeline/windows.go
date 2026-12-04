@@ -262,7 +262,7 @@ func (p *frameProvider) openWindow(ctx context.Context, w frameWindow, total int
 	// budget; record them even when Warn was not read here.
 	c.warnings.addAll(result.Warnings)
 	c.progress.report(StageExtract, (w.index+1)*100/total, 100)
-	return vodanalyze.NewFileSource(result.Files, fps), fps, cleanup, nil
+	return frameSourceFor(result, w.startSec, fps), fps, cleanup, nil
 }
 
 // extractWindow runs one window's extraction, either through the test seam or

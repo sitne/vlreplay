@@ -7,6 +7,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/vod"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
@@ -421,4 +422,60 @@ func TestRunUsesTheMaximumWindowEffectiveFPS(t *testing.T) {
 		t.Fatal("rounds = 0, want at least one")
 	}
 	loadBundle(t, result.BundleDir, testMetadata())
+}
+
+// TestRunDoesNotExtractWindowsAfterTheStop covers the window that confirms the
+// end of the match while its alignment fails: the stop is known before the next
+// window, so the pipeline must not spend another extraction on the post-match
+// range.
+func TestRunDoesNotExtractWindowsAfterTheStop(t *testing.T) {
+	hud := scoreHUD(append(scoreList(rounds.RegulationWinScore), [][2]int{{13, 0}, {13, 0}}...))
+	for len(hud) < 225 {
+		hud = append(hud, good("0:00", "13", "0"))
+	}
+	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+	opts.Source = nil
+	opts.FPS = 2
+	opts.MaxWindowSeconds = 10
+
+	var spans [][2]float64
+	opts.extractFrames = func(_ context.Context, startSec, endSec float64, _ string) (*vod.Result, error) {
+		spans = append(spans, [2]float64{startSec, endSec})
+		frames := writeTestFrames(t, int(math.Ceil((endSec-startSec)*2)))
+		return &vod.Result{Files: frames, Frames: len(frames), EffectiveFPS: 2, ActualStartSec: startSec}, nil
+	}
+	// scoreHUD confirms 13-0 in window 9 of the 10 s windows.
+	const stopWindow = 9
+	opts.analyze = func(ctx context.Context, analyzeOptions vodanalyze.Options, window frameWindow) (*vodanalyze.Analysis, error) {
+		analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+		err := analyzeOptions.Source.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
+			agents := make([]vodanalyze.TrackedAgent, 0, len(testCandidates()))
+			for i, candidate := range testCandidates() {
+				agents = append(agents, vodanalyze.TrackedAgent{
+					ID: fmt.Sprintf("a%d", i+1), Role: candidate.Role, Agent: candidate.Agent,
+					X: 0.1 + float64(i)*0.08, Y: 0.5, Score: 0.9,
+				})
+			}
+			analysis.Frames = append(analysis.Frames, vodanalyze.Frame{TMs: frame.TMs, Agents: agents})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if window.index == stopWindow {
+			return nil, fmt.Errorf("scripted alignment failure: %w", vodanalyze.ErrAlignment)
+		}
+		return analysis, nil
+	}
+
+	result, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.StopReason != rounds.StopReasonScore {
+		t.Errorf("StopReason = %q, want %q", result.StopReason, rounds.StopReasonScore)
+	}
+	if got, want := len(spans), stopWindow+1; got != want {
+		t.Errorf("extractions = %d (%v), want %d: the windows after the stop must not be extracted", got, spans, want)
+	}
 }

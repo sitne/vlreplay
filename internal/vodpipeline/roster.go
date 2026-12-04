@@ -12,9 +12,9 @@ package vodpipeline
 // already holds the same ten players and the bound below has nothing to change.
 // When a player was not joined (a label disagreement, or a boundary position
 // outside the identity gate), the merged roster is larger than ten, and the
-// bound chooses again: the five-plus-five players covering the most of the
-// whole range are kept and the observations of the rest are remapped onto the
-// nearest kept same-role player instead of being dropped.
+// bound chooses again: the ten players covering the most of both halves are
+// kept and the observations of the rest are remapped onto the nearest kept
+// player. A per-side cap would drop half of a roster split by the swap.
 //
 // The agent labels are repaired once after that selection, because an impossible
 // line-up (two players of one side with the same agent) is only visible on the
@@ -30,12 +30,12 @@ import (
 // selection left duplicated. It runs on the merged timeline because a player's
 // coverage is the sum over every window, and the label repair runs once because
 // it consumes an unused template per reassignment.
-func finalizeMergedRoster(analysis *vodanalyze.Analysis, merged bool) {
+func finalizeMergedRoster(analysis *vodanalyze.Analysis, merged bool, halfStartMs int64) {
 	if !merged || analysis == nil || len(analysis.Frames) == 0 {
 		return
 	}
 	profiles := analysis.Profiles
-	frames, stats := vodanalyze.TrimRoster(analysis.Frames, vodanalyze.DefaultMaxRoster, analysis.FPS)
+	frames, stats := vodanalyze.TrimMergedRoster(analysis.Frames, vodanalyze.DefaultMaxRoster, analysis.FPS, halfStartMs)
 	analysis.Frames = frames
 	if warnings := vodanalyze.RebalanceLabels(analysis.Frames, profiles); len(warnings) > 0 {
 		analysis.Warnings = append(analysis.Warnings, warnings...)
@@ -45,7 +45,7 @@ func finalizeMergedRoster(analysis *vodanalyze.Analysis, merged bool) {
 	}
 	analysis.RosterStats = &stats
 	analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
-		"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept same-role player; dropped %d observations with no kept player within the remap gate",
+		"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept player; dropped %d observations with no kept player within the remap gate",
 		stats.KeptPlayers, stats.TrackIDs, stats.RemappedObservations, stats.DroppedObservations))
 }
 

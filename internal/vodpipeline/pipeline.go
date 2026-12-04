@@ -282,6 +282,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	var alignErr error
 	minWindowFPS, maxWindowFPS := 0.0, 0.0
 	for _, window := range windows {
+		if sampler.gameEnded() {
+			break
+		}
 		cfg.progress.report(StageWindow, window.index, len(windows))
 		source, fps, release, err := provider.openWindow(ctx, window, len(windows))
 		if err != nil {
@@ -369,7 +372,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, fmt.Errorf("%w: %d HUD observations over %d frames", ErrNoRounds, len(sampler.observations), len(analysis.Frames))
 	}
 	cfg.progress.report(StageRounds, 1, 1)
-	finalizeMergedRoster(analysis, len(parts) > 1)
+	halfStartMs, haveHalf := rounds.HalftimeStartMs(estimated)
+	if !haveHalf {
+		halfStartMs = -1
+	}
+	finalizeMergedRoster(analysis, len(parts) > 1, halfStartMs)
 
 	cfg.progress.report(StageWrite, 0, 1)
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{

@@ -7,6 +7,7 @@ import (
 
 	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
 
@@ -248,6 +249,113 @@ func TestMergeWindowAnalysesUnifiesDifferentAgentLabels(t *testing.T) {
 	}
 }
 
+// TestMergeWindowAnalysesUnifiesAcrossTheHalfTimeSideSwap covers the measured
+// bug: the marker role is the side the player is on now, so every player's role
+// flips at the half. Requiring the role to agree left one cluster per half and
+// pushed real players out of the ten-player bound.
+func TestMergeWindowAnalysesUnifiesAcrossTheHalfTimeSideSwap(t *testing.T) {
+	parts := identityParts([][]string{
+		identityIDs("a"),
+		identityIDs("b"),
+		identityIDs("c"),
+	})
+	// The second window starts after the half: every marker now shows the
+	// other side, exactly as the broadcast does.
+	for w := 1; w < len(parts); w++ {
+		for fi := range parts[w].analysis.Frames {
+			for ai := range parts[w].analysis.Frames[fi].Agents {
+				parts[w].analysis.Frames[fi].Agents[ai].Role = flipRole(identityAgents[ai].role)
+			}
+		}
+	}
+	merged := mergeWindowAnalyses(parts, 0)
+	if merged == nil {
+		t.Fatal("mergeWindowAnalyses returned nil")
+	}
+
+	observed := make(map[string]int)
+	for _, frame := range merged.Frames {
+		if len(frame.Agents) != len(identityAgents) {
+			t.Fatalf("frame %d has %d agents, want %d", frame.TMs, len(frame.Agents), len(identityAgents))
+		}
+		for _, agent := range frame.Agents {
+			observed[agent.ID]++
+		}
+	}
+	if len(observed) != len(identityAgents) {
+		t.Fatalf("merged analysis has %d track IDs (%v), want one per player across the swap", len(observed), observed)
+	}
+	for p := 0; p < len(identityAgents); p++ {
+		rep := fmt.Sprintf("a%d", p+1)
+		if got, want := observed[rep], 3*20; got != want {
+			t.Errorf("representative %q covers %d observations, want %d", rep, got, want)
+		}
+	}
+}
+
+// flipRole returns the other side's marker role.
+func flipRole(role string) string {
+	if role == minimap.RoleDefense {
+		return minimap.RoleAttack
+	}
+	return minimap.RoleDefense
+}
+
+// TestUnifyWindowTracksKeepsTheSameAgentApartAcrossTheMap is the distance gate
+// under the role rule: the same agent can be on both teams, so an agent match
+// alone must not join a track standing across the minimap from the boundary.
+func TestUnifyWindowTracksKeepsTheSameAgentApartAcrossTheMap(t *testing.T) {
+	type track struct {
+		id   string
+		x, y float64
+	}
+	part := func(index int, role string, tracks []track) windowAnalysis {
+		start := float64(index) * 10
+		analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+		for f := 0; f < 20; f++ {
+			frame := vodanalyze.Frame{TMs: int64(f) * 500}
+			for _, tr := range tracks {
+				frame.Agents = append(frame.Agents, vodanalyze.TrackedAgent{
+					ID: tr.id, Role: role, Agent: "jett",
+					X: tr.x, Y: tr.y, Score: 0.9,
+				})
+			}
+			analysis.Frames = append(analysis.Frames, frame)
+		}
+		return windowAnalysis{
+			window:   frameWindow{index: index, startSec: start, endSec: start + 10},
+			analysis: analysis,
+		}
+	}
+	parts := []windowAnalysis{
+		part(0, minimap.RoleAttack, []track{{"a1", 0.2, 0.5}}),
+		part(1, minimap.RoleDefense, []track{
+			{"b1", 0.2, 0.5},
+			{"b2", 0.8, 0.5},
+		}),
+	}
+
+	merged := mergeWindowAnalyses(parts, 0)
+	seen := make(map[string]bool)
+	for i, frame := range merged.Frames {
+		for _, agent := range frame.Agents {
+			seen[agent.ID] = true
+			if i < 20 {
+				continue
+			}
+			if agent.X == 0.2 && agent.ID != "a1" {
+				t.Errorf("boundary track at the shared position = %q, want the continuation a1", agent.ID)
+			}
+			if agent.X == 0.8 && agent.ID == "a1" {
+				t.Error("the far same-agent track joined a1; the distance gate must decide")
+			}
+		}
+	}
+	if len(seen) != 2 || !seen["a1"] || !seen["b2"] {
+		t.Fatalf("track IDs = %v, want a1 plus the far track b2", seen)
+	}
+}
+
 // TestClusterWindowTracksAdoptsTheWindowMajorityAgent pins the label vote: a
 // window's label is one vote, the cluster follows the majority, and a tie keeps
 // the label it already had, so the merge never depends on window order.
@@ -354,6 +462,68 @@ func TestRunWithWindowsWritesTenPlayerBundle(t *testing.T) {
 		if got := loaded.Players[slot].Slot; got != slot {
 			t.Errorf("player %d slot = %d, want %d", slot, got, slot)
 		}
+	}
+}
+
+// TestRunWritesTenPlayersAcrossTheHalfTimeSideSwap is the measured bug's end to
+// end target: the marker roles flip at the half and every window restarts its
+// track IDs, yet the merged bundle must still hold ten players whose start teams
+// come from the first half.
+func TestRunWritesTenPlayersAcrossTheHalfTimeSideSwap(t *testing.T) {
+	hud := scoreHUD(closeMapScores())
+	base := testCandidates()
+	// Twelve score rounds of scoreHUD take 7 s each after the 1.5 s pre-round,
+	// so the side swap starts at frame 171 of the 2 FPS clock.
+	const swapFrame = 171
+	perFrame := make([][]minimap.Candidate, len(hud))
+	for i := range perFrame {
+		window := i / 40 // MaxWindowSeconds 20 s at 2 FPS.
+		candidates := rotatedCandidates(base, window*3)
+		if i >= swapFrame {
+			for j := range candidates {
+				candidates[j].Role = flipRole(candidates[j].Role)
+			}
+		}
+		perFrame[i] = candidates
+	}
+
+	opts := testOptions(t, hud, &scriptedDetector{perFrame: perFrame})
+	opts.MaxWindowSeconds = 20
+	var parts []windowAnalysis
+	opts.analyze = func(ctx context.Context, analyzeOptions vodanalyze.Options, window frameWindow) (*vodanalyze.Analysis, error) {
+		analysis, err := vodanalyze.Analyze(ctx, analyzeOptions)
+		if err == nil {
+			parts = append(parts, windowAnalysis{window: window, analysis: analysis})
+		}
+		return analysis, err
+	}
+	result, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.Players != 10 {
+		t.Errorf("Players = %d, want 10", result.Players)
+	}
+	if got := len(rosterIDs(mergeWindowAnalyses(parts, 0).Frames)); got != 10 {
+		t.Errorf("merged analysis holds %d track IDs, want one per player across the swap", got)
+	}
+	if half, ok := rounds.HalftimeStartMs(result.Rounds); !ok || half <= 0 {
+		t.Fatalf("the fixture produced no half-time boundary (half=%d ok=%v, rounds=%d)", half, ok, len(result.Rounds))
+	}
+
+	loaded := loadBundle(t, result.BundleDir, testMetadata())
+	if warnings := replay.Validate(loaded); len(warnings) != 0 {
+		t.Errorf("replay.Validate rejected the side-swap bundle: %v", warnings)
+	}
+	if len(loaded.Players) != 10 {
+		t.Fatalf("loaded players = %d, want 10", len(loaded.Players))
+	}
+	startTeams := map[string]int{}
+	for _, player := range loaded.Players {
+		startTeams[player.StartTeam]++
+	}
+	if startTeams["attacker"] != 5 || startTeams["defender"] != 5 {
+		t.Errorf("start team split = %v, want five attackers and five defenders", startTeams)
 	}
 }
 

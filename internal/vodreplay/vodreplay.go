@@ -168,7 +168,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 
 	warnings := &warningList{}
-	players, tracks := buildRoster(analysis, meta, warnings)
+	players, tracks := buildRoster(analysis, meta, warnings, startTeamCutoffMs(roundInput))
 	if len(players) == 0 {
 		return nil, ErrNoPlayers
 	}
@@ -257,18 +257,18 @@ type agentVote struct {
 // partially occluded marker, or one wrong template match. Each track gets the
 // label it carries in most of its frames, with the summed score only breaking a
 // tie, so one confident misread cannot rename a player. The start team is voted
-// the same way; taking it from the first observation put a track on the wrong
-// side for the whole bundle after a single misread ring. A roster in which two
-// players of one side still carry the same agent is reported as a warning and
-// the duplicates are marked in their display names ("Chamber (2)"): a VALORANT
-// team picks an agent at most once, and the suffix shows the ambiguity instead
-// of inventing a different agent.
-func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList) ([]replay.Player, [][]trackPoint) {
+// only over the first half, because the role is the current side. A roster in
+// which two players of one side still carry the same agent is reported as a
+// warning and the duplicates are marked in their display names ("Chamber (2)"):
+// a VALORANT team picks an agent at most once, and the suffix shows the
+// ambiguity instead of inventing a different agent.
+func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList, halfStartMs int64) ([]replay.Player, [][]trackPoint) {
 	slotOf := make(map[string]int)
 	players := make([]replay.Player, 0, 10)
 	tracks := make([][]trackPoint, 0, 10)
 	votes := make([]map[string]*agentVote, 0, 10)
-	roles := make([]map[string]int, 0, 10)
+	firstHalfRoles := make([]map[string]int, 0, 10)
+	secondHalfRoles := make([]map[string]int, 0, 10)
 
 	for _, frame := range analysis.Frames {
 		for _, agent := range frame.Agents {
@@ -283,7 +283,8 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 				players = append(players, replay.Player{Subject: id, Slot: slot})
 				tracks = append(tracks, nil)
 				votes = append(votes, nil)
-				roles = append(roles, nil)
+				firstHalfRoles = append(firstHalfRoles, nil)
+				secondHalfRoles = append(secondHalfRoles, nil)
 			}
 			if slug := strings.TrimSpace(agent.Agent); slug != "" {
 				if votes[slot] == nil {
@@ -300,10 +301,17 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 				}
 			}
 			if role := strings.TrimSpace(agent.Role); role != "" {
-				if roles[slot] == nil {
-					roles[slot] = make(map[string]int, 2)
+				if frame.TMs < halfStartMs {
+					if firstHalfRoles[slot] == nil {
+						firstHalfRoles[slot] = make(map[string]int, 2)
+					}
+					firstHalfRoles[slot][role]++
+				} else {
+					if secondHalfRoles[slot] == nil {
+						secondHalfRoles[slot] = make(map[string]int, 2)
+					}
+					secondHalfRoles[slot][role]++
 				}
-				roles[slot][role]++
 			}
 			if !isFinite(agent.X) || !isFinite(agent.Y) {
 				continue
@@ -314,7 +322,10 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 
 	for i := range players {
 		players[i].DeveloperName = mostVotedAgent(votes[i])
-		players[i].StartTeam = startTeamOf(mostVotedRole(roles[i]))
+		players[i].StartTeam = startTeamOf(mostVotedRole(firstHalfRoles[i]))
+		if players[i].StartTeam == "" && halfStartMs < math.MaxInt64 {
+			players[i].StartTeam = oppositeStartTeam(startTeamOf(mostVotedRole(secondHalfRoles[i])))
+		}
 		resolvePlayerAgent(&players[i], meta)
 	}
 	disambiguateDuplicateAgents(players, warnings)

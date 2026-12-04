@@ -171,6 +171,7 @@ func (m *Manager) StartVODJob(req StartVODJobRequest) (*IngestJob, error) {
 	m.vodCancels[jobID] = cancel
 	snapshot := cloneJob(job)
 	m.mu.Unlock()
+	m.notifyJobChange()
 
 	go m.runVODJob(ctx, cancel, &vodJob{
 		id:        jobID,
@@ -207,6 +208,7 @@ func (m *Manager) CancelVODJob(jobID string) error {
 	job.Message = "解析をキャンセルしています..."
 	job.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	m.mu.Unlock()
+	m.notifyJobChange()
 
 	if cancel == nil {
 		return errors.New("VOD 解析をキャンセルできませんでした")
@@ -304,9 +306,9 @@ func (m *Manager) applyVODProgress(jobID, stage string, done, total int) {
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	current, ok := m.jobs[jobID]
 	if !ok || current.Status == "completed" || current.Status == "failed" {
+		m.mu.Unlock()
 		return
 	}
 	if progress > current.Progress {
@@ -314,14 +316,16 @@ func (m *Manager) applyVODProgress(jobID, stage string, done, total int) {
 	}
 	current.Message = message
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	m.mu.Unlock()
+	m.notifyJobChange()
 }
 
 // updateVODJob moves a running job to status without lowering its progress.
 func (m *Manager) updateVODJob(jobID, status string, progress float64, message, errText string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	current, ok := m.jobs[jobID]
 	if !ok {
+		m.mu.Unlock()
 		return
 	}
 	current.Status = status
@@ -331,6 +335,8 @@ func (m *Manager) updateVODJob(jobID, status string, progress float64, message, 
 	current.Message = message
 	current.Error = errText
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	m.mu.Unlock()
+	m.notifyJobChange()
 }
 
 // failVODJob ends a job with the classified message the tray shows and the
@@ -363,9 +369,9 @@ func (m *Manager) completeVODJob(jobID string, result *vodpipeline.Result) {
 	message := "解析完了（" + strings.Join(details, "・") + "）"
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	current, ok := m.jobs[jobID]
 	if !ok {
+		m.mu.Unlock()
 		return
 	}
 	current.Status = "completed"
@@ -375,6 +381,8 @@ func (m *Manager) completeVODJob(jobID string, result *vodpipeline.Result) {
 	current.Rounds = len(result.Rounds)
 	current.Warnings = append([]string(nil), result.Warnings...)
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	m.mu.Unlock()
+	m.notifyJobChange()
 }
 
 // commitVODDir swaps the finished staging directory into the library, keeping

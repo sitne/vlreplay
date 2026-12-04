@@ -104,11 +104,11 @@ func TestGetMetadataEmptyReturnsError(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error for empty assets, got metadata %+v", meta)
 	}
-	if !strings.Contains(err.Error(), "no map, agent or weapon") {
+	if !strings.Contains(err.Error(), "ゲームデータ") {
 		t.Fatalf("error %q does not explain the missing metadata", err)
 	}
-	if !strings.Contains(err.Error(), v2tDir) || !strings.Contains(err.Error(), vlrrDir) {
-		t.Fatalf("error %q does not name the searched directories", err)
+	if strings.Contains(err.Error(), "v2t") || strings.Contains(err.Error(), "vlrr") {
+		t.Fatalf("error %q leaks internal tool names", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,6 +102,63 @@ func TestUploadAndParseVRFRunner(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for VRF parse job completion")
+}
+
+func TestStartVRFFileJobZeroCopyAndNotify(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	srcPath := filepath.Join(tmp, "direct_match.vrf")
+	if err := os.WriteFile(srcPath, []byte("direct-vrf-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(config.Paths{
+		VLRRRootDir:    tmp,
+		VLRRReplaysDir: filepath.Join(tmp, "replays"),
+		DataDir:        dataDir,
+	})
+	var gotPath string
+	mgr.vrfRunner = func(vrfPath string, onProgress func(float64, string)) (string, error) {
+		gotPath = vrfPath
+		onProgress(0.5, "parsing")
+		rid, _, _, _ := ComputeVRFReplayID(vrfPath)
+		return rid, nil
+	}
+	var notifyCount atomic.Int32
+	mgr.SetOnJobChange(func() {
+		notifyCount.Add(1)
+	})
+
+	if _, err := mgr.StartVRFFileJob(filepath.Join(tmp, "bad.json")); err == nil {
+		t.Fatal("expected rejection for non-.vrf extension")
+	}
+
+	job, err := mgr.StartVRFFileJob(srcPath)
+	if err != nil {
+		t.Fatalf("StartVRFFileJob failed: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, err := mgr.GetJob(job.JobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur.Status == "completed" {
+			if gotPath != srcPath {
+				t.Fatalf("vrfRunner got %q, want original path %q", gotPath, srcPath)
+			}
+			if _, err := os.Stat(filepath.Join(dataDir, "uploads")); !os.IsNotExist(err) {
+				t.Fatalf("uploads directory should not be created for zero-copy local VRF, stat err=%v", err)
+			}
+			if notifyCount.Load() < 2 {
+				t.Fatalf("expected onJobChange notifications >= 2, got %d", notifyCount.Load())
+			}
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for zero-copy VRF parse job completion")
 }
 
 func TestValidateVLRURL(t *testing.T) {

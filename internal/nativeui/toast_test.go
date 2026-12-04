@@ -339,7 +339,7 @@ func TestToastOnImportResults(t *testing.T) {
 		t.Fatalf("write .vrf fixture: %v", err)
 	}
 	h.dialogPaths = []string{vrfPath}
-	h.app.api.importVRF = func(filename, contentBase64 string) (*ingest.IngestJob, error) {
+	h.app.api.startVRFFile = func(localPath string) (*ingest.IngestJob, error) {
 		return queuedJob("vrf-toast", "vrf"), nil
 	}
 	tt = h.openPicker("取り込み")

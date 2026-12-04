@@ -267,6 +267,20 @@ func (s *ReplayService) StartLocalVRF(vrfKey string) (*ingest.IngestJob, error) 
 	return s.ingest.StartLocalVRFJob(vrfKey)
 }
 
+func (s *ReplayService) StartVRFFile(localPath string) (*ingest.IngestJob, error) {
+	if s.ingest == nil {
+		return nil, errors.New("ingest manager unavailable")
+	}
+	return s.ingest.StartVRFFileJob(localPath)
+}
+
+func (s *ReplayService) SetOnJobChange(fn func()) {
+	if s.ingest == nil {
+		return
+	}
+	s.ingest.SetOnJobChange(fn)
+}
+
 // ImportVRF accepts a base64-encoded .vrf file payload (for desktop drag-and-drop) and queues parsing.
 func (s *ReplayService) ImportVRF(filename string, contentBase64 string) (*ingest.IngestJob, error) {
 	if s.ingest == nil {

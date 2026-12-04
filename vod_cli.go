@@ -64,7 +64,7 @@ const vodUsage = `vlreplay vod — local VOD analysis
 
 Usage:
   vlreplay vod inspect <vlr-url> [--json]
-  vlreplay vod analyze --url <vod-url> --map <name> --start <M:SS|seconds> --end <M:SS|seconds> [--vlr <vlr-url>] [--fps 1-5] [--title <label>] [--out DIR] [--json]
+  vlreplay vod analyze --url <vod-url> --map <name> --start <M:SS|seconds> --end <M:SS|seconds> [--vlr <vlr-url>] [--fps 1-5] [--window <seconds>] [--title <label>] [--out DIR] [--json]
   vlreplay vod help
 
 Commands:
@@ -80,6 +80,8 @@ analyze flags:
   --vlr     VLR.gg match URL whose roster for --map supplies the agents the
             minimap detector looks for
   --fps     Sampling rate, 1-5 (default 2)
+  --window  Longest analysis window in seconds (default 1800); a longer range
+            is split into contiguous windows, 0 analyzes it as one window
   --title   Label shown in the diagnostic log and summary
   --out     Bundle directory (default <DataDir>/replays/<replayId>); an
             existing directory must be empty
@@ -110,7 +112,7 @@ Exit codes: 0 success, 1 fetch/parse failure, 2 usage.
 const vodAnalyzeUsage = `vlreplay vod analyze — analyze a VOD range and write a replay bundle
 
 Usage:
-  vlreplay vod analyze --url <vod-url> --map <name> --start <M:SS|seconds> --end <M:SS|seconds> [--vlr <vlr-url>] [--fps 1-5] [--title <label>] [--out DIR] [--json]
+  vlreplay vod analyze --url <vod-url> --map <name> --start <M:SS|seconds> --end <M:SS|seconds> [--vlr <vlr-url>] [--fps 1-5] [--window <seconds>] [--title <label>] [--out DIR] [--json]
 
 Required:
   --url     YouTube or Twitch VOD URL
@@ -123,6 +125,8 @@ Optional:
             minimap detector looks for. Without it the analysis stops at the
             missing agent list (exit 5).
   --fps     Sampling rate, 1-5 (default 2)
+  --window  Longest analysis window in seconds (default 1800); a longer range
+            is split into contiguous windows, 0 analyzes it as one window
   --title   Label shown in the diagnostic log and summary
   --out     Bundle directory (default <DataDir>/replays/<replayId>); an
             existing directory must be empty
@@ -402,6 +406,7 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	startFlag := fs.String("start", "", "range start (90, 1:30 or 1:02:03)")
 	endFlag := fs.String("end", "", "range end (90, 1:30 or 1:02:03)")
 	fpsFlag := fs.Float64("fps", 0, "sampling rate, 1-5 (default 2)")
+	windowFlag := fs.Float64("window", vodpipeline.DefaultWindowSeconds, "longest analysis window in seconds (0 disables windowing)")
 	titleFlag := fs.String("title", "", "label for the log and summary")
 	outFlag := fs.String("out", "", "bundle directory")
 	vlrFlag := fs.String("vlr", "", "VLR.gg match URL whose roster supplies the detector's agents")
@@ -448,6 +453,10 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	}
 	if fps == 0 {
 		fps = vodDefaultFPS
+	}
+	windowSec := *windowFlag
+	if math.IsNaN(windowSec) || math.IsInf(windowSec, 0) || windowSec < 0 {
+		return vodUsageFailure(deps, jsonOut, "--window must be 0 or a positive number of seconds")
 	}
 
 	outDir, err := normalizeVODOutFlag(*outFlag)
@@ -535,21 +544,22 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	expectedFrames := int(math.Ceil((endSec - startSec) * fps))
 	tracker := newVODStageTracker(deps.stderr, diag, deps.now, expectedFrames)
 	opts := vodpipeline.Options{
-		URL:           vodURL,
-		StartSec:      startSec,
-		EndSec:        endSec,
-		FPS:           fps,
-		MapName:       mapName,
-		DataDir:       paths.DataDir,
-		BundleDir:     stageDir,
-		ReplayID:      replayID,
-		Branch:        "cli",
-		TimestampUTC:  deps.now().UTC().Format(time.RFC3339),
-		Store:         assets.NewStore(paths),
-		AttackAgents:  attackAgents,
-		DefenseAgents: defenseAgents,
-		Progress:      tracker.Observe,
-		ToolStderr:    stderrCapture,
+		URL:              vodURL,
+		StartSec:         startSec,
+		EndSec:           endSec,
+		FPS:              fps,
+		MaxWindowSeconds: windowSec,
+		MapName:          mapName,
+		DataDir:          paths.DataDir,
+		BundleDir:        stageDir,
+		ReplayID:         replayID,
+		Branch:           "cli",
+		TimestampUTC:     deps.now().UTC().Format(time.RFC3339),
+		Store:            assets.NewStore(paths),
+		AttackAgents:     attackAgents,
+		DefenseAgents:    defenseAgents,
+		Progress:         tracker.Observe,
+		ToolStderr:       stderrCapture,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

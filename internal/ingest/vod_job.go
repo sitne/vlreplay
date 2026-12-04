@@ -236,18 +236,19 @@ func (m *Manager) runVODJob(ctx context.Context, cancel context.CancelFunc, j *v
 
 	attackAgents, defenseAgents := vodAgentLists(j.req.Players)
 	opts := vodpipeline.Options{
-		URL:           j.req.VODURL,
-		StartSec:      j.req.StartSec,
-		EndSec:        j.req.EndSec,
-		FPS:           j.req.FPS,
-		MapName:       j.mapName,
-		DataDir:       m.paths.DataDir,
-		BundleDir:     filepath.Join(j.stageDir, "bundle"),
-		ReplayID:      j.replayID,
-		TimestampUTC:  time.Now().UTC().Format(time.RFC3339),
-		Store:         assets.NewStore(m.paths),
-		AttackAgents:  attackAgents,
-		DefenseAgents: defenseAgents,
+		URL:              j.req.VODURL,
+		StartSec:         j.req.StartSec,
+		EndSec:           j.req.EndSec,
+		FPS:              j.req.FPS,
+		MaxWindowSeconds: vodpipeline.DefaultWindowSeconds,
+		MapName:          j.mapName,
+		DataDir:          m.paths.DataDir,
+		BundleDir:        filepath.Join(j.stageDir, "bundle"),
+		ReplayID:         j.replayID,
+		TimestampUTC:     time.Now().UTC().Format(time.RFC3339),
+		Store:            assets.NewStore(m.paths),
+		AttackAgents:     attackAgents,
+		DefenseAgents:    defenseAgents,
 		Progress: func(stage string, done, total int) {
 			m.applyVODProgress(j.id, stage, done, total)
 		},

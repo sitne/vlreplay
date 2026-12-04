@@ -811,7 +811,7 @@ func (a *App) applyVLRMapSelection(res *ingest.VLRInspectResult, idx int, overri
 	if est.EndSec != nil {
 		p.vlrEndTime = ingest.FormatClockSec(*est.EndSec)
 	}
-	hints := make([]string, 0, len(est.Warnings)+1)
+	hints := make([]string, 0, 1)
 	switch est.Source {
 	case ingest.VODRangeNextMap:
 		hints = append(hints, "次マップ開始時刻から自動設定")
@@ -824,8 +824,5 @@ func (a *App) applyVLRMapSelection(res *ingest.VLRInspectResult, idx int, overri
 	case ingest.VODRangeManualNeeded:
 		hints = append(hints, "時刻未指定 (長時間配信なら区間を入力)")
 	}
-	// A range that had to be trimmed to the pipeline's limit is said out loud:
-	// the extraction would otherwise cover less than the user asked for.
-	hints = append(hints, est.Warnings...)
 	p.vlrRangeHint = strings.Join(hints, " / ")
 }

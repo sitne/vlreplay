@@ -415,7 +415,7 @@ func TestRunAppliesTheExtractedFPS(t *testing.T) {
 	opts.FPS = 2
 	opts.EndSec = float64(len(hud))
 	frames := writeTestFrames(t, len(hud))
-	opts.extractFrames = func(context.Context, string) (*vod.Result, error) {
+	opts.extractFrames = func(context.Context, float64, float64, string) (*vod.Result, error) {
 		return &vod.Result{Files: frames, Frames: len(frames), EffectiveFPS: 1}, nil
 	}
 

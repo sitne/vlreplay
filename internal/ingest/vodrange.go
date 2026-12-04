@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/sitne/vlreplay/internal/vod"
 )
 
 // VODRangeSource explains how a VOD time slice was inferred.
@@ -28,10 +26,6 @@ type VODRangeEstimate struct {
 	EndSec       *int
 	Source       string
 	TotalRounds  int
-	// Warnings are recoverable notes about the estimate, such as the end being
-	// clamped to internal/vod's maximum window. They are not errors: the range
-	// is usable, the caller only has to tell the user what was trimmed.
-	Warnings []string
 }
 
 const (
@@ -205,10 +199,10 @@ func PickPreferredVODURL(urls []string) string {
 //   - Otherwise EndSec is estimated from (ScoreA+ScoreB)*160s + 600s so a
 //     7-hour broadcast archive never downloads in full.
 //
-// The inferred window never exceeds vod.MaxRangeSeconds: an end past the cap is
-// trimmed to start + MaxRangeSeconds and the trim is reported in Warnings, so
-// the caller can show it instead of failing the extraction with
-// vod.ErrRangeTooLong.
+// The estimate is not capped at internal/vod's per-extraction limit: a map
+// followed by a long analyst desk can exceed 75 minutes, and internal/vodpipeline
+// analyzes such a range as contiguous windows instead of trimming the end and
+// losing its last rounds.
 func EstimateVLRMapVODRange(maps []VLRMapInfo, targetIdx int, allVodURLs []string, overrideURL string) VODRangeEstimate {
 	if targetIdx < 0 || targetIdx >= len(maps) {
 		return VODRangeEstimate{}
@@ -260,8 +254,7 @@ func EstimateVLRMapVODRange(maps []VLRMapInfo, targetIdx int, allVodURLs []strin
 			}
 		}
 		if bestNext > 0 {
-			end := clampVODRangeEnd(&est, start, bestNext)
-			est.EndSec = &end
+			est.EndSec = &bestNext
 			est.Source = VODRangeNextMap
 			return est
 		}
@@ -271,24 +264,8 @@ func EstimateVLRMapVODRange(maps []VLRMapInfo, targetIdx int, allVodURLs []strin
 	if rounds <= 0 {
 		rounds = vodDefaultRounds
 	}
-	end := clampVODRangeEnd(&est, start, rawStart+rounds*vodSecPerRound+vodEndBufferSec)
+	end := rawStart + rounds*vodSecPerRound + vodEndBufferSec
 	est.EndSec = &end
 	est.Source = VODRangeScoreEstimate
 	return est
-}
-
-// clampVODRangeEnd caps the inferred end at vod.MaxRangeSeconds after start and
-// records why. A broadcast whose maps are further apart than the cap (long
-// analysis desks between maps) has no exact upper bound the extractor accepts,
-// so trimming it to the cap is better than failing the whole run with
-// ErrRangeTooLong — as long as the trim is visible to the caller.
-func clampVODRangeEnd(est *VODRangeEstimate, start, end int) int {
-	limit := start + vod.MaxRangeSeconds
-	if end <= limit {
-		return end
-	}
-	est.Warnings = append(est.Warnings, fmt.Sprintf(
-		"推定区間が上限 %s を超えるため、終了を %s に切り詰めました（推定 %s）",
-		FormatClockSec(vod.MaxRangeSeconds), FormatClockSec(limit), FormatClockSec(end)))
-	return limit
 }

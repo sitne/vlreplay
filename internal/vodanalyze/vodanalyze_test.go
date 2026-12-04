@@ -238,7 +238,7 @@ func TestAnalyzeValidatesOptions(t *testing.T) {
 		{"negative start", func(o *Options) { o.StartSec = -1 }, ErrInvalidRange},
 		{"empty range", func(o *Options) { o.EndSec = o.StartSec }, ErrInvalidRange},
 		{"non-finite end", func(o *Options) { o.EndSec = math.Inf(1) }, ErrInvalidRange},
-		{"range too long", func(o *Options) { o.EndSec = MaxRangeSeconds + 1 }, ErrRangeTooLong},
+		{"range too long", func(o *Options) { o.Source = nil; o.URL = "https://example.com/vod"; o.EndSec = MaxRangeSeconds + 1 }, ErrRangeTooLong},
 		{"missing URL", func(o *Options) { o.Source = nil; o.URL = "" }, ErrMissingURL},
 		{"missing transform", func(o *Options) { o.Transform = minimap.Transform{} }, ErrMissingTransform},
 		{"negative max age", func(o *Options) { o.Tracking.MaxAge = -1 }, ErrInvalidTracking},

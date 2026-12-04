@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +34,7 @@ type execRunner struct{}
 func (execRunner) Run(ctx context.Context, exe string, args []string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	procutil.HideWindow(cmd)
+	cmd.Env = sanitizedChildEnv(os.Environ())
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	// yt-dlp runs its own ffmpeg for the merge/cut; that grandchild can hold
@@ -84,4 +87,57 @@ func scanLines(r io.Reader, fn func(string)) {
 		fn(sc.Text())
 	}
 	_, _ = io.Copy(io.Discard, r)
+}
+
+func sanitizedChildEnv(base []string) []string {
+	return sanitizedChildEnvWithStat(base, os.Stat)
+}
+
+func sanitizedChildEnvWithStat(base []string, statFn func(string) (os.FileInfo, error)) []string {
+	out := make([]string, 0, len(base)+2)
+	hasUTF8 := false
+	hasIOEnc := false
+	for _, entry := range base {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok {
+			out = append(out, entry)
+			continue
+		}
+		switch {
+		case strings.EqualFold(key, "PATH"):
+			out = append(out, key+"="+sanitizePathList(val, statFn))
+		case strings.EqualFold(key, "PYTHONUTF8"):
+			out = append(out, "PYTHONUTF8=1")
+			hasUTF8 = true
+		case strings.EqualFold(key, "PYTHONIOENCODING"):
+			out = append(out, "PYTHONIOENCODING=utf-8")
+			hasIOEnc = true
+		default:
+			out = append(out, entry)
+		}
+	}
+	if !hasUTF8 {
+		out = append(out, "PYTHONUTF8=1")
+	}
+	if !hasIOEnc {
+		out = append(out, "PYTHONIOENCODING=utf-8")
+	}
+	return out
+}
+
+func sanitizePathList(raw string, statFn func(string) (os.FileInfo, error)) string {
+	parts := filepath.SplitList(raw)
+	kept := make([]string, 0, len(parts))
+	for _, dir := range parts {
+		d := strings.TrimSpace(dir)
+		if d == "" {
+			continue
+		}
+		info, err := statFn(d)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }

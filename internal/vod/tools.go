@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sitne/vlreplay/internal/procutil"
 	"github.com/sitne/vlreplay/internal/videoexport"
 )
 
@@ -66,7 +67,10 @@ const (
 var probeToolVersion = func(ctx context.Context, path string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, toolVersionTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, path, "--version").Output()
+	cmd := exec.CommandContext(cctx, path, "--version")
+	procutil.HideWindow(cmd)
+	cmd.Env = sanitizedChildEnv(os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}

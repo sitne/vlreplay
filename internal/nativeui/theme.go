@@ -50,7 +50,7 @@ const (
 	colorHPLow = "#ef4444"
 
 	// The metric scale bar (renderer.ts drawScaleBar, MAP-28).
-	colorScaleBarBox  = "#0b1118"
+	colorScaleBarBox  = "#110c14"
 	colorScaleBarLine = "#e2e8f0"
 
 	// Map furniture: doors, the spike halo and its blast ring.
@@ -72,7 +72,7 @@ const (
 	colorTracer = "#fde047"
 
 	// The ability icon badge's palette and floating entity tooltip.
-	colorAbilityBadge = "#090e14"
+	colorAbilityBadge = "#0d0910"
 	colorTooltipBG    = theme.TooltipBG
 	colorTooltipTitle = theme.TooltipTitle
 	colorTooltipSub   = theme.TooltipSub
@@ -96,9 +96,9 @@ const (
 	colorMarkerDark = theme.BGDeep
 
 	// Desktop shell title bar and command palette chrome.
-	colorShellBar        = "#05070a"
-	colorPalettePanel    = "#111821"
-	colorPaletteSelected = "#1b2632"
+	colorShellBar        = "#070508"
+	colorPalettePanel    = "#16101a"
+	colorPaletteSelected = "#281c2f"
 )
 
 // The app's type scale (F-25).
@@ -188,16 +188,16 @@ func newTheme() *ui.Theme {
 	t.Text = ui.Hex(colorText)
 	t.TextMuted = ui.Hex(colorTextMuted)
 	t.Accent = ui.Hex(colorAccent)
-	t.AccentHover = ui.Hex("#ffd27a")
-	t.AccentPressed = ui.Hex("#d99a2b")
-	t.AccentText = ui.Hex("#1a1205")
+	t.AccentHover = ui.Hex("#d49acb")
+	t.AccentPressed = ui.Hex("#72446A")
+	t.AccentText = ui.Hex("#0f080e")
 	t.Danger = ui.Hex(colorAttacker)
-	t.Warning = ui.Hex(colorAccent)
+	t.Warning = ui.Hex("#fbbf24")
 	t.Success = ui.Hex(colorDefender)
-	t.Selection = ui.Hex(colorAccent).Alpha(0.28)
+	t.Selection = ui.Hex("#72446A").Alpha(0.28)
 	t.Focus = ui.Hex(colorAccentStrong).Alpha(0.7)
 	t.Scrollbar = ui.Hex(colorAccent).Alpha(0.35)
-	t.Radius = 3
+	t.Radius = 6
 	t.Spacing = spaceXS
 	t.FontSize = fontSizeBody
 	return t

@@ -51,36 +51,36 @@
   --font-ui: 'Segoe UI', 'Yu Gothic UI', system-ui, -apple-system, sans-serif;
 
   /* ---- surfaces (War Room, synced with internal/theme/warroom.go) ------ */
-  --bg-deep: #07090c;
-  --bg-panel: #0e131a;
-  --bg-card: #131b24;
-  --bg-elevated: #111821;
-  --bg-hover: #18222d;
-  --surface-control: #17202b;
-  --surface-player: rgba(14, 19, 26, 0.9);
-  --surface-player-dead: rgba(14, 19, 26, 0.48);
-  --surface-inset: rgba(14, 19, 26, 0.92);
-  --surface-backdrop: rgba(5, 7, 10, 0.82);
+  --bg-deep: #0a070b;
+  --bg-panel: #120d15;
+  --bg-card: #19121d;
+  --bg-elevated: #16101a;
+  --bg-hover: #24192a;
+  --surface-control: #211727;
+  --surface-player: rgba(18, 13, 21, 0.9);
+  --surface-player-dead: rgba(18, 13, 21, 0.48);
+  --surface-inset: rgba(18, 13, 21, 0.92);
+  --surface-backdrop: rgba(7, 5, 8, 0.82);
 
-  /* War Room ambient highlights (kept under legacy var names for compatibility) */
-  --gradient-astral: linear-gradient(135deg, #f5b642 0%, #f2f7fb 100%);
-  --astral-glow-strong: rgba(245, 182, 66, 0.16);
-  --astral-glow-soft: rgba(242, 247, 251, 0.08);
+  /* Plum War Room ambient highlights (kept under legacy var names for compatibility) */
+  --gradient-astral: linear-gradient(135deg, #c484b9 0%, #f5eaf3 100%);
+  --astral-glow-strong: rgba(114, 68, 106, 0.28);
+  --astral-glow-soft: rgba(245, 234, 243, 0.08);
 
   /* ---- borders --------------------------------------------------------- */
   /* Control boundary: >=3:1 against --bg-card, --bg-panel, --bg-deep,
      --surface-control, and --bg-hover (W-09). */
-  --border-ui: #5f7186;
-  --border-ui-strong: #7b8fa6;
+  --border-ui: #945f8b;
+  --border-ui-strong: #a86c9d;
   /* Panel hairlines / dividers only, never the sole affordance of a control. */
-  --border-subtle: rgba(139, 152, 168, 0.16);
-  --border-card: rgba(139, 152, 168, 0.22);
-  --border-strong: rgba(139, 152, 168, 0.34);
+  --border-subtle: rgba(164, 147, 171, 0.16);
+  --border-card: rgba(164, 147, 171, 0.22);
+  --border-strong: rgba(164, 147, 171, 0.34);
 
   /* ---- type colour (all >=4.5:1 on the surfaces above) ------------------ */
-  --text-main: #eef3f7;
-  --text-muted: #8b98a8;
-  --text-faint: #8492a3;
+  --text-main: #f3eef5;
+  --text-muted: #a493ab;
+  --text-faint: #9886a0;
 
   /* ---- team roles (ONLY team sides / names / score / DEF-ATK) ---------- */
   --role-def: #1de9b6;
@@ -96,13 +96,13 @@
   --atk-bg: var(--role-atk-soft);
 
   /* ---- interactive accent (buttons, focus, links, thumbs, timecodes) --- */
-  --accent: #f5b642;
-  --accent-strong: #f2f7fb;
-  --accent-soft: rgba(245, 182, 66, 0.18);
-  --accent-glow: rgba(245, 182, 66, 0.42);
-  --accent-contrast: #1a1205;
-  --focus-ring: #f2f7fb;
-  --accent-gold: #f5b642;
+  --accent: #c484b9;
+  --accent-strong: #f5eaf3;
+  --accent-soft: rgba(114, 68, 106, 0.30);
+  --accent-glow: rgba(196, 132, 185, 0.42);
+  --accent-contrast: #0f080e;
+  --focus-ring: #f5eaf3;
+  --accent-gold: #c484b9;
 
   /* ---- drawing palette (native parity, internal/nativeui/drawing.go) ---- */
   --draw-yellow: #facc15;

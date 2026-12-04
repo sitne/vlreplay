@@ -221,7 +221,7 @@ type pickerAPI struct {
 	setTitle     func(id, title string) (service.ReplayTitleResult, error)
 	deleteReplay func(id string) (service.DeleteReplayResult, error)
 	importText   func(filename, rawJSON string) (library.ReplaySummary, error)
-	importVRF    func(filename, contentBase64 string) (*ingest.IngestJob, error)
+	startVRFFile func(localPath string) (*ingest.IngestJob, error)
 	listVRFs     func() ([]ingest.LocalVRFItem, error)
 	startVRF     func(vrfKey string) (*ingest.IngestJob, error)
 	inspectVLR   func(vlrURL string) (*ingest.VLRInspectResult, error)
@@ -239,7 +239,7 @@ func newPickerAPI(s *service.ReplayService) pickerAPI {
 		setTitle:     s.SetReplayTitle,
 		deleteReplay: s.DeleteReplay,
 		importText:   s.ImportReplayText,
-		importVRF:    s.ImportVRF,
+		startVRFFile: s.StartVRFFile,
 		listVRFs:     s.ListLocalVRFs,
 		startVRF:     s.StartLocalVRF,
 		inspectVLR:   s.InspectVLR,

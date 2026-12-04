@@ -115,13 +115,10 @@ func TestDropVRFQueuesIngestJob(t *testing.T) {
 	h := newPickerHarness(t)
 	path := writeDropTestFile(t, "match.vrf", "fake vrf bytes")
 	var calls int
-	var uploadedName string
-	h.app.api.importVRF = func(filename, contentBase64 string) (*ingest.IngestJob, error) {
+	var gotPath string
+	h.app.api.startVRFFile = func(localPath string) (*ingest.IngestJob, error) {
 		calls++
-		uploadedName = filename
-		if contentBase64 == "" {
-			t.Error("the .vrf content was not uploaded base64-encoded")
-		}
+		gotPath = localPath
 		return &ingest.IngestJob{
 			JobID: "vrf_dropped", Kind: "vrf", Status: ingestStatusQueued,
 			Progress: 0.01, Title: "Dropped VRF", Message: "登録しました",
@@ -133,8 +130,8 @@ func TestDropVRFQueuesIngestJob(t *testing.T) {
 	if !dropAndSettle(t, tt, path) {
 		t.Fatalf("the window did not take the dropped .vrf; texts: %q", tt.Texts())
 	}
-	if calls != 1 || uploadedName != "match.vrf" {
-		t.Fatalf("importVRF called %d times with %q, want once with match.vrf", calls, uploadedName)
+	if calls != 1 || gotPath != path {
+		t.Fatalf("startVRFFile called %d times with %q, want once with %q", calls, gotPath, path)
 	}
 	if len(h.app.jobs) != 1 || h.app.jobs[0].JobID != "vrf_dropped" {
 		t.Fatalf("jobs = %+v after the .vrf drop, want the queued job", h.app.jobs)
@@ -366,7 +363,7 @@ func TestDropWhilePickerOpen(t *testing.T) {
 func TestDropVRFErrorReportsFailure(t *testing.T) {
 	h := newPickerHarness(t)
 	path := writeDropTestFile(t, "broken.vrf", "broken")
-	h.app.api.importVRF = func(filename, contentBase64 string) (*ingest.IngestJob, error) {
+	h.app.api.startVRFFile = func(localPath string) (*ingest.IngestJob, error) {
 		return nil, errors.New("vlrr が見つかりません")
 	}
 	tt := newDropTester(h)

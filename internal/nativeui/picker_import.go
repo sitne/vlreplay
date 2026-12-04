@@ -28,8 +28,8 @@ package nativeui
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -654,14 +654,20 @@ func (a *App) importVRFPath(path string) (*ingest.IngestJob, error) {
 
 func (a *App) importVRFPathWithProgress(path string, onProgress func(stage string, readBytes, totalBytes int64)) (*ingest.IngestJob, error) {
 	name := filepath.Base(path)
-	raw, err := readFileWithProgress(path, ingest.MaxVRFUploadBytes, "256MB 上限を超えています", onProgress)
+	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %v", name, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s: ディレクトリは取り込めません", name)
+	}
+	if info.Size() > ingest.MaxVRFUploadBytes {
+		return nil, fmt.Errorf("%s: 256MB 上限を超えています", name)
 	}
 	if onProgress != nil {
-		onProgress("importing", int64(len(raw)), int64(len(raw)))
+		onProgress("importing", info.Size(), info.Size())
 	}
-	job, err := a.api.importVRF(name, base64.StdEncoding.EncodeToString(raw))
+	job, err := a.api.startVRFFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %v", name, err)
 	}

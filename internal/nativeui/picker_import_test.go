@@ -10,7 +10,6 @@ package nativeui
 // The file-reading and library-import code paths are the real ones.
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -124,9 +123,9 @@ func TestImportVRFFilesUploadsAndQueues(t *testing.T) {
 		t.Fatalf("write .vrf fixture: %v", err)
 	}
 	h.dialogPaths = []string{path}
-	var gotName, gotBase64 string
-	h.app.api.importVRF = func(filename, contentBase64 string) (*ingest.IngestJob, error) {
-		gotName, gotBase64 = filename, contentBase64
+	var gotPath string
+	h.app.api.startVRFFile = func(localPath string) (*ingest.IngestJob, error) {
+		gotPath = localPath
 		return queuedJob("vrf_7", "vrf"), nil
 	}
 	tt := h.openPicker("取り込み")
@@ -145,12 +144,8 @@ func TestImportVRFFilesUploadsAndQueues(t *testing.T) {
 	if len(opts.Filters) != 1 || strings.Join(opts.Filters[0].Extensions, ",") != "vrf" {
 		t.Errorf("the .vrf dialog filters are %+v, want vrf", opts.Filters)
 	}
-	if gotName != "match.v1.vrf" {
-		t.Errorf("imported file name = %q, want match.v1.vrf", gotName)
-	}
-	decoded, err := base64.StdEncoding.DecodeString(gotBase64)
-	if err != nil || string(decoded) != string(content) {
-		t.Errorf("uploaded payload = %q (err %v), want the file's bytes", decoded, err)
+	if gotPath != path {
+		t.Errorf("startVRFFile path = %q, want %q", gotPath, path)
 	}
 	if len(h.app.jobs) != 1 || h.app.jobs[0].JobID != "vrf_7" {
 		t.Fatalf("jobs = %+v after the upload, want the queued vrf job", h.app.jobs)

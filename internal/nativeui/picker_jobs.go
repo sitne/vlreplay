@@ -25,13 +25,12 @@ import (
 // background work or active jobs exist, and starts a throttled poll when one is
 // due. It runs on the UI thread.
 func (a *App) pumpJobs(c *ui.Context) {
-	if a.bgPending.Load() > 0 {
-		// A native dialog, an upload or a VLR.gg request is in flight: keep
-		// frames coming so its result is applied even without user input.
+	headless := a.windowHandle() == nil
+	if headless && a.bgPending.Load() > 0 {
 		c.AnimationFrame()
 	}
 	active := activeJobCount(a.jobs) > 0
-	if active || a.jobsForce {
+	if headless && (active || a.jobsForce) {
 		c.AnimationFrame()
 	}
 	now := c.Now()

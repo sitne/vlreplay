@@ -182,6 +182,36 @@ func New(paths config.Paths) *App {
 		nil,
 	)
 	a.api = newPickerAPI(a.svc)
+	var (
+		jobWakeMu    sync.Mutex
+		jobWakeLast  time.Time
+		jobWakeTimer *time.Timer
+	)
+	a.svc.SetOnJobChange(func() {
+		const minInterval = 100 * time.Millisecond
+		jobWakeMu.Lock()
+		elapsed := time.Since(jobWakeLast)
+		if elapsed >= minInterval {
+			jobWakeLast = time.Now()
+			if jobWakeTimer != nil {
+				jobWakeTimer.Stop()
+				jobWakeTimer = nil
+			}
+			jobWakeMu.Unlock()
+			a.deferToUI(func() { a.jobsForce = true })
+			return
+		}
+		if jobWakeTimer == nil {
+			jobWakeTimer = time.AfterFunc(minInterval-elapsed, func() {
+				jobWakeMu.Lock()
+				jobWakeLast = time.Now()
+				jobWakeTimer = nil
+				jobWakeMu.Unlock()
+				a.deferToUI(func() { a.jobsForce = true })
+			})
+		}
+		jobWakeMu.Unlock()
+	})
 	a.bootLoader = a.loadBootData
 
 	_ = a.applyBootData(a.loadBootData())

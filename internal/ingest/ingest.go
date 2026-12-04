@@ -159,9 +159,25 @@ type Manager struct {
 	// injection seam the tests replace; vodCancels holds the per-job cancel
 	// funcs and vodActive maps a request identity to the active job so a double
 	// submit cannot start a second analysis (or a second writer of one bundle).
-	vodRunner  vodPipelineFunc
-	vodCancels map[string]context.CancelFunc
-	vodActive  map[string]string
+	vodRunner   vodPipelineFunc
+	vodCancels  map[string]context.CancelFunc
+	vodActive   map[string]string
+	onJobChange func()
+}
+
+func (m *Manager) SetOnJobChange(fn func()) {
+	m.mu.Lock()
+	m.onJobChange = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyJobChange() {
+	m.mu.Lock()
+	fn := m.onJobChange
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // vrfFlight serialises concurrent parses of the same replay ID: two jobs for the
@@ -414,6 +430,31 @@ func (m *Manager) StartLocalVRFJob(vrfKey string) (*IngestJob, error) {
 	return m.enqueueVRFParse(vrfPath)
 }
 
+func (m *Manager) StartVRFFileJob(localPath string) (*IngestJob, error) {
+	p := strings.TrimSpace(localPath)
+	if p == "" {
+		return nil, errors.New(".vrf ファイルのパスが空です")
+	}
+	if !strings.EqualFold(filepath.Ext(p), ".vrf") {
+		return nil, errors.New(".vrf ファイルのみ取り込めます")
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, errors.New("ディレクトリは取り込めません")
+	}
+	if info.Size() > MaxVRFUploadBytes {
+		return nil, errors.New("256MB 上限を超えています")
+	}
+	return m.enqueueVRFParse(abs)
+}
+
 // UploadAndParseVRF stores an uploaded .vrf stream into DataDir/uploads and starts parsing it.
 func (m *Manager) UploadAndParseVRF(filename string, r io.Reader) (*IngestJob, error) {
 	base := filepath.Base(strings.TrimSpace(filename))
@@ -485,8 +526,10 @@ func (m *Manager) enqueueVRFParse(vrfPath string) (*IngestJob, error) {
 			createdSeq: seq,
 		}
 		m.jobs[jobID] = job
+		snapshot := cloneJob(job)
 		m.mu.Unlock()
-		return cloneJob(job), nil
+		m.notifyJobChange()
+		return snapshot, nil
 	}
 	job := &IngestJob{
 		JobID:      jobID,
@@ -502,6 +545,7 @@ func (m *Manager) enqueueVRFParse(vrfPath string) (*IngestJob, error) {
 	m.jobs[jobID] = job
 	snapshot := cloneJob(job)
 	m.mu.Unlock()
+	m.notifyJobChange()
 
 	go func() {
 		m.acquireVRFSlot()
@@ -530,9 +574,9 @@ func (m *Manager) enqueueVRFParse(vrfPath string) (*IngestJob, error) {
 
 func (m *Manager) updateJob(jobID, status string, progress float64, message, errText, replayID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	cur, ok := m.jobs[jobID]
 	if !ok {
+		m.mu.Unlock()
 		return
 	}
 	cur.Status = status
@@ -547,6 +591,8 @@ func (m *Manager) updateJob(jobID, status string, progress float64, message, err
 		cur.ReplayID = replayID
 	}
 	cur.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	m.mu.Unlock()
+	m.notifyJobChange()
 }
 
 func (m *Manager) defaultRunVRF(vrfPath string, onProgress func(progress float64, msg string)) (string, error) {

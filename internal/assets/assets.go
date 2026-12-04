@@ -224,8 +224,7 @@ func (s *Store) GetMetadata() (*Metadata, error) {
 	}
 
 	if meta.empty() {
-		return nil, fmt.Errorf("assets: no map, agent or weapon metadata found (v2t assets: %s; vlrr assets: %s)",
-			assetDirOrNone(s.paths.V2TAssetsDir), assetDirOrNone(s.paths.VLRRAssetsDir))
+		return nil, fmt.Errorf("ゲームデータ（マップ・エージェント・武器）が見つかりません。「ゲームデータ更新」を実行してください")
 	}
 
 	s.cache = meta

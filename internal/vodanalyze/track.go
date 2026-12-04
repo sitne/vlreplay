@@ -54,9 +54,10 @@ type track struct {
 	profiles   agentProfiles
 }
 
-// retiredTrack is an ID whose live track expired. It stays reusable for
-// maxAge frames so a marker that was lost and found again keeps its ID
-// instead of consuming a new one.
+// retiredTrack is an ID whose live track expired. A recent retirement is
+// reusable with any label; an older one only for the same agent, which is what
+// lets a player who was dead or occluded for a while keep its ID instead of
+// spending the budget on a new one.
 type retiredTrack struct {
 	id    string
 	num   int
@@ -76,11 +77,10 @@ type match struct {
 
 // tracker associates minimap candidates across frames.
 //
-// IDs are a finite resource: the detector can emit a weak peak on every wall
-// edge, and a ten-minute analysis of a noisy broadcast would otherwise issue
-// thousands of IDs and overflow the replay bundle's roster. The tracker
-// therefore reuses a retired ID of the same role, stops creating IDs at
-// maxIDs, and finally drops (and counts) candidates it cannot place.
+// IDs are a finite resource: a noisy detector emits weak peaks on wall edges, so
+// the tracker reuses a retired ID (with its own agent once the retirement is old),
+// stops creating IDs at maxIDs, recycles the longest-retired ID of the role once
+// the budget is spent, and finally drops and counts what it cannot place.
 type tracker struct {
 	maxAge      int
 	maxDistance float64
@@ -240,14 +240,13 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 
 	// Every unmatched candidate is placed by, in order of preference: a live
 	// same-role same-agent track within the wider reacquire radius, a retired
-	// same-role ID, a new ID, or an existing same-role track that is close
-	// enough once the ID budget is spent. Candidate order keeps the result
-	// deterministic for equal detectors.
+	// ID of the same role, a new ID, an expired ID recycled once the budget is
+	// spent, or a nearby existing same-role track. Candidate order keeps the
+	// result deterministic.
 	//
-	// The reacquire step is what stops one marker from becoming two IDs: a
-	// candidate just outside the gate is still the same player when the agent
-	// matches, and creating a new ID there would split the player for the rest
-	// of the analysis because the old ID stays alive for MaxAge frames.
+	// The reacquire step stops one marker from becoming two IDs: a candidate
+	// just outside the gate is still the same player when the agent matches,
+	// and a new ID there would split the player while the old one stays alive.
 	reacquireRadius := gate * reacquireGateFactor
 	for ci, c := range candidates {
 		if usedCandidate[ci] {
@@ -272,9 +271,15 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
-		// The ID budget is spent: prefer a plausible existing ID of the same
-		// role over losing the detection entirely, and count what cannot be
-		// placed.
+		// The budget is spent: recycle the longest-retired ID of the role
+		// before stapling the marker onto a live track or losing it.
+		if ri, ok := t.takeExpired(frame, c); ok {
+			r := t.retired[ri]
+			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
+			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, t.profiles))
+			emitted[len(t.tracks)-1] = true
+			continue
+		}
 		if ti, ok := t.assignToExisting(frame, c, emitted, reacquireRadius); ok {
 			t.move(ti, c, frame)
 			emitted[ti] = true
@@ -300,8 +305,8 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 	}
 
 	// Retire tracks that missed more than maxAge frames. New and matched
-	// tracks have last == frame, so they survive. The retired ID stays
-	// reusable for another maxAge frames.
+	// tracks have last == frame, so they survive. A retired ID stays available:
+	// a recent one for any label, an older one for its own agent.
 	kept := t.tracks[:0]
 	for _, tr := range t.tracks {
 		if frame-tr.last <= t.maxAge {
@@ -317,17 +322,22 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 		})
 	}
 	t.tracks = kept
-	t.expireRetired(frame)
 	return out
 }
 
 // takeRetired returns the index of the retired ID that should be reused for c.
-// Same-agent IDs are preferred, then the most recently retired one, so a lost
-// marker keeps its identity when it comes back.
+// A recent retirement is eligible with any agent, because the marker was just
+// lost and the role is all the association can trust; an older one only with the
+// same agent, because within a role an agent names exactly one player. Same-agent
+// IDs win, then the most recently retired, so a returning marker keeps its ID.
 func (t *tracker) takeRetired(frame int, c minimap.Candidate) (int, bool) {
 	best := -1
 	for i, r := range t.retired {
-		if frame-r.at > t.maxAge || r.role != c.Role {
+		if r.role != c.Role {
+			continue
+		}
+		same := c.Agent != "" && r.agent == c.Agent
+		if !same && frame-r.at > t.maxAge {
 			continue
 		}
 		if best < 0 {
@@ -335,7 +345,7 @@ func (t *tracker) takeRetired(frame int, c minimap.Candidate) (int, bool) {
 			continue
 		}
 		cur := t.retired[best]
-		same, curSame := r.agent == c.Agent, cur.agent == c.Agent
+		curSame := c.Agent != "" && cur.agent == c.Agent
 		switch {
 		case same != curSame:
 			if same {
@@ -344,6 +354,27 @@ func (t *tracker) takeRetired(frame int, c minimap.Candidate) (int, bool) {
 		case r.at > cur.at:
 			best = i
 		case r.at == cur.at && r.num < cur.num:
+			best = i
+		}
+	}
+	return best, best >= 0
+}
+
+// takeExpired returns the longest-retired ID of c's role, so a spent budget
+// recycles an identity instead of dropping the detection. Only IDs retired past
+// maxAge are candidates; a recent one is still the association pool.
+func (t *tracker) takeExpired(frame int, c minimap.Candidate) (int, bool) {
+	best := -1
+	for i, r := range t.retired {
+		if r.role != c.Role || frame-r.at <= t.maxAge {
+			continue
+		}
+		if best < 0 {
+			best = i
+			continue
+		}
+		cur := t.retired[best]
+		if r.at < cur.at || (r.at == cur.at && r.num < cur.num) {
 			best = i
 		}
 	}
@@ -405,17 +436,4 @@ func (t *tracker) assignToExisting(frame int, c minimap.Candidate, emitted map[i
 		}
 	}
 	return best, best >= 0
-}
-
-// expireRetired drops IDs that have been reusable for longer than maxAge
-// frames. Expired IDs are never reissued: nextID only grows, so an ID stays
-// unique for the whole analysis.
-func (t *tracker) expireRetired(frame int) {
-	kept := t.retired[:0]
-	for _, r := range t.retired {
-		if frame-r.at <= t.maxAge {
-			kept = append(kept, r)
-		}
-	}
-	t.retired = kept
 }

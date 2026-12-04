@@ -1,6 +1,9 @@
 package rounds
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // feedGuard feeds every observation to a new guard and returns its decision.
 func feedGuard(t *testing.T, observations []Observation, options StopOptions) (Stop, bool) {
@@ -119,38 +122,145 @@ func TestGuardContinuesIntoOvertimeAndStopsAtTwentyFive(t *testing.T) {
 	}
 }
 
-// TestGuardStopsAfterAHUDOutage covers the post-match screen: a run of frames
-// with no timer and no score ends the analysis at the last readable frame, and
-// the frame that completes the run is the one that stops it.
-func TestGuardStopsAfterAHUDOutage(t *testing.T) {
+// readableOutage builds a readable prefix at one observation per second
+// followed by count unreadable observations, one second apart. The prefix holds
+// the given score.
+func readableOutage(prefix, atk, def, count int) []Observation {
+	return readableOutageStep(prefix, atk, def, count, 1000)
+}
+
+// readableOutageStep is readableOutage on a custom frame interval.
+func readableOutageStep(prefix, atk, def, count int, stepMs int64) []Observation {
 	var (
 		observations []Observation
 		tMs          int64
 	)
-	for i := 0; i < 4; i++ {
-		observations = append(observations, observation(tMs, 100-i, 0, 0, i == 0))
-		tMs += testStepMs
+	for i := 0; i < prefix; i++ {
+		observations = append(observations, observation(tMs, 100-i, atk, def, false))
+		tMs += stepMs
 	}
-	lastReadable := lastReadableObservation(observations)
-	for i := 0; i < DefaultHUDOutageFrames-1; i++ {
+	for i := 0; i < count; i++ {
 		observations = append(observations, Observation{TMs: tMs})
-		tMs += testStepMs
+		tMs += stepMs
 	}
-	// One frame short of the threshold still keeps the analysis running.
-	if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
-		t.Fatalf("guard stopped one frame before the %d-frame threshold: %+v", DefaultHUDOutageFrames, stop)
+	return observations
+}
+
+// TestGuardKeepsRunningThroughATacticalTimeout is the regression this guard was
+// recalibrated for: a timeout hides the timer and the score for about 30
+// seconds, which must not end the analysis while the score is still undecided.
+func TestGuardKeepsRunningThroughATacticalTimeout(t *testing.T) {
+	// Twice the timeout: still far short of the 90-second threshold.
+	observations := readableOutage(5, 6, 4, 2*30)
+	if stop, ok := feedGuard(t, observations, StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped inside a tactical timeout: %+v", stop)
+	}
+}
+
+// TestGuardStopsAfterALongHUDOutage covers the real post-match screen: once the
+// HUD has been gone for the 90-second threshold, the analysis ends at the last
+// readable frame even when the score never came back.
+func TestGuardStopsAfterALongHUDOutage(t *testing.T) {
+	short := readableOutage(5, 6, 4, DefaultHUDOutageFrames-1)
+	if stop, ok := feedGuard(t, short, StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped one frame before %d: %+v", DefaultHUDOutageFrames, stop)
 	}
 
-	observations = append(observations, Observation{TMs: tMs})
-	stop, ok := feedGuard(t, observations, StopOptions{})
+	observations := readableOutage(5, 6, 4, DefaultHUDOutageFrames)
+	stop, ok := feedGuard(t, observations, StopOptions{FPS: 1})
 	if !ok {
 		t.Fatalf("guard did not stop at %d unreadable frames", DefaultHUDOutageFrames)
 	}
 	if stop.Reason != StopReasonHUDMissing {
 		t.Errorf("reason = %q, want %q", stop.Reason, StopReasonHUDMissing)
 	}
-	if stop.TMs != lastReadable {
-		t.Errorf("stop TMs = %d, want the last readable frame %d", stop.TMs, lastReadable)
+	if want := lastReadableObservation(observations); stop.TMs != want {
+		t.Errorf("stop TMs = %d, want the last readable frame %d", stop.TMs, want)
+	}
+}
+
+// TestGuardStopsOnThePostMatchScreenAfterTheDecidingScore pins the short run:
+// once the score reached the win target no timeout can follow, so the match ends
+// at the post-match screen much sooner. Overtime needs its own target, so 30
+// seconds at 12-12 is still not evidence of the end.
+func TestGuardStopsOnThePostMatchScreenAfterTheDecidingScore(t *testing.T) {
+	short := readableOutage(5, 13, 11, DefaultDecidedHUDOutageFrames-1)
+	if stop, ok := feedGuard(t, short, StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped one frame before the decided run: %+v", stop)
+	}
+
+	observations := readableOutage(5, 13, 11, DefaultDecidedHUDOutageFrames)
+	stop, ok := feedGuard(t, observations, StopOptions{FPS: 1})
+	if !ok {
+		t.Fatal("guard did not stop after the deciding score")
+	}
+	if stop.Reason != StopReasonHUDMissing {
+		t.Errorf("reason = %q, want %q", stop.Reason, StopReasonHUDMissing)
+	}
+	if want := lastReadableObservation(observations); stop.TMs != want {
+		t.Errorf("stop TMs = %d, want the last readable frame %d", stop.TMs, want)
+	}
+
+	if stop, ok := feedGuard(t, readableOutage(5, 12, 12, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped at 12-12 before the overtime target: %+v", stop)
+	}
+	if stop, ok := feedGuard(t, readableOutage(5, OvertimeWinScore, 24, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); !ok || stop.Reason != StopReasonHUDMissing {
+		t.Fatalf("guard did not stop after the overtime score: %+v, %v", stop, ok)
+	}
+}
+
+// TestGuardNeedsTheFullOutageInWallTime covers a rate higher than the one the
+// frames really use: 90 observations at 500 ms are only 45 seconds, so the
+// default threshold must still wait for the 90 seconds a timeout cannot reach.
+func TestGuardNeedsTheFullOutageInWallTime(t *testing.T) {
+	if stop, ok := feedGuard(t, readableOutageStep(5, 6, 4, DefaultHUDOutageFrames, 500), StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped after 45 seconds of the default window: %+v", stop)
+	}
+	if _, ok := feedGuard(t, readableOutageStep(5, 6, 4, 2*DefaultHUDOutageFrames, 500), StopOptions{FPS: 1}); !ok {
+		t.Fatal("guard did not stop after 90 seconds of wall time")
+	}
+}
+
+// TestGuardScalesTheHUDOutageWithFPS pins the fps proportionality: the same 90
+// observations are 90 seconds at 1 fps but only half the window at 2 fps.
+func TestGuardScalesTheHUDOutageWithFPS(t *testing.T) {
+	observations := readableOutage(5, 6, 4, DefaultHUDOutageFrames)
+	if stop, ok := feedGuard(t, observations, StopOptions{FPS: 2}); ok {
+		t.Fatalf("2 fps stopped at half the 90-second window: %+v", stop)
+	}
+	if _, ok := feedGuard(t, observations, StopOptions{FPS: 1}); !ok {
+		t.Fatal("1 fps did not stop at the 90-second window")
+	}
+}
+
+// TestGuardHUDOutageFramesFollowFPS checks the frame count the threshold turns
+// into, including the unusable rates that fall back to the 1 fps default.
+func TestGuardHUDOutageFramesFollowFPS(t *testing.T) {
+	cases := []struct {
+		fps  float64
+		want int
+	}{
+		{0, DefaultHUDOutageFrames},
+		{-1, DefaultHUDOutageFrames},
+		{1, 90},
+		{2, 180},
+		{2.5, 225},
+		{math.NaN(), DefaultHUDOutageFrames},
+		{math.Inf(1), DefaultHUDOutageFrames},
+	}
+	for _, tc := range cases {
+		if got := normalizeHUDOutage(0, tc.fps); got != tc.want {
+			t.Errorf("normalizeHUDOutage(0, %v) = %d, want %d", tc.fps, got, tc.want)
+		}
+	}
+	if got := normalizeHUDOutage(7, 2); got != 7 {
+		t.Errorf("explicit frames = %d, want 7", got)
+	}
+	if got := normalizeHUDOutage(-1, 2); got != -1 {
+		t.Errorf("disabled frames = %d, want -1", got)
+	}
+	if got := normalizeHUDOutage(0, 1e18); got != maxHUDOutageFrames {
+		t.Errorf("absurd rate frames = %d, want the %d cap", got, maxHUDOutageFrames)
 	}
 }
 
@@ -159,9 +269,9 @@ func TestGuardStopsAfterAHUDOutage(t *testing.T) {
 func TestGuardHUDOutageNeedsAReadablePrefix(t *testing.T) {
 	var observations []Observation
 	for i := 0; i < DefaultHUDOutageFrames+5; i++ {
-		observations = append(observations, Observation{TMs: int64(i) * testStepMs})
+		observations = append(observations, Observation{TMs: int64(i) * 1000})
 	}
-	if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
+	if stop, ok := feedGuard(t, observations, StopOptions{FPS: 1}); ok {
 		t.Fatalf("guard stopped a stream with no readable HUD: %+v", stop)
 	}
 }

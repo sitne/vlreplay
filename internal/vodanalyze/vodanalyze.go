@@ -59,9 +59,9 @@ const (
 	// twice as wide.
 	DefaultMaxDistanceFraction = 0.05
 	// DefaultMaxIDs bounds the number of track IDs one analysis may issue.
-	// Beyond it the tracker reuses retired IDs or assigns candidates to an
-	// existing track. A noisy 1 fps broadcast spent the old cap of 64 within
-	// 120 frames, so the budget now covers a full match.
+	// Retired IDs are reused (by agent once the retirement is old), and once the
+	// budget is spent the oldest ID of the role is recycled instead of dropping
+	// markers. A noisy 1 fps broadcast can otherwise spend thousands of tracks.
 	DefaultMaxIDs = 256
 	// DefaultMaxRoster is the number of tracked players Analyze keeps in its
 	// output: five attack and five defense markers, the VALORANT team size.
@@ -226,9 +226,9 @@ type TrackingOptions struct {
 	// outside (0, 1] are an error.
 	MaxDistanceFraction float64
 	// MaxIDs bounds the number of IDs the tracker issues over one analysis.
-	// Zero selects DefaultMaxIDs; negative values are an error. Once the
-	// budget is spent the tracker reuses retired IDs or assigns candidates to
-	// a nearby existing same-role track, and drops (counting) the rest.
+	// Zero selects DefaultMaxIDs; negative values are an error. Retired IDs are
+	// reused, and once the budget is spent the oldest same-role ID is recycled
+	// before candidates are assigned to a nearby track or dropped and counted.
 	MaxIDs int
 }
 

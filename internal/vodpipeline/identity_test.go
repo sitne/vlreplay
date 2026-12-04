@@ -204,6 +204,83 @@ func TestMergeWindowAnalysesKeepsCollidingRepresentativesDistinct(t *testing.T) 
 	}
 }
 
+// TestMergeWindowAnalysesUnifiesDifferentAgentLabels covers the measured
+// failure: every window's detector labels the same player differently, so
+// requiring the labels to agree left each player split into one ID per window
+// and the merged roster overflowed. Role and the boundary position are what
+// decide; the label only votes.
+func TestMergeWindowAnalysesUnifiesDifferentAgentLabels(t *testing.T) {
+	parts := identityParts([][]string{
+		identityIDs("a"),
+		identityIDs("b"),
+		identityIDs("c"),
+	})
+	for w := range parts {
+		for fi := range parts[w].analysis.Frames {
+			for ai := range parts[w].analysis.Frames[fi].Agents {
+				parts[w].analysis.Frames[fi].Agents[ai].Agent =
+					fmt.Sprintf("%s-w%d", identityAgents[ai].agent, w)
+			}
+		}
+	}
+	merged := mergeWindowAnalyses(parts, 0)
+	if merged == nil {
+		t.Fatal("mergeWindowAnalyses returned nil")
+	}
+
+	observed := make(map[string]int)
+	for _, frame := range merged.Frames {
+		if len(frame.Agents) != len(identityAgents) {
+			t.Fatalf("frame %d has %d agents, want %d", frame.TMs, len(frame.Agents), len(identityAgents))
+		}
+		for _, agent := range frame.Agents {
+			observed[agent.ID]++
+		}
+	}
+	if len(observed) != len(identityAgents) {
+		t.Fatalf("merged analysis has %d track IDs (%v), want one per player", len(observed), observed)
+	}
+	for p := 0; p < len(identityAgents); p++ {
+		rep := fmt.Sprintf("a%d", p+1)
+		if got, want := observed[rep], 3*20; got != want {
+			t.Errorf("representative %q covers %d observations, want %d", rep, got, want)
+		}
+	}
+}
+
+// TestClusterWindowTracksAdoptsTheWindowMajorityAgent pins the label vote: a
+// window's label is one vote, the cluster follows the majority, and a tie keeps
+// the label it already had, so the merge never depends on window order.
+func TestClusterWindowTracksAdoptsTheWindowMajorityAgent(t *testing.T) {
+	parts := identityParts([][]string{
+		identityIDs("a"),
+		identityIDs("b"),
+		identityIDs("c"),
+	})
+	labels := []string{"alpha", "jett", "jett"}
+	for w := range parts {
+		parts[w].analysis.Frames[0].Agents[0].Agent = labels[w]
+	}
+	tracks := collectWindowTracks(parts, 0)
+	clusters := clusterWindowTracks(tracks, windowTrackGate(parts))
+	var found *windowTrackCluster
+	for _, cluster := range clusters {
+		if cluster.rep == "a1" {
+			found = cluster
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("no cluster for the first player")
+	}
+	if len(found.members) != 3 {
+		t.Fatalf("cluster members = %v, want the three windows", found.members)
+	}
+	if got, want := found.agent, "jett"; got != want {
+		t.Errorf("cluster agent = %q, want the majority %q", got, want)
+	}
+}
+
 // TestMergedWindowsKeepRosterCoverage is the bug's acceptance target: three
 // windows of a known ten-player trajectory merge into ten players and every
 // frame still carries all ten markers, so the roster bound never has to drop a

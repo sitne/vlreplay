@@ -803,6 +803,103 @@ func TestTrackerAssignsAtTheIDCap(t *testing.T) {
 	}
 }
 
+// TestTrackerReusesAnExpiredIDForTheSameAgent pins the long-gap rule: a player
+// who was gone for longer than maxAge is still the same player when the role and
+// the agent match, so the ID continues instead of spending a new one.
+func TestTrackerReusesAnExpiredIDForTheSameAgent(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+
+	tr.update(0, detectOne("jett", "atk", 100, 100), transform)
+	for frame := 1; frame <= 5; frame++ {
+		tr.update(frame, nil, transform)
+	}
+	// Frame 6 is four frames past the retirement: only the agent can prove the
+	// identity, and the marker is far from where the player was last seen.
+	got := tr.update(6, detectOne("jett", "atk", 350, 350), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("long-gap same-agent IDs = %+v, want the retired a1", got)
+	}
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d, want 1 after the long-gap reuse", tr.nextID)
+	}
+	// A different agent cannot claim that identity once it is old again, so the
+	// long-gap rule does not merge two players of one role.
+	for frame := 7; frame <= 11; frame++ {
+		tr.update(frame, nil, transform)
+	}
+	got = tr.update(12, detectOne("omen", "atk", 50, 50), transform)
+	if len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("long-gap different-agent IDs = %+v, want a new ID", got)
+	}
+}
+
+// TestTrackerRecyclesAnExpiredIDAtTheIDCap pins the exhaustion fallback: with the
+// budget spent and no recent retirement to reuse, the longest-retired ID of the
+// role is recycled instead of dropping the detection and its positions.
+func TestTrackerRecyclesAnExpiredIDAtTheIDCap(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 1, MaxDistanceFraction: 0.05, MaxIDs: 1}, 2)
+
+	tr.update(0, detectOne("jett", "atk", 100, 100), transform)
+	for frame := 1; frame <= 3; frame++ {
+		tr.update(frame, nil, transform)
+	}
+	// Frame 4 is past maxAge since the retirement, so takeRetired refuses the
+	// different agent and the spent budget must recycle the ID.
+	got := tr.update(4, detectOne("omen", "atk", 350, 350), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("capped recycled IDs = %+v, want the recycled a1", got)
+	}
+	if tr.nextID != 1 || tr.dropped != 0 {
+		t.Fatalf("issued IDs = %d, dropped = %d, want 1 and 0", tr.nextID, tr.dropped)
+	}
+}
+
+// TestTrackerKeepsTheIDBudgetOverALongMatch covers the real budget pressure: a
+// map repeatedly loses every marker for longer than maxAge (round breaks,
+// deaths), and the same ten agents must keep their IDs instead of spending one
+// new ID per round until the 256-ID cap runs out.
+func TestTrackerKeepsTheIDBudgetOverALongMatch(t *testing.T) {
+	const playerCount = 10
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 1)
+	agents := []struct{ agent, role string }{
+		{"jett", minimap.RoleAttack}, {"omen", minimap.RoleAttack},
+		{"raze", minimap.RoleAttack}, {"sage", minimap.RoleAttack},
+		{"sova", minimap.RoleAttack}, {"viper", minimap.RoleDefense},
+		{"cypher", minimap.RoleDefense}, {"reyna", minimap.RoleDefense},
+		{"breach", minimap.RoleDefense}, {"neon", minimap.RoleDefense},
+	}
+
+	frame := 0
+	for round := 0; round < 6; round++ {
+		cands := make([]minimap.Candidate, 0, playerCount)
+		for i, a := range agents {
+			cands = append(cands, minimap.Candidate{
+				Agent:      a.agent,
+				Role:       a.role,
+				PX:         50 + 20*float64(round) + 10*float64(i%5),
+				PY:         50 + 20*float64(i/5),
+				AgentScore: 0.9,
+				RingScore:  0.4,
+			})
+		}
+		tr.update(frame, cands, transform)
+		frame++
+		for gap := 0; gap < 5; gap++ {
+			tr.update(frame, nil, transform)
+			frame++
+		}
+	}
+	if tr.nextID != playerCount {
+		t.Fatalf("issued IDs = %d over six rounds, want the %d original players", tr.nextID, playerCount)
+	}
+	if len(tr.retired) > playerCount {
+		t.Fatalf("retired pool holds %d IDs, want at most %d", len(tr.retired), playerCount)
+	}
+}
+
 // TestTrackerIDTotalStaysBounded runs a long noisy sequence with intermittent
 // detection gaps in which every frame's positions defeat the distance gate.
 // The ID budget must hold for the whole analysis, not just per frame.

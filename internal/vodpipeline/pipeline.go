@@ -242,7 +242,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	warnings := &warningList{}
 	cfg.warnings = warnings
-	guard, err := rounds.NewGuard(rounds.StopOptions{VoteWindow: cfg.voteWindow})
+	guard, err := rounds.NewGuard(rounds.StopOptions{VoteWindow: cfg.voteWindow, FPS: cfg.fps})
 	if err != nil {
 		return nil, fmt.Errorf("vodpipeline: watch for the end of the game: %w", err)
 	}

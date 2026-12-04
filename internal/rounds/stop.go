@@ -2,34 +2,24 @@ package rounds
 
 // End-of-game detection.
 //
-// A clip range taken from VLR's next-map hint ends at the next map's start, so
-// it carries the analyst desk that follows the map. The desk has no score
-// result, but the HUD can still produce timer and buy-phase edges, and those
-// edges become rounds that never happened. The checks here find the point where
-// the match really ended so a caller can trim the observations, the analyzed
-// frames and the bundle to it.
+// A VLR clip range can run into the analyst desk that follows the map, whose
+// timer and buy edges become rounds that never happened. Three broadcast
+// signals find where the match really ended:
 //
-// Three signals are used, from the most to the least direct:
+//   - A confirmed score increase that reaches the win target (13, or 25 in
+//     overtime) ends the match at that round.
+//   - An unreadable HUD ends it at the last readable frame, but only after a run
+//     a timeout cannot explain: 90 seconds, or a short run once the score decided.
+//   - A score that stops moving while buy edges keep arriving is the desk; the
+//     Guard and EndOfGame cut at the first of StalledRounds trailing rounds.
 //
-//   - The score that decides the map. A confirmed score increase that puts a
-//     side at RegulationWinScore ends the match at that round. Once both sides
-//     reached OvertimeEntryScore the target is OvertimeWinScore instead, so a
-//     long overtime map is not cut at the regulation score.
-//   - The HUD going away. The post-match screen drops the timer and the score;
-//     a run of HUDOutageFrames observations without either ends the match at the
-//     last frame that was readable.
-//   - The score stopping. After the last confirmed increase, rounds that keep
-//     arriving with the same score are the desk, not a match. The Guard counts
-//     the buy-phase rising edges that follow the increase and stops at the first
-//     one once StalledRounds of them arrived, so the rest of the desk is never
-//     read; the same check runs again on the estimated rounds, which also sees
-//     boundaries the buy phase did not produce.
-//
-// None of these is calibrated: they are broadcast heuristics. Each decision
-// reports its reason so a caller can tell the user where the range was cut
-// instead of shortening the analysis silently.
+// None of these is calibrated: they are broadcast heuristics, each reporting
+// its reason so a caller can tell the user where and why the range was cut.
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // Stop reasons. They are the values Result.StopReason carries.
 const (
@@ -51,13 +41,22 @@ const (
 	OvertimeEntryScore = 12
 	// OvertimeWinScore is the score a side needs to win in overtime.
 	OvertimeWinScore = 25
-	// DefaultHUDOutageFrames is the consecutive unreadable-observation run that
-	// ends the analysis. At the pipeline's default 2 FPS that is 15 seconds.
-	DefaultHUDOutageFrames = 30
+	// DefaultHUDOutageSeconds is how long the HUD must stay unreadable before
+	// the outage ends the analysis: a tactical timeout lasts about 30 seconds,
+	// so 90 seconds of silence cannot be one.
+	DefaultHUDOutageSeconds = 90.0
+	// DefaultHUDOutageFrames is DefaultHUDOutageSeconds at the 1 fps floor.
+	DefaultHUDOutageFrames = 90
+	// DefaultDecidedHUDOutageFrames ends a match whose score already reached
+	// its win target; no timeout can follow.
+	DefaultDecidedHUDOutageFrames = 30
 	// DefaultStalledRounds is how many rounds may arrive without a score change
 	// after the last change before the trailing rounds are treated as the desk.
 	DefaultStalledRounds = 3
 )
+
+// maxHUDOutageFrames stops an absurd rate from overflowing the product.
+const maxHUDOutageFrames = 1 << 20
 
 // StopOptions configures the end-of-game checks. Its zero value selects every
 // default.
@@ -66,8 +65,13 @@ type StopOptions struct {
 	// DefaultVoteWindow; the bounds of Options.VoteWindow apply.
 	VoteWindow int
 	// HUDOutageFrames is the consecutive unreadable run that ends the analysis.
-	// Zero selects DefaultHUDOutageFrames; a negative value disables the check.
+	// Zero selects the fps-proportional default; a negative value disables the
+	// check.
 	HUDOutageFrames int
+	// FPS makes the default outage follow the clock instead of the sample
+	// count; zero keeps the 1 fps default, and a slower extraction only
+	// lengthens the window in seconds.
+	FPS float64
 	// StalledRounds is the trailing round count that ends the analysis when it
 	// carries no score change. Zero selects DefaultStalledRounds; a negative
 	// value disables the check.
@@ -86,22 +90,25 @@ type Stop struct {
 // still being read. It is not safe for concurrent use; feed it the same
 // observations, in order, that a Segmenter receives.
 type Guard struct {
-	hudOutageFrames int
-	stalledRounds   int
-	scoreVoter      *voter[scorePair]
-	buyVoter        *voter[bool]
-	accepted        scorePair
-	haveAccepted    bool
-	haveChange      bool
-	haveReadable    bool
-	lastReadableMs  int64
-	outage          int
-	firstMs         int64
-	haveFirst       bool
-	startsSince     int
-	firstStartMs    int64
-	stop            Stop
-	stopped         bool
+	hudOutageFrames        int
+	hudOutageDecidedFrames int
+	hudOutageFloorMs       int64
+	stalledRounds          int
+	scoreVoter             *voter[scorePair]
+	buyVoter               *voter[bool]
+	accepted               scorePair
+	haveAccepted           bool
+	scoreDecided           bool
+	haveChange             bool
+	haveReadable           bool
+	lastReadableMs         int64
+	outage                 int
+	firstMs                int64
+	haveFirst              bool
+	startsSince            int
+	firstStartMs           int64
+	stop                   Stop
+	stopped                bool
 }
 
 // NewGuard returns a Guard with the requested thresholds.
@@ -113,11 +120,27 @@ func NewGuard(options StopOptions) (*Guard, error) {
 	if window < MinVoteWindow || window > MaxVoteWindow {
 		return nil, fmt.Errorf("%w: got %d", ErrVoteWindow, window)
 	}
+	outage := normalizeHUDOutage(options.HUDOutageFrames, options.FPS)
+	decided := DefaultDecidedHUDOutageFrames
+	switch {
+	case outage < 0:
+		decided = -1
+	case outage > 0 && outage < decided:
+		decided = outage
+	}
+	// A rate above the real one would make the frame threshold shorter than the
+	// timeout, so the calculated default also requires the wall time.
+	var floorMs int64
+	if options.HUDOutageFrames == 0 && outage > 0 {
+		floorMs = int64(DefaultHUDOutageSeconds * 1000)
+	}
 	return &Guard{
-		hudOutageFrames: normalizeHUDOutage(options.HUDOutageFrames),
-		stalledRounds:   normalizeStalledRounds(options.StalledRounds),
-		scoreVoter:      newVoter[scorePair](window),
-		buyVoter:        newVoter[bool](window),
+		hudOutageFrames:        outage,
+		hudOutageDecidedFrames: decided,
+		hudOutageFloorMs:       floorMs,
+		stalledRounds:          normalizeStalledRounds(options.StalledRounds),
+		scoreVoter:             newVoter[scorePair](window),
+		buyVoter:               newVoter[bool](window),
 	}, nil
 }
 
@@ -152,8 +175,8 @@ func (g *Guard) Stopped() (Stop, bool) {
 }
 
 // observeHUD ends the match at the last readable frame once the HUD has been
-// unreadable for the configured run. A range that never showed a readable HUD
-// is not ended this way: there is no last match frame to keep.
+// unreadable for the configured run; before the score decides the map only the
+// long run may stop, because a timeout looks the same.
 func (g *Guard) observeHUD(observation Observation) {
 	if observation.RoundTimer != nil || observation.ScoreAtk != nil || observation.ScoreDef != nil {
 		g.outage = 0
@@ -162,7 +185,14 @@ func (g *Guard) observeHUD(observation Observation) {
 		return
 	}
 	g.outage++
-	if g.hudOutageFrames <= 0 || !g.haveReadable || g.outage < g.hudOutageFrames {
+	limit := g.hudOutageFrames
+	if g.scoreDecided && g.hudOutageDecidedFrames > 0 && g.hudOutageDecidedFrames < limit {
+		limit = g.hudOutageDecidedFrames
+	}
+	if limit <= 0 || !g.haveReadable || g.outage < limit {
+		return
+	}
+	if !g.scoreDecided && g.hudOutageFloorMs > 0 && observation.TMs-g.lastReadableMs < g.hudOutageFloorMs {
 		return
 	}
 	g.stop = Stop{TMs: g.lastReadableMs, Reason: StopReasonHUDMissing}
@@ -185,12 +215,10 @@ func (g *Guard) observeScore(observation Observation) {
 	}
 	switch {
 	case update.Initial:
-		g.accepted = update.Value
-		g.haveAccepted = true
+		g.adoptScore(update.Value)
 	case update.Changed:
 		if !g.haveAccepted {
-			g.accepted = update.Value
-			g.haveAccepted = true
+			g.adoptScore(update.Value)
 			return
 		}
 		event, ok := scoreEventFrom(update, g.accepted)
@@ -204,15 +232,22 @@ func (g *Guard) observeScore(observation Observation) {
 			g.stopped = true
 			return
 		}
-		g.accepted = update.Value
+		g.adoptScore(update.Value)
 	}
+}
+
+// adoptScore records the confirmed pair and whether it already reached the win
+// target, which is what lets a short HUD outage end the match.
+func (g *Guard) adoptScore(score scorePair) {
+	g.accepted = score
+	g.haveAccepted = true
+	g.scoreDecided = scoreWinsMap(score)
 }
 
 // observeBuy counts the buy-phase rising edges since the last confirmed score
 // increase and ends the analysis at the first one once the configured run
-// arrived. The edge is what makes the round after a scored one: a run of them
-// without a score increase is the desk, and the first edge is the end of the last
-// round that belongs to the match.
+// arrived. A run of them without a score increase is the desk, and the first
+// edge is the end of the last round that belongs to the match.
 func (g *Guard) observeBuy(observation Observation) {
 	update := g.buyVoter.add(observation.TMs, observation.BuyPhase)
 	if !update.Confirmed || !update.Value || g.stalledRounds <= 0 || !g.haveChange {
@@ -232,8 +267,17 @@ func (g *Guard) observeBuy(observation Observation) {
 	g.stopped = true
 }
 
+// scoreWinsMap reports whether score already reached the win target of its
+// phase: 13 before overtime, 25 once both sides reached 12.
+func scoreWinsMap(score scorePair) bool {
+	if score.atk >= OvertimeEntryScore && score.def >= OvertimeEntryScore {
+		return score.atk >= OvertimeWinScore || score.def >= OvertimeWinScore
+	}
+	return score.atk >= RegulationWinScore || score.def >= RegulationWinScore
+}
+
 // scoreDecidesMap reports whether event gives either side the score its current
-// phase needs. previous is the accepted score before the increase, which is what
+// phase needs; previous is the accepted score before the increase, which
 // decides whether the map is already in overtime.
 func scoreDecidesMap(event scoreEvent, previous scorePair) bool {
 	target := RegulationWinScore
@@ -244,9 +288,8 @@ func scoreDecidesMap(event scoreEvent, previous scorePair) bool {
 }
 
 // EndOfGame returns the first end-of-game point the run must honor. early is the
-// Guard's decision, which already ended the frame stream. When it exists it is
-// compared with the post-hoc score stall: the desk can keep the HUD readable, so
-// the stall can point at an earlier end than a later HUD outage.
+// Guard's decision, compared with the post-hoc score stall: the desk can keep
+// the HUD readable, so the stall can point at an earlier end.
 func EndOfGame(early *Stop, estimated []Round, options StopOptions) (Stop, bool) {
 	var (
 		stop  Stop
@@ -287,13 +330,20 @@ func stalledStop(estimated []Round, limit int) (Stop, bool) {
 	return Stop{TMs: estimated[lastChange].EndMs, Reason: StopReasonStalled}, true
 }
 
-// normalizeHUDOutage keeps a zero value on the default and lets a negative value
-// disable the check.
-func normalizeHUDOutage(frames int) int {
-	if frames == 0 {
+// normalizeHUDOutage keeps a zero value on the clock default at the reported
+// rate and lets a negative value disable the check.
+func normalizeHUDOutage(frames int, fps float64) int {
+	if frames != 0 {
+		return frames
+	}
+	if fps <= 0 || math.IsNaN(fps) || math.IsInf(fps, 0) {
 		return DefaultHUDOutageFrames
 	}
-	return frames
+	scaled := math.Ceil(DefaultHUDOutageSeconds * fps)
+	if scaled > maxHUDOutageFrames {
+		return maxHUDOutageFrames
+	}
+	return int(scaled)
 }
 
 // normalizeStalledRounds keeps a zero value on the default and lets a negative

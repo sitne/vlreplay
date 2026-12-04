@@ -4,19 +4,14 @@ package vodpipeline
 //
 // Every window runs its own tracker, so one player gets a fresh a1..aN ID in
 // each window and the same ID string names different players from one window to
-// the next. Concatenating the per-window frames would therefore give one bundle
-// slot per name, mix one player's positions with another's, and (when the
-// per-window roster kept different IDs) overflow vodreplay's ten slots. The
-// frames of one player must be renamed to a single representative before the
-// roster bound runs.
-//
-// Two window-local tracks can only be that player when the game rules allow it:
-// same role, the agent labels agree or one is unknown, the later track starts in
-// a later window instead of overlapping, and the player's last position in the
-// earlier window is within the tracker gate of its first position in the later
-// one. The earliest ID of a cluster is its representative; a representative
-// string another cluster already took gets a numeric suffix so every player
-// keeps a unique bundle subject.
+// the next. The frames of one player must be renamed to one ID before the
+// roster bound runs. A track joins a cluster of an earlier window when the game
+// rules allow it: same role, the later track starts after the earlier one ends,
+// and the boundary positions are within the tracker gate. The agent label is
+// evidence, not a condition, because each window labels independently; the
+// cluster's label is the majority of its windows. The earliest ID of a cluster
+// is its representative; a representative string another cluster already took
+// gets a numeric suffix.
 
 import (
 	"fmt"
@@ -25,6 +20,10 @@ import (
 
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
+
+// clusterAgentBonusFraction is how much of the gate a matching agent label buys:
+// a clearly closer boundary position still wins, because labels are per window.
+const clusterAgentBonusFraction = 0.2
 
 // windowTrackID keys a track ID by the window whose tracker issued it. The
 // window is part of the identity because each tracker restarts at a1.
@@ -51,13 +50,13 @@ type windowTrack struct {
 	agentVotes   map[string]int
 }
 
-// windowTrackCluster is the set of window-local tracks that must be one player:
-// same role and agent (or an unknown label), successive windows, and a boundary
-// position inside the gate.
+// windowTrackCluster is the set of window-local tracks joined into one player,
+// with the boundary position and majority label of its latest window.
 type windowTrackCluster struct {
 	rep        string
 	role       string
 	agent      string
+	agentVotes map[string]int
 	order      int
 	lastWindow int
 	lastMs     int64
@@ -68,9 +67,8 @@ type windowTrackCluster struct {
 
 // unifyWindowTracks renames merged window frames to one track ID per player and
 // returns the rename so a caller can carry per-track evidence across it. merged
-// must hold the parts concatenated in order by mergeWindowAnalyses; the caller
-// passes parts separately because the window a frame came from is not
-// recoverable from the merged timeline alone.
+// must hold the parts concatenated in order by mergeWindowAnalyses; the window a
+// frame came from is not recoverable from the merged timeline alone.
 func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rangeStart float64) map[windowTrackID]string {
 	if merged == nil || len(parts) < 2 {
 		return nil
@@ -173,79 +171,98 @@ func majorityRosterLabel(votes map[string]int, current string) string {
 	return best
 }
 
+// newWindowCluster starts a cluster from one track and its label.
+func newWindowCluster(track *windowTrack) *windowTrackCluster {
+	cluster := &windowTrackCluster{
+		rep:        track.key.id,
+		role:       track.role,
+		agent:      track.agent,
+		agentVotes: make(map[string]int, 2),
+		order:      track.order,
+		lastWindow: track.key.window,
+		lastMs:     track.lastMs,
+		lastX:      track.lastX,
+		lastY:      track.lastY,
+		members:    []windowTrackID{track.key},
+	}
+	cluster.voteAgent(track)
+	return cluster
+}
+
+// voteAgent counts one window's label and adopts the majority, so a disagreement
+// between windows changes the label without splitting the player.
+func (c *windowTrackCluster) voteAgent(track *windowTrack) {
+	if track.agent == "" {
+		return
+	}
+	c.agentVotes[track.agent]++
+	c.agent = majorityRosterLabel(c.agentVotes, c.agent)
+}
+
 // clusterWindowTracks joins tracks that the game rules and the boundary
-// position prove to be the same player, and leaves everything else as its own
-// player. A track only joins a cluster whose last member is in an earlier
-// window: overlapping tracks inside one window are two players, and the
-// per-window roster already merges non-overlapping fragments there.
+// position allow to be the same player, and leaves the rest as their own. A
+// track only joins a cluster from an earlier window: overlapping tracks inside
+// one window are two players, and the per-window roster already merged there.
 func clusterWindowTracks(tracks []*windowTrack, gate float64) []*windowTrackCluster {
 	clusters := make([]*windowTrackCluster, 0, len(tracks))
+	agentBonus := gate * clusterAgentBonusFraction
 	for _, track := range tracks {
 		var (
 			best     *windowTrackCluster
-			bestDist = math.Inf(1)
+			bestCost = math.Inf(1)
+			bestGap  int64
 		)
 		for _, cluster := range clusters {
 			if cluster.role != track.role {
 				continue
 			}
-			if track.key.window <= cluster.lastWindow {
-				continue
-			}
-			if track.firstMs <= cluster.lastMs {
-				continue
-			}
-			if cluster.agent != "" && track.agent != "" && cluster.agent != track.agent {
+			if track.key.window <= cluster.lastWindow || track.firstMs <= cluster.lastMs {
 				continue
 			}
 			dist := math.Hypot(track.firstX-cluster.lastX, track.firstY-cluster.lastY)
 			if dist > gate {
 				continue
 			}
-			better := best == nil
-			if !better {
-				switch {
-				case dist < bestDist:
-					better = true
-				case dist == bestDist && cluster.lastMs > best.lastMs:
-					better = true
-				case dist == bestDist && cluster.lastMs == best.lastMs && cluster.order < best.order:
-					better = true
-				}
+			// The label only discounts the distance; the gate and the earlier
+			// window still decide.
+			cost := dist
+			if cluster.agent != "" && track.agent != "" && cluster.agent == track.agent {
+				cost -= agentBonus
+			}
+			// Distance first, then the closer window boundary, then creation
+			// order: the choice never depends on map iteration.
+			gap := track.firstMs - cluster.lastMs
+			better := false
+			switch {
+			case best == nil:
+				better = true
+			case cost < bestCost:
+				better = true
+			case cost == bestCost && gap < bestGap:
+				better = true
+			case cost == bestCost && gap == bestGap && cluster.order < best.order:
+				better = true
 			}
 			if better {
-				best, bestDist = cluster, dist
+				best, bestCost, bestGap = cluster, cost, gap
 			}
 		}
 		if best == nil {
-			clusters = append(clusters, &windowTrackCluster{
-				rep:        track.key.id,
-				role:       track.role,
-				agent:      track.agent,
-				order:      track.order,
-				lastWindow: track.key.window,
-				lastMs:     track.lastMs,
-				lastX:      track.lastX,
-				lastY:      track.lastY,
-				members:    []windowTrackID{track.key},
-			})
+			clusters = append(clusters, newWindowCluster(track))
 			continue
 		}
 		best.members = append(best.members, track.key)
 		best.lastWindow = track.key.window
 		best.lastMs = track.lastMs
 		best.lastX, best.lastY = track.lastX, track.lastY
-		if best.agent == "" {
-			best.agent = track.agent
-		}
+		best.voteAgent(track)
 	}
 	return clusters
 }
 
 // windowTrackRepresentatives resolves every window-local ID to its cluster's
-// representative. Clusters are visited in first-seen order, so the earliest
-// appearance keeps the plain ID; a later player that happens to have started at
-// the same string gets a suffix instead of sharing a bundle slot.
+// representative. The earliest appearance keeps the plain ID; a later player
+// that started at the same string gets a suffix instead of sharing a slot.
 func windowTrackRepresentatives(clusters []*windowTrackCluster) map[windowTrackID]string {
 	reserved := make(map[string]bool, len(clusters))
 	for _, cluster := range clusters {

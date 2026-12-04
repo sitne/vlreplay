@@ -6,14 +6,13 @@
 // internal/replay — a bundle directory holding replay.json, summary.json and one
 // rounds/rNN.bin movement binary per round.
 //
-// The output is deliberately the same format internal/vrf writes, so
-// replay.Load reads it back, replay.Validate checks it and the existing viewer
-// draws it without a VOD-specific code path. What a VOD cannot observe is left
-// out instead of invented: the bundle carries no kills, abilities, spike events
-// or HUD values, and every pose faces 0 degrees because a minimap marker has no
-// yaw. Rounds are emitted with a constant attacker start team, because side
-// switching is not recoverable from tracked positions alone; callers that know
-// the sides must post-process the round fields themselves.
+// The output is the same format internal/vrf writes, so replay.Load reads it,
+// replay.Validate checks it and the existing viewer draws it without a
+// VOD-specific code path. What a VOD cannot observe is left out instead of
+// invented: no kills, abilities, spike events or HUD values, and every pose
+// faces 0 degrees because a minimap marker has no yaw. Rounds carry a constant
+// attacker start team, because side switching is not recoverable from tracked
+// positions alone; callers that know the sides must post-process them.
 package vodreplay
 
 import (
@@ -255,20 +254,21 @@ type agentVote struct {
 // binary's per-frame player order and every timeline slot field mean.
 //
 // The detector can name a different agent in different frames of one track: a
-// partially occluded marker at the start of a round, or one wrong template
-// match, used to name the whole player because the first non-empty label was
-// kept. Each track now gets the label it carries in most of its frames, and the
-// summed detector score only breaks a tie, so a single confident misread cannot
-// rename a player. A roster in which two players of one side still carry the
-// same agent is reported as a warning and the duplicates are marked in their
-// display names ("Chamber (2)"): a VALORANT team picks an agent at most once, so
-// the duplication is a detector error even though the positions are real, and
-// the suffix shows the ambiguity instead of inventing a different agent.
+// partially occluded marker, or one wrong template match. Each track gets the
+// label it carries in most of its frames, with the summed score only breaking a
+// tie, so one confident misread cannot rename a player. The start team is voted
+// the same way; taking it from the first observation put a track on the wrong
+// side for the whole bundle after a single misread ring. A roster in which two
+// players of one side still carry the same agent is reported as a warning and
+// the duplicates are marked in their display names ("Chamber (2)"): a VALORANT
+// team picks an agent at most once, and the suffix shows the ambiguity instead
+// of inventing a different agent.
 func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList) ([]replay.Player, [][]trackPoint) {
 	slotOf := make(map[string]int)
 	players := make([]replay.Player, 0, 10)
 	tracks := make([][]trackPoint, 0, 10)
 	votes := make([]map[string]*agentVote, 0, 10)
+	roles := make([]map[string]int, 0, 10)
 
 	for _, frame := range analysis.Frames {
 		for _, agent := range frame.Agents {
@@ -283,8 +283,8 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 				players = append(players, replay.Player{Subject: id, Slot: slot})
 				tracks = append(tracks, nil)
 				votes = append(votes, nil)
+				roles = append(roles, nil)
 			}
-			player := &players[slot]
 			if slug := strings.TrimSpace(agent.Agent); slug != "" {
 				if votes[slot] == nil {
 					votes[slot] = make(map[string]*agentVote, 4)
@@ -299,8 +299,11 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 					vote.score += agent.Score
 				}
 			}
-			if player.StartTeam == "" {
-				player.StartTeam = startTeamOf(agent.Role)
+			if role := strings.TrimSpace(agent.Role); role != "" {
+				if roles[slot] == nil {
+					roles[slot] = make(map[string]int, 2)
+				}
+				roles[slot][role]++
 			}
 			if !isFinite(agent.X) || !isFinite(agent.Y) {
 				continue
@@ -311,6 +314,7 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 
 	for i := range players {
 		players[i].DeveloperName = mostVotedAgent(votes[i])
+		players[i].StartTeam = startTeamOf(mostVotedRole(roles[i]))
 		resolvePlayerAgent(&players[i], meta)
 	}
 	disambiguateDuplicateAgents(players, warnings)
@@ -321,8 +325,7 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 }
 
 // mostVotedAgent returns the agent the detector reported most often for one
-// track. The summed score breaks a count tie, and the slug breaks a full tie, so
-// the choice never depends on map iteration order.
+// track; the summed score and then the slug break a count tie.
 func mostVotedAgent(votes map[string]*agentVote) string {
 	best := ""
 	var bestVote *agentVote
@@ -342,6 +345,21 @@ func mostVotedAgent(votes map[string]*agentVote) string {
 		}
 		if better {
 			best, bestVote = slug, vote
+		}
+	}
+	return best
+}
+
+// mostVotedRole returns the role the tracker reported for most of the track's
+// frames, with a lexicographic tie-break for determinism.
+func mostVotedRole(votes map[string]int) string {
+	best, bestCount := "", 0
+	for role, count := range votes {
+		switch {
+		case count > bestCount:
+			best, bestCount = role, count
+		case count == bestCount && role < best:
+			best = role
 		}
 	}
 	return best

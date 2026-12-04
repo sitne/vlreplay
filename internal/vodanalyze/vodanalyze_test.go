@@ -761,37 +761,45 @@ func TestTrackerReusesRetiredIDs(t *testing.T) {
 	}
 }
 
-// TestTrackerAssignsAtTheIDCap pins rules (b) and (c): once the ID budget is
-// spent, a same-role candidate is assigned to the most plausible existing ID,
-// and a candidate that has no same-role track is counted and dropped.
+// TestTrackerAssignsAtTheIDCap pins the ID-budget rule: once the budget is
+// spent, a same-role candidate is assigned to an existing ID only when it is
+// inside the reacquire radius, so a marker of another player cannot be stapled
+// onto a track and mix two players' positions into one history. A candidate
+// with no track close enough, or no same-role track at all, is counted and
+// dropped.
 func TestTrackerAssignsAtTheIDCap(t *testing.T) {
 	transform := minimap.Transform{Size: 400}
-	tr := newTracker(TrackingOptions{MaxAge: 1, MaxDistanceFraction: 0.05, MaxIDs: 1}, 2)
+	// 2 fps, size 400, fraction 0.05: gate 20 px, reacquire radius 40 px.
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05, MaxIDs: 1}, 2)
 
 	tr.update(0, detectOne("jett", "atk", 100, 100), transform)
 	if tr.nextID != 1 {
 		t.Fatalf("issued IDs = %d, want 1", tr.nextID)
 	}
-	// Frame 2 is beyond MaxAge, so the track cannot be matched by distance;
-	// the cap turns the far candidate into a reassignment of a1.
-	got := tr.update(2, detectOne("jett", "atk", 350, 350), transform)
+	// 30 px is outside the 20 px gate, so the first pass cannot match, and the
+	// different agent stops the reacquire pass; the cap then assigns the
+	// candidate to a1 because 30 px is inside the 40 px radius.
+	got := tr.update(1, detectOne("omen", "atk", 130, 100), transform)
 	if tr.nextID != 1 {
 		t.Fatalf("issued IDs = %d, want the cap of 1", tr.nextID)
 	}
 	if len(got) != 1 || got[0].ID != "a1" {
 		t.Fatalf("capped candidate IDs = %+v, want the existing a1", got)
 	}
-	if math.Abs(got[0].X-0.875) > 0.01 || math.Abs(got[0].Y-0.875) > 0.01 {
-		t.Fatalf("reassigned position = (%.3f, %.3f), want the candidate's (0.875, 0.875)", got[0].X, got[0].Y)
+	// A jump to the far corner is 333 px from a1's last position: outside every
+	// radius, so the spent budget must not staple that marker onto a1.
+	got = tr.update(2, detectOne("jett", "atk", 350, 350), transform)
+	if len(got) != 0 {
+		t.Fatalf("far capped candidate emitted %+v, want none", got)
 	}
-	// No defense track exists and the budget is spent: the candidate is
+	// No defense track exists and the budget is spent: the far candidate is
 	// dropped and counted instead of growing the roster.
 	got = tr.update(3, detectOne("sova", "def", 200, 200), transform)
 	if len(got) != 0 {
 		t.Fatalf("unplaceable candidate emitted %+v, want none", got)
 	}
-	if tr.nextID != 1 || tr.dropped != 1 {
-		t.Fatalf("issued IDs = %d, dropped = %d, want 1 and 1", tr.nextID, tr.dropped)
+	if tr.nextID != 1 || tr.dropped != 2 {
+		t.Fatalf("issued IDs = %d, dropped = %d, want 1 and 2", tr.nextID, tr.dropped)
 	}
 }
 
@@ -1139,24 +1147,37 @@ func TestTrimRosterMergesSplitTracksOfTheSamePlayer(t *testing.T) {
 	}
 }
 
-// TestTrimRosterMergeGapFollowsTheClock pins the gap threshold: a split track
-// rejoining within five seconds (ten frames at 2 fps) merges, one rejoining
-// later does not.
+// TestTrimRosterMergeGapFollowsTheClock pins the gap threshold and its
+// scaling: the window is fifteen seconds, measured in frames at the analysis
+// rate, so the same rejoining marker merges at 1, 2 and 4 fps and stops merging
+// one second later in each case.
 func TestTrimRosterMergeGapFollowsTheClock(t *testing.T) {
-	makeFrames := func(lastFrame int) []Frame {
-		frames := make([]Frame, lastFrame+1)
-		frames[0] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
-		frames[1] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
-		frames[lastFrame] = Frame{Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "jett"}}}
-		return frames
-	}
-	// a1 ends at frame 1; the gap to frame 12 is ten silent frames.
-	if got := trimmedIDs(t, makeFrames(12), 2); len(got) != 1 || !got["a1"] {
-		t.Fatalf("ten-frame gap IDs = %v, want the merged a1", got)
-	}
-	// One frame later the gap is eleven frames: past the threshold.
-	if got := trimmedIDs(t, makeFrames(13), 2); len(got) != 2 {
-		t.Fatalf("eleven-frame gap IDs = %v, want both a1 and a2", got)
+	for _, tc := range []struct {
+		fps       float64
+		gapFrames int
+	}{
+		{fps: 1, gapFrames: 15},
+		{fps: 2, gapFrames: 30},
+		{fps: 4, gapFrames: 60},
+	} {
+		if got := rosterMergeGapFrames(tc.fps); got != tc.gapFrames {
+			t.Errorf("fps %v: merge gap = %d frames, want %d", tc.fps, got, tc.gapFrames)
+		}
+		makeFrames := func(lastFrame int) []Frame {
+			frames := make([]Frame, lastFrame+1)
+			frames[0] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
+			frames[1] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
+			frames[lastFrame] = Frame{Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "jett"}}}
+			return frames
+		}
+		// a1 ends at frame 1, so the gap is lastFrame-2 silent frames: the
+		// window itself still merges and one frame more splits.
+		if got := trimmedIDs(t, makeFrames(tc.gapFrames+2), tc.fps); len(got) != 1 || !got["a1"] {
+			t.Errorf("fps %v: %d-frame gap IDs = %v, want the merged a1", tc.fps, tc.gapFrames, got)
+		}
+		if got := trimmedIDs(t, makeFrames(tc.gapFrames+3), tc.fps); len(got) != 2 {
+			t.Errorf("fps %v: %d-frame gap IDs = %v, want both a1 and a2", tc.fps, tc.gapFrames+1, got)
+		}
 	}
 }
 
@@ -1414,6 +1435,171 @@ func TestAnalyzeMergesSplitIDsIntoOnePlayer(t *testing.T) {
 	for i, frame := range analysis.Frames {
 		if len(frame.Agents) != 1 || frame.Agents[0].ID != "a1" {
 			t.Fatalf("frame %d agents = %+v, want the split merged into a1", i, frame.Agents)
+		}
+	}
+}
+
+// TestTrimRosterRemapsAcrossRoundBoundaries pins the remap's time rule: an
+// unselected ID's observation is attributed to the nearest kept same-role player
+// by position alone. The kept player's history stops at frame 3 and the
+// observations are 347 frames (almost six minutes at 1 fps) later, so any remap
+// bounded by the merge window would have dropped every one of them.
+func TestTrimRosterRemapsAcrossRoundBoundaries(t *testing.T) {
+	const frameCount = 400
+	frames := make([]Frame, frameCount)
+	add := func(frame int, id, agent string, x, y float64) {
+		frames[frame].Agents = append(frames[frame].Agents, TrackedAgent{
+			ID: id, Role: minimap.RoleAttack, Agent: agent, X: x, Y: y, Score: 0.9,
+		})
+	}
+	for frame := 0; frame < 4; frame++ {
+		add(frame, "a1", "jett", 0.30, 0.30)
+	}
+	for frame := 350; frame < 353; frame++ {
+		add(frame, "a2", "omen", 0.31, 0.31)
+	}
+
+	trimmed, stats := trimRoster(frames, 2, 1)
+	for frame := 350; frame < 353; frame++ {
+		if len(trimmed[frame].Agents) != 1 || trimmed[frame].Agents[0].ID != "a1" {
+			t.Fatalf("frame %d agents = %+v, want the remapped a1", frame, trimmed[frame].Agents)
+		}
+		if got := trimmed[frame].Agents[0].X; math.Abs(got-0.31) > 1e-9 {
+			t.Fatalf("frame %d remapped position = %v, want the observation's 0.31", frame, got)
+		}
+	}
+	want := RosterStats{TrackIDs: 2, KeptPlayers: 1, RemappedObservations: 3, DroppedObservations: 0}
+	if stats != want {
+		t.Fatalf("stats = %+v, want %+v", stats, want)
+	}
+}
+
+// TestTrimRosterFavoursCoverageOverDensity pins the selection rule: evidence is
+// the covered round slots times the observations, so a player seen once in each
+// of six slots beats one seen twelve times inside a single round, which is the
+// choice the old observation count made the other way round.
+func TestTrimRosterFavoursCoverageOverDensity(t *testing.T) {
+	const (
+		slotFrames = 120
+		slotCount  = 6
+	)
+	frames := make([]Frame, slotCount*slotFrames)
+	for slot := 0; slot < slotCount; slot++ {
+		frames[slot*slotFrames].Agents = append(frames[slot*slotFrames].Agents, TrackedAgent{
+			ID: "wide", Role: minimap.RoleAttack, Agent: "neon", X: 0.2, Y: 0.2, Score: 0.9,
+		})
+	}
+	for frame := 0; frame < 12; frame++ {
+		frames[frame].Agents = append(frames[frame].Agents, TrackedAgent{
+			ID: "dense", Role: minimap.RoleAttack, Agent: "sage", X: 0.8, Y: 0.8, Score: 0.9,
+		})
+	}
+
+	trimmed, _ := trimRoster(frames, 2, 1)
+	kept := map[string]bool{}
+	for _, frame := range trimmed {
+		for _, agent := range frame.Agents {
+			kept[agent.ID] = true
+		}
+	}
+	if !kept["wide"] || kept["dense"] {
+		t.Fatalf("kept IDs = %v, want the six-slot wide player instead of the single-round dense one", kept)
+	}
+}
+
+// TestTrimRosterKeepsCoverageOnALongWindow is the acceptance target for the real
+// 45-minute measurements: of the observations the bound has to place, fewer than
+// 30% may be dropped, and every kept player must still be present in at least
+// 90% of the analyzed frames. The measured baseline was 82.81% coverage and
+// 57.4% dropped, and the fix must not come near it.
+//
+// The analysis is 45 minutes at 1 fps with ten players whose tracks the tracker
+// restarts after every eighth-frame gap (fragment IDs that merge), twenty
+// three-frame label confusions near a player (remapped) and five far from the
+// roster (dropped).
+func TestTrimRosterKeepsCoverageOnALongWindow(t *testing.T) {
+	const (
+		frameCount  = 45 * 60
+		playerCount = 10
+		missMod     = 25
+		segment     = 300
+		segmentGap  = 8
+	)
+	homeX := func(i int) float64 { return 0.08 + 0.14*float64(i%5) }
+	homeY := func(i int) float64 {
+		if i >= 5 {
+			return 0.75
+		}
+		return 0.2
+	}
+	roleOf := func(i int) string {
+		if i >= 5 {
+			return minimap.RoleDefense
+		}
+		return minimap.RoleAttack
+	}
+
+	frames := make([]Frame, frameCount)
+	for f := 0; f < frameCount; f++ {
+		for i := 0; i < playerCount; i++ {
+			if (f+i*7)%missMod == 0 || f%segment < segmentGap {
+				continue
+			}
+			frames[f].Agents = append(frames[f].Agents, TrackedAgent{
+				ID:    fmt.Sprintf("p%d_%d", i, f/segment),
+				Role:  roleOf(i),
+				Agent: fmt.Sprintf("agent%d", i),
+				X:     homeX(i) + 0.01*float64((f+i)%3),
+				Y:     homeY(i),
+				Score: 0.9,
+			})
+		}
+	}
+	addGhost := func(g int, x, y float64) {
+		base := g % playerCount
+		for f := 0; f < 3; f++ {
+			frame := 100 + g*100 + f
+			frames[frame].Agents = append(frames[frame].Agents, TrackedAgent{
+				ID:    fmt.Sprintf("ghost%d", g),
+				Role:  roleOf(base),
+				Agent: fmt.Sprintf("ghostagent%d", g),
+				X:     x, Y: y, Score: 0.9,
+			})
+		}
+	}
+	for g := 0; g < 20; g++ {
+		base := g % playerCount
+		addGhost(g, homeX(base)+0.02, homeY(base))
+	}
+	for g := 20; g < 25; g++ {
+		addGhost(g, 0.95, 0.95)
+	}
+
+	trimmed, stats := trimRoster(frames, DefaultMaxRoster, 1)
+	if stats.KeptPlayers != playerCount {
+		t.Fatalf("kept %d players, want the %d real ones", stats.KeptPlayers, playerCount)
+	}
+	if want := 90 + 25; stats.TrackIDs != want {
+		t.Fatalf("track IDs = %d, want %d", stats.TrackIDs, want)
+	}
+	placed := stats.RemappedObservations + stats.DroppedObservations
+	if placed == 0 {
+		t.Fatal("no observation needed placing, so the bound was not exercised")
+	}
+	if rate := float64(stats.DroppedObservations) / float64(placed); rate >= 0.30 {
+		t.Fatalf("dropped %.1f%% of the observations needing placement, want below 30%%", rate*100)
+	}
+
+	seen := make(map[string]int, playerCount)
+	for _, frame := range trimmed {
+		for _, agent := range frame.Agents {
+			seen[agent.ID]++
+		}
+	}
+	for i := 0; i < playerCount; i++ {
+		id := fmt.Sprintf("p%d_0", i)
+		if got := float64(seen[id]) / float64(frameCount); got < 0.90 {
+			t.Errorf("player %q covers %.1f%% of the window, want at least 90%%", id, got*100)
 		}
 	}
 }

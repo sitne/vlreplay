@@ -12,6 +12,7 @@ import (
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/library"
+	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/viewer"
@@ -787,5 +788,41 @@ func TestBuildAllowsTheSameAgentOnBothSides(t *testing.T) {
 		if got := bundle.Players[i].AgentName; got != "chamber" {
 			t.Errorf("player %d agentName = %q, want the plain chamber", i, got)
 		}
+	}
+}
+
+// TestBuildStartTeamFollowsTheMajorityRole pins the side vote: the first
+// observation used to fix a track's start team, so a ring misread for one frame
+// at the start of the round put the player on the wrong side for the whole
+// bundle. A 20-minute window came out with six attackers and four defenders
+// from exactly that; the side now follows most of the track's frames.
+func TestBuildStartTeamFollowsTheMajorityRole(t *testing.T) {
+	dir := t.TempDir()
+	analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+	for frame := 0; frame < 10; frame++ {
+		role := minimap.RoleDefense
+		if frame == 0 {
+			// One misread ring on the first frame of the round.
+			role = minimap.RoleAttack
+		}
+		analysis.Frames = append(analysis.Frames, vodanalyze.Frame{
+			TMs: int64(frame) * 500,
+			Agents: []vodanalyze.TrackedAgent{{
+				ID: "a1", Agent: "jett", Role: role, X: 0.5, Y: 0.5, Score: 0.9,
+			}},
+		})
+	}
+
+	bundle, err := Build(analysis, testRounds()[:1], testMetadata(), Options{
+		Dir: dir, ReplayID: "start-team", BuyPhaseMs: DefaultBuyPhaseMs,
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(bundle.Players) != 1 {
+		t.Fatalf("players = %d, want 1", len(bundle.Players))
+	}
+	if got := bundle.Players[0].StartTeam; got != "defender" {
+		t.Fatalf("startTeam = %q, want the nine-frame majority %q", got, "defender")
 	}
 }

@@ -236,9 +236,9 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 
 	// Every unmatched candidate is placed by, in order of preference: a live
 	// same-role same-agent track within the wider reacquire radius, a retired
-	// same-role ID, a new ID, or an existing same-role track once the ID budget
-	// is spent. Candidate order keeps the result deterministic for equal
-	// detectors.
+	// same-role ID, a new ID, or an existing same-role track that is close
+	// enough once the ID budget is spent. Candidate order keeps the result
+	// deterministic for equal detectors.
 	//
 	// The reacquire step is what stops one marker from becoming two IDs: a
 	// candidate just outside the gate is still the same player when the agent
@@ -271,7 +271,7 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 		// The ID budget is spent: prefer a plausible existing ID of the same
 		// role over losing the detection entirely, and count what cannot be
 		// placed.
-		if ti, ok := t.assignToExisting(c, emitted); ok {
+		if ti, ok := t.assignToExisting(frame, c, emitted, reacquireRadius); ok {
 			t.move(ti, c, frame)
 			emitted[ti] = true
 			continue
@@ -372,20 +372,23 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 	return best, best >= 0
 }
 
-// assignToExisting picks the live track of c's role that most plausibly owns
-// the candidate: a same-agent track first, then the nearest one. Tracks that
-// already emitted a position this frame are not candidates, because one
-// marker cannot belong to two IDs.
-func (t *tracker) assignToExisting(c minimap.Candidate, emitted map[int]bool) (int, bool) {
+// assignToExisting picks the live track of c's role that most plausibly owns the
+// candidate: a same-agent track first, then the nearest one, and only within
+// radius. That radius is what keeps the last-resort assignment from stapling a
+// marker onto whichever track of its role happens to be left.
+func (t *tracker) assignToExisting(frame int, c minimap.Candidate, emitted map[int]bool, radius float64) (int, bool) {
 	best := -1
 	bestDist := math.Inf(1)
 	bestSame := false
 	for ti, tr := range t.tracks {
-		if emitted[ti] || tr.role != c.Role {
+		if emitted[ti] || tr.role != c.Role || frame-tr.last > t.maxAge {
+			continue
+		}
+		dist := math.Hypot(c.PX-tr.px, c.PY-tr.py)
+		if dist > radius {
 			continue
 		}
 		same := tr.agent == c.Agent
-		dist := math.Hypot(c.PX-tr.px, c.PY-tr.py)
 		switch {
 		case best < 0:
 			best, bestDist, bestSame = ti, dist, same

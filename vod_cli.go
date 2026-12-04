@@ -1052,6 +1052,7 @@ func classifyVODFailure(err error, fallbackStage string) (string, int) {
 	// Argument-level errors that reached the pipeline still mean usage.
 	case errors.Is(err, vod.ErrInvalidURL),
 		errors.Is(err, vod.ErrInvalidRange),
+		errors.Is(err, vod.ErrFPSBelowMinimum),
 		errors.Is(err, vodanalyze.ErrInvalidRange),
 		errors.Is(err, vodanalyze.ErrInvalidMap),
 		errors.Is(err, vodanalyze.ErrMissingURL),

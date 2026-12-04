@@ -190,6 +190,40 @@ func TestStartVODJobCompletesAndRegistersBundle(t *testing.T) {
 	}
 }
 
+// TestVODJobReportsTheEffectiveFPS checks the completion message and the job
+// warnings when the extraction lowered the rate to fit its frame budget.
+func TestVODJobReportsTheEffectiveFPS(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManager(config.Paths{DataDir: dataDir})
+	const warning = "the 4500s range at 2 fps would need 9000 frames (limit 6000); sampling at 1 fps instead"
+	mgr.vodRunner = func(ctx context.Context, opts vodpipeline.Options) (*vodpipeline.Result, error) {
+		if err := writeVODTestBundle(opts.BundleDir); err != nil {
+			return nil, err
+		}
+		return &vodpipeline.Result{
+			BundleDir:    opts.BundleDir,
+			Rounds:       make([]rounds.Round, 2),
+			Warnings:     []string{warning},
+			EffectiveFPS: 1,
+		}, nil
+	}
+
+	job, err := mgr.StartVODJob(testVODRequest())
+	if err != nil {
+		t.Fatalf("StartVODJob: %v", err)
+	}
+	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	if !strings.Contains(done.Message, "fps 1 で実行") {
+		t.Errorf("message = %q, want the effective rate", done.Message)
+	}
+	if !strings.Contains(done.Message, "警告 1 件") {
+		t.Errorf("message = %q, want the warning count", done.Message)
+	}
+	if len(done.Warnings) != 1 || done.Warnings[0] != warning {
+		t.Errorf("warnings = %v, want the fps note", done.Warnings)
+	}
+}
+
 // TestVODAgentListsBuildsTheDetectorLists checks the roster translation: every
 // agent of the map is listed for both ring colours, duplicates are collapsed
 // and an absent roster stays absent so the pipeline's ErrNoAgents is visible.
@@ -333,6 +367,12 @@ func TestStartVODJobClassifiesFailures(t *testing.T) {
 			err:         fmt.Errorf("%w: 0 HUD observations", vodpipeline.ErrNoRounds),
 			wantMessage: "ラウンドを推定できませんでした",
 			wantDetail:  "no rounds",
+		},
+		{
+			name:        "fps below minimum",
+			err:         fmt.Errorf("vodpipeline: extract VOD frames: %w", vod.ErrFPSBelowMinimum),
+			wantMessage: "fps は 1 以上",
+			wantDetail:  "below the minimum",
 		},
 	}
 

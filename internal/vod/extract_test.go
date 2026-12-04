@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -277,7 +278,7 @@ func TestExtractFramesBuildsTheCommands(t *testing.T) {
 	}
 }
 
-func TestExtractFramesClampsFPS(t *testing.T) {
+func TestExtractFramesNormalizesFPS(t *testing.T) {
 	cases := []struct {
 		name string
 		fps  float64
@@ -286,7 +287,6 @@ func TestExtractFramesClampsFPS(t *testing.T) {
 		{"unset", 0, "fps=1"},
 		{"negative", -3, "fps=1"},
 		{"nan", math.NaN(), "fps=1"},
-		{"below minimum", 0.4, "fps=1"},
 		{"fractional", 2.5, "fps=2.5"},
 		{"above maximum", 99, "fps=5"},
 	}
@@ -555,30 +555,140 @@ func TestExtractFramesWarnsAboutALongBudget(t *testing.T) {
 	}
 }
 
-func TestExtractFramesRejectsTooManyFrames(t *testing.T) {
-	// 75 minutes at 5 fps is 22500 frames: the range fits, the frame budget
-	// does not.
+// budgetRunner simulates an ffmpeg that writes exactly the frames the fps
+// filter and duration imply, so a test can count the frames a real run would
+// produce.
+func budgetRunner(t *testing.T, duration float64) *fakeRunner {
+	t.Helper()
+	return &fakeRunner{fn: func(_ context.Context, call fakeCall, _ io.Writer, _ io.Writer) error {
+		switch call.exe {
+		case fakeTools.YTDLP:
+			out := argValue(t, call.args, "-o")
+			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("fake section bytes"), 0o644)
+		case fakeTools.FFmpeg:
+			raw := strings.TrimPrefix(argValue(t, call.args, "-vf"), "fps=")
+			fps, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				t.Fatalf("-vf fps value %q: %v", raw, err)
+			}
+			writeFrames(t, call.args[len(call.args)-1], int(math.Ceil(duration*fps)), 1)
+		}
+		return nil
+	}}
+}
+
+func TestExtractFramesLowersFPSForTheFrameBudget(t *testing.T) {
+	// 75 minutes at 2 fps is 9000 frames; the 6000-frame budget lowers the
+	// rate to floor(6000/4500) = 1 fps instead of failing the run.
 	opts := testOptions(t.TempDir())
-	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxRangeSeconds, MaxFPS
+	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxRangeSeconds, 2
+	var warned []string
+	opts.Warn = func(message string) { warned = append(warned, message) }
+	run := budgetRunner(t, MaxRangeSeconds)
+	opts.runner = run
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if res.EffectiveFPS != 1 {
+		t.Errorf("EffectiveFPS = %v, want 1", res.EffectiveFPS)
+	}
+	if res.Frames > MaxFrames || res.Frames != int(MaxRangeSeconds) {
+		t.Errorf("frames = %d, want %d (budget %d)", res.Frames, MaxRangeSeconds, MaxFrames)
+	}
+	calls := run.recorded()
+	if got := argValue(t, calls[len(calls)-1].args, "-vf"); got != "fps=1" {
+		t.Errorf("-vf = %q, want fps=1", got)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "9000") || !strings.Contains(warned[0], "6000") {
+		t.Fatalf("Warn = %v, want one note naming 9000 frames and the 6000 limit", warned)
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0] != warned[0] {
+		t.Errorf("Result.Warnings = %v, want the same note", res.Warnings)
+	}
+}
+
+func TestExtractFramesKeepsFPSWithinTheFrameBudget(t *testing.T) {
+	cases := []struct {
+		name    string
+		seconds float64
+		fps     float64
+		frames  int
+	}{
+		{"600s at 2 fps", 600, 2, 1200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOptions(t.TempDir())
+			opts.StartSec, opts.EndSec, opts.FPS = 0, tc.seconds, tc.fps
+			var warned []string
+			opts.Warn = func(message string) { warned = append(warned, message) }
+			opts.runner = budgetRunner(t, tc.seconds)
+
+			res, err := ExtractFrames(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("ExtractFrames: %v", err)
+			}
+			if res.EffectiveFPS != tc.fps {
+				t.Errorf("EffectiveFPS = %v, want %v", res.EffectiveFPS, tc.fps)
+			}
+			if res.Frames != tc.frames {
+				t.Errorf("frames = %d, want %d", res.Frames, tc.frames)
+			}
+			if len(warned) != 0 || len(res.Warnings) != 0 {
+				t.Errorf("a run inside the budget warned: %v / %v", warned, res.Warnings)
+			}
+		})
+	}
+}
+
+func TestExtractFramesRejectsFPSBelowMinimum(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.FPS = 0.5
 	run := successRunner(t, 1, 1)
 	opts.runner = run
 
 	_, err := ExtractFrames(context.Background(), opts)
-	if !errors.Is(err, ErrTooManyFrames) {
-		t.Fatalf("error = %v, want ErrTooManyFrames", err)
-	}
-	if want := fmt.Sprint(MaxRangeSeconds * MaxFPS); !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "6000") {
-		t.Errorf("the error must name the requested and the allowed frame counts: %v", err)
+	if !errors.Is(err, ErrFPSBelowMinimum) {
+		t.Fatalf("error = %v, want ErrFPSBelowMinimum", err)
 	}
 	if len(run.recorded()) != 0 {
-		t.Fatal("no tool may run when the frame budget is already exceeded")
+		t.Fatal("no tool may run for a rate below the minimum")
+	}
+}
+
+func TestFitFPS(t *testing.T) {
+	cases := []struct {
+		name    string
+		fps     float64
+		seconds float64
+		want    float64
+		lowered bool
+	}{
+		{"75 minutes at 2 fps", 2, MaxRangeSeconds, 1, true},
+		{"75 minutes at 5 fps", 5, MaxRangeSeconds, 1, true},
+		{"600s at 2 fps", 2, 600, 2, false},
+		{"exactly the budget", 5, 1200, 5, false},
+		{"fractional request inside the budget", 1.5, 3000, 1.5, false},
+		{"fractional request over the budget", 2.5, 3000, 2, true},
+		{"1 fps at the maximum range", 1, MaxRangeSeconds, 1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, lowered, err := fitFPS(tc.fps, tc.seconds)
+			if err != nil {
+				t.Fatalf("fitFPS(%v, %v): %v", tc.fps, tc.seconds, err)
+			}
+			if got != tc.want || lowered != tc.lowered {
+				t.Errorf("fitFPS(%v, %v) = (%v, %v), want (%v, %v)",
+					tc.fps, tc.seconds, got, lowered, tc.want, tc.lowered)
+			}
+		})
 	}
 
-	// Exactly the budget is allowed.
-	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxFrames/MaxFPS, MaxFPS
-	opts.runner = successRunner(t, 1, 1)
-	if _, err := ExtractFrames(context.Background(), opts); err != nil {
-		t.Fatalf("exactly %d frames must be allowed: %v", MaxFrames, err)
+	if _, _, err := fitFPS(1, MaxFrames*2); !errors.Is(err, ErrTooManyFrames) {
+		t.Fatalf("a window that needs more than MaxFrames at 1 fps must fail, got %v", err)
 	}
 }
 

@@ -813,6 +813,7 @@ func TestVODAnalyzeUsageFailures(t *testing.T) {
 		{"bad start", []string{"analyze", "--url", "https://youtu.be/abc", "--map", "ascent", "--start", "1:99", "--end", "2:00"}, "--start:"},
 		{"end before start", []string{"analyze", "--url", "https://youtu.be/abc", "--map", "ascent", "--start", "2:00", "--end", "1:00"}, "must be after"},
 		{"fps too high", []string{"analyze", "--url", "https://youtu.be/abc", "--map", "ascent", "--start", "1:00", "--end", "2:00", "--fps", "6"}, "--fps"},
+		{"negative window", []string{"analyze", "--url", "https://youtu.be/abc", "--map", "ascent", "--start", "1:00", "--end", "2:00", "--window", "-1"}, "--window"},
 		{"unknown flag", []string{"analyze", "--nope"}, "invalid analyze flags"},
 	}
 	for _, tc := range cases {
@@ -849,6 +850,7 @@ func TestVODAnalyzeFlagsReachThePipeline(t *testing.T) {
 		"--start", "1:02:03",
 		"--end", "1:10:03",
 		"--fps", "3",
+		"--window", "900",
 		"--title", "quarterfinal",
 	)
 	if code != vodExitOK {
@@ -859,6 +861,9 @@ func TestVODAnalyzeFlagsReachThePipeline(t *testing.T) {
 	}
 	if got.StartSec != 3723 || got.EndSec != 4203 || got.FPS != 3 {
 		t.Errorf("range/fps = %v-%v @ %v", got.StartSec, got.EndSec, got.FPS)
+	}
+	if got.MaxWindowSeconds != 900 {
+		t.Errorf("MaxWindowSeconds = %v, want the --window value 900", got.MaxWindowSeconds)
 	}
 	if got.DataDir != h.data {
 		t.Errorf("DataDir = %q, want %q", got.DataDir, h.data)
@@ -935,6 +940,9 @@ func TestVODAnalyzeVLRRosterReachesThePipeline(t *testing.T) {
 	}
 	if inspectedURL != vlrURL {
 		t.Errorf("inspected %q, want %q", inspectedURL, vlrURL)
+	}
+	if got.MaxWindowSeconds != vodpipeline.DefaultWindowSeconds {
+		t.Errorf("MaxWindowSeconds = %v, want the default %v", got.MaxWindowSeconds, vodpipeline.DefaultWindowSeconds)
 	}
 	want := []string{"jett", "omen", "sova"}
 	if !reflect.DeepEqual(got.AttackAgents, want) || !reflect.DeepEqual(got.DefenseAgents, want) {

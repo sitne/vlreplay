@@ -1,7 +1,6 @@
 package ingest
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/sitne/vlreplay/internal/vod"
@@ -90,11 +89,12 @@ func TestEstimateVLRMapVODRange(t *testing.T) {
 	}
 }
 
-// TestEstimateVLRMapVODRangeClampsToTheExtractorLimit pins the case a real
-// broadcast produced: the next map starts 4734 s after this one, past the
-// extractor's 75-minute cap. The estimate is trimmed to the cap and says so,
-// instead of failing the run later with vod.ErrRangeTooLong.
-func TestEstimateVLRMapVODRangeClampsToTheExtractorLimit(t *testing.T) {
+// TestEstimateVLRMapVODRangeKeepsTheNextMapEnd pins the case a real broadcast
+// produced: the next map starts 4734 s after this one, past the extractor's
+// per-window limit. The estimate keeps the exact upper bound, because
+// internal/vodpipeline analyzes the range as several windows; trimming it would
+// drop the map's last rounds.
+func TestEstimateVLRMapVODRangeKeepsTheNextMapEnd(t *testing.T) {
 	maps := []VLRMapInfo{
 		{
 			MapIndex: 0, MapName: "Ascent", ScoreA: 13, ScoreB: 9, Supported: true,
@@ -112,26 +112,17 @@ func TestEstimateVLRMapVODRangeClampsToTheExtractorLimit(t *testing.T) {
 	if est.StartSec == nil || *est.StartSec != 1500-vodStartLeadInSec {
 		t.Fatalf("StartSec = %v, want %d", est.StartSec, 1500-vodStartLeadInSec)
 	}
-	wantEnd := 1500 - vodStartLeadInSec + vod.MaxRangeSeconds
-	if est.EndSec == nil || *est.EndSec != wantEnd {
-		t.Fatalf("EndSec = %v, want the clamped %d", est.EndSec, wantEnd)
+	if est.EndSec == nil || *est.EndSec != 6204 {
+		t.Fatalf("EndSec = %v, want the next map's 6204", est.EndSec)
 	}
-	if got := *est.EndSec - *est.StartSec; got != vod.MaxRangeSeconds {
-		t.Errorf("clamped window = %d s, want %d", got, vod.MaxRangeSeconds)
-	}
-	if len(est.Warnings) != 1 {
-		t.Fatalf("Warnings = %v, want the clamp reported once", est.Warnings)
-	}
-	for _, want := range []string{"1:15:00", "1:39:30", "1:43:24"} {
-		if !strings.Contains(est.Warnings[0], want) {
-			t.Errorf("warning %q does not mention %s", est.Warnings[0], want)
-		}
+	if got := *est.EndSec - *est.StartSec; got <= vod.MaxRangeSeconds {
+		t.Errorf("window = %d s, want more than the per-extraction limit %d", got, vod.MaxRangeSeconds)
 	}
 }
 
-// TestEstimateVLRMapVODRangeClampsTheScoreEstimate covers the other branch: an
-// overtime score line makes (rounds*160s + 600s) longer than the cap.
-func TestEstimateVLRMapVODRangeClampsTheScoreEstimate(t *testing.T) {
+// TestEstimateVLRMapVODRangeKeepsALongScoreEstimate covers the other branch: an
+// overtime score line makes (rounds*160s + 600s) longer than one extraction.
+func TestEstimateVLRMapVODRangeKeepsALongScoreEstimate(t *testing.T) {
 	maps := []VLRMapInfo{{
 		MapIndex: 0, MapName: "Sunset", ScoreA: 14, ScoreB: 14, Supported: true,
 		VodURLs: []string{"https://www.youtube.com/watch?v=0xw0Jb5pZP4&t=1500s"},
@@ -140,17 +131,18 @@ func TestEstimateVLRMapVODRangeClampsTheScoreEstimate(t *testing.T) {
 	if est.Source != VODRangeScoreEstimate {
 		t.Fatalf("Source = %q, want %q", est.Source, VODRangeScoreEstimate)
 	}
-	if got := *est.EndSec - *est.StartSec; got != vod.MaxRangeSeconds {
-		t.Fatalf("window = %d s, want %d (clamped)", got, vod.MaxRangeSeconds)
+	want := 1500 + (14+14)*vodSecPerRound + vodEndBufferSec
+	if est.EndSec == nil || *est.EndSec != want {
+		t.Fatalf("EndSec = %v, want the unclamped %d", est.EndSec, want)
 	}
-	if len(est.Warnings) != 1 {
-		t.Fatalf("Warnings = %v, want the clamp reported once", est.Warnings)
+	if got := *est.EndSec - *est.StartSec; got <= vod.MaxRangeSeconds {
+		t.Errorf("window = %d s, want more than the per-extraction limit %d", got, vod.MaxRangeSeconds)
 	}
 }
 
-// TestEstimateVLRMapVODRangeKeepsRangesInsideTheCap checks the clamp is not
-// noisy: a window that already fits keeps its exact end and has no warnings.
-func TestEstimateVLRMapVODRangeKeepsRangesInsideTheCap(t *testing.T) {
+// TestEstimateVLRMapVODRangeKeepsRangesInsideTheExtractorLimit checks a window
+// that already fits keeps its exact end.
+func TestEstimateVLRMapVODRangeKeepsRangesInsideTheExtractorLimit(t *testing.T) {
 	maps := []VLRMapInfo{{
 		MapIndex: 0, MapName: "Ascent", ScoreA: 13, ScoreB: 11, Supported: true,
 		VodURLs: []string{"https://www.youtube.com/watch?v=0xw0Jb5pZP4&t=1500s"},
@@ -159,8 +151,5 @@ func TestEstimateVLRMapVODRangeKeepsRangesInsideTheCap(t *testing.T) {
 	want := 1500 + (13+11)*vodSecPerRound + vodEndBufferSec
 	if est.EndSec == nil || *est.EndSec != want {
 		t.Fatalf("EndSec = %v, want the unclamped %d", est.EndSec, want)
-	}
-	if len(est.Warnings) != 0 {
-		t.Fatalf("Warnings = %v, want none for a window inside the cap", est.Warnings)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"image"
 	"io"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -26,33 +25,30 @@ const (
 	// internal/rounds vote window assumes.
 	DefaultFPS = vodanalyze.DefaultFPS
 
-	// Stage names reported through Options.Progress. They follow the pipeline's
-	// execution order: resolve the tools, extract the range, OCR and track each
-	// frame, estimate rounds, then write the bundle.
-	//
-	// StageOCR and StageDetect are reported once per analyzed frame, because
-	// both happen inside the same frame loop.
+	// Stage names reported through Options.Progress, in execution order, plus
+	// the per-window StageWindow. StageOCR and StageDetect are reported once per
+	// analyzed frame.
 	StageTools   = "tools"
 	StageExtract = "extract"
 	StageOCR     = "ocr"
 	StageDetect  = "detect"
 	StageRounds  = "rounds"
 	StageWrite   = "write"
+	// StageWindow reports the analyzed window (done of total windows).
+	StageWindow = "window"
 
 	// DefaultMaxConsecutiveOCRFailures is how many back-to-back frames with no
 	// readable HUD field are tolerated before Run records a warning. At the
 	// default 2 FPS that is five seconds.
 	DefaultMaxConsecutiveOCRFailures = 10
 
-	// BuyPhaseSeconds is the VALORANT buy-phase length the timer-based
-	// inference starts a buy phase in. It matches internal/vodreplay's
-	// DefaultBuyPhaseMs.
+	// BuyPhaseSeconds is the VALORANT buy-phase length the timer-based inference
+	// starts a buy phase in. It matches internal/vodreplay's DefaultBuyPhaseMs.
 	BuyPhaseSeconds = 30
 
-	// buyPhaseResetTolerance is how close to zero the previous timer reading
-	// must be for a rise into the buy window to count as a round reset. It
-	// absorbs one missed sample around 0:00 without letting a mid-round
-	// misread of a large jump start a buy phase.
+	// buyPhaseResetTolerance is how close to zero the previous timer reading must
+	// be for a rise into the buy window to count as a reset; it absorbs a missed
+	// sample at 0:00 without letting a large mid-round misread start a buy phase.
 	buyPhaseResetTolerance = 10
 )
 
@@ -99,13 +95,17 @@ type Result struct {
 	// EffectiveFPS is the rate the analysis sampled at: the extraction may
 	// lower Options.FPS to fit its frame budget.
 	EffectiveFPS float64
-	// AlignScore is the minimap alignment NCC score the run adopted (the
-	// injected Transform's score when a Detector was supplied). It is the
+	// AlignScore is the minimap alignment NCC score the run adopted. It is the
 	// first thing to look at when the tracked positions look wrong.
 	AlignScore float64
-	// Players is the number of tracked agents in the written bundle; a run
-	// that tracked nobody fails inside vodreplay.
+	// Players is the number of tracked agents written to the bundle.
 	Players int
+	// Windows is the number of contiguous windows the range was split into; it
+	// is 1 when MaxWindowSeconds is zero or the range already fits.
+	Windows int
+	// SkippedWindows are the zero-based indices of windows whose minimap
+	// alignment failed. Their frames are absent; the other windows still ran.
+	SkippedWindows []int
 }
 
 // OCR reads one HUD rectangle. hudocr.Reader implements it; tests inject a
@@ -127,15 +127,18 @@ type Options struct {
 	// The extraction may lower it to fit its frame budget; Result.EffectiveFPS
 	// reports the rate the analysis used.
 	FPS float64
+	// MaxWindowSeconds bounds one analysis window. Zero keeps the whole range in
+	// one window; a negative or non-finite value is an error. Values above
+	// internal/vodanalyze's range limit are capped, and the CLI/ingest pass 1800.
+	MaxWindowSeconds float64
 	// MapName is the map slug (for example "ascent") recorded in the analysis
 	// and resolved in the asset metadata for the bundle.
 	MapName string
 	// DataDir is where internal/vod installs yt-dlp and ffmpeg and where
 	// internal/hudocr installs the OCR model and ONNX Runtime on first use.
 	DataDir string
-	// OutDir receives the extracted frames. Empty means a temporary directory
-	// that is removed when Run returns; a caller-supplied directory is left in
-	// place.
+	// OutDir receives the extracted frames. With several windows it is the parent
+	// of per-window directories removed after analysis; empty uses a temp directory.
 	OutDir string
 	// BundleDir is the directory vodreplay writes. It is created when missing
 	// and required.
@@ -146,9 +149,8 @@ type Options struct {
 	MatchID      string
 	Branch       string
 	TimestampUTC string
-	// BuyPhaseMs is the freezetime assumed when a round carries no buy timing
-	// of its own. Zero selects internal/vodreplay's default and adds a
-	// warning; negative selects no buy phase.
+	// BuyPhaseMs is the freezetime assumed when a round carries no buy timing of
+	// its own. Zero selects vodreplay's default and warns; negative selects none.
 	BuyPhaseMs int64
 
 	// Meta is the asset catalog used to resolve the map. When nil,
@@ -165,11 +167,13 @@ type Options struct {
 	// file decoding). When set, no tool is resolved and no network access
 	// happens; DataDir is then only used to open the default OCR.
 	Source vodanalyze.FrameSource
-	// extractFrames replaces only the extraction, so tests can drive the
-	// effective-FPS wiring without a VOD or a network.
-	extractFrames func(ctx context.Context, outDir string) (*vod.Result, error)
+	// extractFrames replaces only the extraction, called once per window with
+	// that window's range, so tests can drive the effective-FPS wiring.
+	extractFrames func(ctx context.Context, startSec, endSec float64, outDir string) (*vod.Result, error)
 	// OCR replaces hudocr.Reader. When nil, Run calls hudocr.Open(DataDir).
 	OCR OCR
+	// analyze is a test seam replacing vodanalyze.Analyze for one window.
+	analyze analyzeFunc
 
 	// Detector replaces the minimap detector. When set, Transform must
 	// describe the minimap slot the detector works in, and no alignment runs.
@@ -237,7 +241,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	warnings := &warningList{}
 	cfg.warnings = warnings
 
-	source, frameTotal, fps, cleanup, err := cfg.openSource(ctx)
+	windows, err := splitWindows(cfg.startSec, cfg.endSec, cfg.maxWindow)
+	if err != nil {
+		return nil, err
+	}
+	provider, cleanup, err := cfg.openFrameProvider(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -254,40 +262,74 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	sampler := newHUDSampler(reader, cfg.layout, cfg.maxConsecutive)
-	observed := &observingSource{inner: source, hud: sampler, total: frameTotal, report: cfg.progress}
+	// A caller-injected Source has no extraction to choose the rate, so the
+	// normalized Options.FPS is the effective rate. The extraction path fills
+	// these in from its first window.
+	effectiveFPS := cfg.fps
+	frameTotal := 0
+	if cfg.source != nil {
+		frameTotal = estimateFrameTotal(cfg.startSec, cfg.endSec, effectiveFPS)
+	}
 
-	analysis, err := vodanalyze.Analyze(ctx, vodanalyze.Options{
-		StartSec:      cfg.startSec,
-		EndSec:        cfg.endSec,
-		FPS:           fps,
-		DataDir:       cfg.dataDir,
-		OutDir:        cfg.outDir,
-		MapName:       cfg.mapName,
-		Source:        observed,
-		Detector:      cfg.detector,
-		Transform:     cfg.transform,
-		Pad:           cfg.pad,
-		Store:         cfg.store,
-		MapImage:      cfg.mapImage,
-		AgentIcons:    cfg.agentIcons,
-		Background:    cfg.background,
-		AttackAgents:  cfg.attackAgents,
-		DefenseAgents: cfg.defenseAgents,
-		AlignOptions:  cfg.alignOptions,
-		MinAlignScore: cfg.minAlignScore,
-		Tracking:      cfg.tracking,
-	})
-	if err != nil {
-		if errors.Is(err, vodanalyze.ErrNoFrames) || errors.Is(err, vod.ErrNoFrames) {
-			return nil, fmt.Errorf("%w: %w", ErrNoFrames, err)
+	parts := make([]windowAnalysis, 0, len(windows))
+	var skipped []int
+	var alignErr error
+	minWindowFPS, maxWindowFPS := 0.0, 0.0
+	for _, window := range windows {
+		cfg.progress.report(StageWindow, window.index, len(windows))
+		source, fps, release, err := provider.openWindow(ctx, window, len(windows))
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("vodpipeline: analyze VOD frames: %w", err)
+		if frameTotal == 0 {
+			effectiveFPS = fps
+			frameTotal = estimateFrameTotal(cfg.startSec, cfg.endSec, effectiveFPS)
+		}
+		if minWindowFPS == 0 || fps < minWindowFPS {
+			minWindowFPS = fps
+		}
+		if fps > maxWindowFPS {
+			maxWindowFPS = fps
+		}
+		base := estimateFrameTotal(cfg.startSec, window.startSec, effectiveFPS)
+		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps)
+		release()
+		if analyzeErr != nil {
+			if errors.Is(analyzeErr, vodanalyze.ErrAlignment) {
+				skipped = append(skipped, window.index)
+				// A window that cannot align says nothing about its neighbours.
+				warnings.add("窓 %d をスキップしました（ミニマップの位置合わせに失敗）", window.index+1)
+				if alignErr == nil {
+					alignErr = analyzeErr
+				}
+				continue
+			}
+			if errors.Is(analyzeErr, vodanalyze.ErrNoFrames) || errors.Is(analyzeErr, vod.ErrNoFrames) {
+				return nil, fmt.Errorf("%w: %w", ErrNoFrames, analyzeErr)
+			}
+			return nil, fmt.Errorf("vodpipeline: analyze VOD frames: %w", analyzeErr)
+		}
+		parts = append(parts, windowAnalysis{window: window, analysis: analysis})
+		cfg.progress.report(StageWindow, window.index+1, len(windows))
+	}
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("vodpipeline: all %d windows failed minimap alignment: %w", len(windows), alignErr)
+	}
+	// Windows of different lengths can be lowered to different rates to fit
+	// the frame budget. Each window's own rate timed its frames; the run
+	// reports the highest one and explains the discrepancy.
+	if cfg.source == nil && minWindowFPS != maxWindowFPS {
+		effectiveFPS = maxWindowFPS
+		warnings.add("窓ごとに抽出 fps が異なります（%g と %g）: 最大値 %g を Result.EffectiveFPS に記録しました",
+			minWindowFPS, maxWindowFPS, maxWindowFPS)
 	}
 	sampler.finish()
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	analysis := mergeWindowAnalyses(parts, cfg.startSec)
 
 	cfg.progress.report(StageRounds, 0, 1)
 	estimated, err := rounds.Estimate(sampler.observations, rounds.Options{VoteWindow: cfg.voteWindow})
@@ -321,12 +363,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	warnings.addAll(bundle.Warnings)
 
 	return &Result{
-		BundleDir:    cfg.bundleDir,
-		Rounds:       estimated,
-		Warnings:     warnings.list(),
-		AlignScore:   analysis.Transform.Score,
-		Players:      len(bundle.Players),
-		EffectiveFPS: fps,
+		BundleDir:      cfg.bundleDir,
+		Rounds:         estimated,
+		Warnings:       warnings.list(),
+		EffectiveFPS:   effectiveFPS,
+		AlignScore:     analysis.Transform.Score,
+		Players:        len(bundle.Players),
+		Windows:        len(windows),
+		SkippedWindows: skipped,
 		Stats: Stats{
 			FrameCount:   len(analysis.Frames),
 			OCRFailures:  sampler.failures,
@@ -351,10 +395,15 @@ type config struct {
 	layout        hudocr.Layout
 	ocr           OCR
 	source        vodanalyze.FrameSource
-	extractFrames func(ctx context.Context, outDir string) (*vod.Result, error)
+	extractFrames func(ctx context.Context, startSec, endSec float64, outDir string) (*vod.Result, error)
 	detector      minimap.Detector
 	transform     minimap.Transform
 	pad           int
+	// maxWindow is Options.MaxWindowSeconds capped to the extractor's range
+	// limit; zero means one window.
+	maxWindow float64
+	// analyze is Options.analyze, the per-window test seam.
+	analyze analyzeFunc
 
 	mapImage      image.Image
 	agentIcons    map[string]image.Image
@@ -417,6 +466,13 @@ func prepare(opts Options) (*config, error) {
 	if maxConsecutive == 0 {
 		maxConsecutive = DefaultMaxConsecutiveOCRFailures
 	}
+	maxWindow := opts.MaxWindowSeconds
+	if math.IsNaN(maxWindow) || math.IsInf(maxWindow, 0) || maxWindow < 0 {
+		return nil, ErrInvalidWindow
+	}
+	if maxWindow > vodanalyze.MaxRangeSeconds {
+		maxWindow = vodanalyze.MaxRangeSeconds
+	}
 
 	return &config{
 		url:            strings.TrimSpace(opts.URL),
@@ -436,6 +492,8 @@ func prepare(opts Options) (*config, error) {
 		detector:       opts.Detector,
 		transform:      opts.Transform,
 		pad:            opts.Pad,
+		maxWindow:      maxWindow,
+		analyze:        opts.analyze,
 		mapImage:       opts.MapImage,
 		agentIcons:     opts.AgentIcons,
 		background:     opts.Background,
@@ -451,89 +509,8 @@ func prepare(opts Options) (*config, error) {
 	}, nil
 }
 
-// openSource returns the frame supply, its expected frame count (0 when
-// unknown), the rate its timestamps use and a cleanup function.
-func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, float64, func(), error) {
-	if c.source != nil {
-		return c.source, estimateFrameTotal(c.startSec, c.endSec, c.fps), c.fps, func() {}, nil
-	}
-
-	outDir := c.outDir
-	cleanup := func() {}
-	if strings.TrimSpace(outDir) == "" {
-		dir, err := os.MkdirTemp("", "vlreplay-vodpipeline-*")
-		if err != nil {
-			return nil, 0, 0, nil, fmt.Errorf("vodpipeline: create frame directory: %w", err)
-		}
-		outDir = dir
-		cleanup = func() { _ = os.RemoveAll(dir) }
-	}
-
-	result, err := c.extractRange(ctx, outDir)
-	if err != nil {
-		cleanup()
-		return nil, 0, 0, nil, err
-	}
-	if result.Frames == 0 {
-		cleanup()
-		return nil, 0, 0, nil, fmt.Errorf("%w: the range produced no frames", ErrNoFrames)
-	}
-	fps := c.fps
-	if result.EffectiveFPS > 0 {
-		fps = result.EffectiveFPS
-	}
-	// The extraction's notes explain a lowered rate and a long download
-	// budget; record them even when Warn was not read here.
-	c.warnings.addAll(result.Warnings)
-	c.progress.report(StageExtract, 100, 100)
-	return vodanalyze.NewFileSource(result.Files, fps), result.Frames, fps, cleanup, nil
-}
-
-// extractRange resolves the tools and extracts the range into outDir. The
-// extractFrames seam replaces it in tests.
-func (c *config) extractRange(ctx context.Context, outDir string) (*vod.Result, error) {
-	if c.extractFrames != nil {
-		c.progress.report(StageExtract, 0, 100)
-		result, err := c.extractFrames(ctx, outDir)
-		if err != nil {
-			return nil, fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
-		}
-		return result, nil
-	}
-
-	c.progress.report(StageTools, 0, 1)
-	tools, err := vod.EnsureTools(ctx, c.dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("vodpipeline: resolve VOD tools: %w", err)
-	}
-	c.warnings.addAll(tools.Warnings)
-	c.progress.report(StageTools, 1, 1)
-
-	c.progress.report(StageExtract, 0, 100)
-	result, err := vod.ExtractFrames(ctx, vod.ExtractOptions{
-		URL:        c.url,
-		StartSec:   c.startSec,
-		EndSec:     c.endSec,
-		FPS:        c.fps,
-		OutDir:     outDir,
-		Tools:      tools,
-		ToolStderr: c.toolStderr,
-		// The notes (a lowered fps, a long download budget) arrive before the
-		// tools start.
-		Warn: func(message string) { c.warnings.add("%s", message) },
-		// internal/vod only publishes a fraction for the download and the
-		// conversion, so this stage reports percent units.
-		Progress: func(_ vod.Stage, fraction float64) {
-			c.progress.report(StageExtract, extractPercent(fraction), 100)
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
-	}
-	return result, nil
-}
-
-// extractPercent turns an extraction fraction into the 0..100 StageExtract unit.
+// extractPercent turns an extraction fraction into the 0..100 unit the
+// StageExtract reports.
 func extractPercent(fraction float64) int {
 	if math.IsNaN(fraction) || fraction <= 0 {
 		return 0
@@ -544,8 +521,8 @@ func extractPercent(fraction float64) int {
 	return int(math.Round(fraction * 100))
 }
 
-// estimateFrameTotal is the frame count the requested window and rate imply;
-// it gives Progress a total when a caller injects a Source.
+// estimateFrameTotal is the frame count the requested range and rate imply; it
+// gives Progress a total when a caller injects a Source.
 func estimateFrameTotal(start, end, fps float64) int {
 	if math.IsNaN(start) || math.IsNaN(end) || math.IsNaN(fps) ||
 		math.IsInf(start, 0) || math.IsInf(end, 0) || math.IsInf(fps, 0) {
@@ -573,12 +550,16 @@ func normalizeFPS(fps float64) float64 {
 	return fps
 }
 
-// observingSource OCRs every frame before handing it to the detector.
+// observingSource OCRs every frame before handing it to the detector. base and
+// offsetMs place window-local frames on the whole-range clock, so the HUD
+// observations and the progress counters stay monotonic across windows.
 type observingSource struct {
-	inner  vodanalyze.FrameSource
-	hud    *hudSampler
-	total  int
-	report progressReporter
+	inner    vodanalyze.FrameSource
+	hud      *hudSampler
+	base     int
+	total    int
+	offsetMs int64
+	report   progressReporter
 }
 
 // Frames OCRs each frame, yields it unchanged and reports the per-frame OCR and
@@ -586,7 +567,7 @@ type observingSource struct {
 // frame and the detection report after it returns, so done never counts a frame
 // whose detection has not finished.
 func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.SourceFrame) error) error {
-	done := 0
+	done := s.base
 	return s.inner.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -595,7 +576,7 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 		// rectangle out of it would divide nothing but would panic on a nil
 		// image.
 		if frame.Image != nil && !frame.Image.Bounds().Empty() {
-			s.hud.observe(ctx, frame.TMs, frame.Image)
+			s.hud.observe(ctx, frame.TMs+s.offsetMs, frame.Image)
 		}
 		done++
 		s.report.report(StageOCR, done, s.total)

@@ -154,6 +154,9 @@ func TestStartVODJobCompletesAndRegistersBundle(t *testing.T) {
 		opts.EndSec != req.EndSec || opts.FPS != req.FPS || opts.MapName != req.MapName {
 		t.Errorf("pipeline options do not carry the request: %+v", opts)
 	}
+	if opts.MaxWindowSeconds != vodpipeline.DefaultWindowSeconds {
+		t.Errorf("MaxWindowSeconds = %v, want the long-range default %v", opts.MaxWindowSeconds, vodpipeline.DefaultWindowSeconds)
+	}
 	if opts.ReplayID != job.ReplayID {
 		t.Errorf("pipeline ReplayID = %q, want %q", opts.ReplayID, job.ReplayID)
 	}

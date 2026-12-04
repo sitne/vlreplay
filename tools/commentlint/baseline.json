@@ -24,7 +24,7 @@
     "internal/ingest/rib.go": 10,
     "internal/ingest/vlr.go": 71,
     "internal/ingest/vod_job.go": 85,
-    "internal/ingest/vodrange.go": 40,
+    "internal/ingest/vodrange.go": 32,
     "internal/library/library.go": 26,
     "internal/mcp/prompts.go": 8,
     "internal/mcp/resources.go": 11,
@@ -64,7 +64,7 @@
     "internal/nativeui/interaction.go": 94,
     "internal/nativeui/killfeed.go": 99,
     "internal/nativeui/layers.go": 83,
-    "internal/nativeui/library.go": 25,
+    "internal/nativeui/library.go": 22,
     "internal/nativeui/los.go": 50,
     "internal/nativeui/mapchoice.go": 21,
     "internal/nativeui/mapview.go": 2,
@@ -72,7 +72,7 @@
     "internal/nativeui/openasync.go": 133,
     "internal/nativeui/palette.go": 119,
     "internal/nativeui/picker.go": 76,
-    "internal/nativeui/picker_import.go": 78,
+    "internal/nativeui/picker_import.go": 76,
     "internal/nativeui/picker_jobs.go": 75,
     "internal/nativeui/picker_logic.go": 92,
     "internal/nativeui/picker_state.go": 110,
@@ -142,7 +142,7 @@
     "internal/tactical/geometry.go": 30,
     "internal/tactical/mark.go": 28,
     "internal/tactical/presets.go": 21,
-    "internal/theme/warroom.go": 14,
+    "internal/theme/warroom.go": 11,
     "internal/titles/titles.go": 26,
     "internal/updater/authenticode_other.go": 3,
     "internal/updater/authenticode_windows.go": 12,
@@ -156,7 +156,7 @@
     "internal/vod/extract.go": 94,
     "internal/vod/runner.go": 17,
     "internal/vod/tools.go": 101,
-    "internal/vod/vod.go": 134,
+    "internal/vod/vod.go": 133,
     "internal/vodanalyze/json.go": 10,
     "internal/vodanalyze/labels.go": 52,
     "internal/vodanalyze/roster.go": 96,
@@ -166,6 +166,7 @@
     "internal/vodpipeline/doc.go": 68,
     "internal/vodpipeline/hud.go": 32,
     "internal/vodpipeline/pipeline.go": 157,
+    "internal/vodpipeline/windows.go": 73,
     "internal/vodreplay/movement.go": 39,
     "internal/vodreplay/vodreplay.go": 139,
     "internal/vodreplay/write.go": 15,
@@ -246,8 +247,7 @@
       "audit-id": 12
     },
     "internal/nativeui/library.go": {
-      "audit-id": 3,
-      "narrative": 1
+      "audit-id": 2
     },
     "internal/nativeui/los.go": {
       "audit-id": 1

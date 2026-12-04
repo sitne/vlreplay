@@ -14,9 +14,9 @@ import (
 type Encoder string
 
 const (
-	// EncoderAuto tries copy, then nvenc, then cpu: a stream copy is nearly
-	// free, a GPU re-encode runs several times faster than real time, and
-	// libx264 costs about one wall second per media second.
+	// EncoderAuto probes the source codec and tries the cuts that suit it: a
+	// GPU re-encode overlaps the download for every codec, while a stream copy
+	// is only cheap for H.264, whose decoder keeps up after the download.
 	EncoderAuto Encoder = "auto"
 	// EncoderCopy downloads the section with ffmpeg's stream copy: no frame is
 	// re-encoded, and the cut can only land on a keyframe.
@@ -88,13 +88,13 @@ func (e Encoder) cutArgs() []string {
 	}
 }
 
-// attempts returns the strategies to run, in order. A pinned strategy runs
-// alone: the operator who asks for copy must not silently get a GPU re-encode.
-func (e Encoder) attempts() []Encoder {
+// attempts returns the strategies to run and auto's reason for the first. A
+// pinned strategy runs alone: asking for copy must not yield a re-encode.
+func (e Encoder) attempts(codec sourceCodec, probeErr error) ([]Encoder, string) {
 	if e != EncoderAuto {
-		return []Encoder{e}
+		return []Encoder{e}, ""
 	}
-	return []Encoder{EncoderCopy, EncoderNVENC, EncoderCPU}
+	return autoPlan(codec, probeErr)
 }
 
 // fallbackAllowed reports whether the next strategy may retry. A failed child
@@ -142,11 +142,15 @@ func exhaustedError(last error, tried []Encoder) error {
 	return fmt.Errorf("%w (after %s also failed)", last, strings.Join(names, " and "))
 }
 
-// runSummary is the diagnostics line recorded for a finished extraction: the
-// strategy that won, where its frames start on the VOD clock and what the run
-// cost. Those are the numbers a slow or shifted extraction is diagnosed from.
-func runSummary(result *Result, requestedStartSec float64) string {
+// runSummary is the diagnostics line for a finished extraction: the strategy
+// that won, auto's reason, where the frames start on the VOD clock and what the
+// run cost -- the numbers a slow or shifted extraction is diagnosed from.
+func runSummary(result *Result, requestedStartSec float64, selection string) string {
+	encoder := string(result.Encoder)
+	if selection != "" {
+		encoder += " (" + selection + ")"
+	}
 	return fmt.Sprintf("encoder=%s actual-start=%.3fs start-offset=%+.3fs elapsed=%s",
-		result.Encoder, result.ActualStartSec, result.ActualStartSec-requestedStartSec,
+		encoder, result.ActualStartSec, result.ActualStartSec-requestedStartSec,
 		result.Elapsed.Round(time.Millisecond))
 }

@@ -158,7 +158,7 @@ type ExtractOptions struct {
 	// Format selects JPEG (zero value) or PNG.
 	Format Format
 	// Encoder selects how the section is cut. Zero means VLREPLAY_VOD_ENCODER
-	// (auto when unset), which tries copy, nvenc, then cpu; a pin is tried alone.
+	// (auto when unset, codec-aware; a pin is tried alone and never demoted).
 	Encoder Encoder
 	// Tools are the programs resolved by EnsureTools. ExtractFrames never
 	// guesses paths.
@@ -178,13 +178,14 @@ type ExtractOptions struct {
 	// must be safe for concurrent use.
 	Warn func(string)
 
-	// Test seams. Production always uses execRunner and the default stage
-	// timeouts; tests drive the pipeline through a fake runner because CI has
-	// neither a VOD nor network access. downloadTimeout overrides the
-	// range-proportional budget downloadTimeoutFor computes.
-	runner          runner
-	downloadTimeout time.Duration
-	convertTimeout  time.Duration
+	// Test seams: production uses execRunner, the default stage timeouts and
+	// the real codec probe; tests replace them because CI has neither a VOD nor
+	// network access. downloadTimeout overrides the range-proportional budget
+	// downloadTimeoutFor computes.
+	runner           runner
+	downloadTimeout  time.Duration
+	convertTimeout   time.Duration
+	probeSourceCodec func(ctx context.Context, target string) (sourceCodec, error)
 }
 
 // ExtractFrames downloads just the requested range with yt-dlp and samples it
@@ -294,7 +295,13 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 		convertTimeout:  stageTimeout(opts.convertTimeout, defaultConvertTimeout),
 	}
 
-	result, err := runAttempts(ctx, base, target, encoder.attempts())
+	attempts, selection, err := base.planAttempts(ctx, encoder, target, opts.probeSourceCodec)
+	if err != nil {
+		return nil, err
+	}
+	base.selection = selection
+
+	result, err := runAttempts(ctx, base, target, attempts)
 	if err != nil {
 		return nil, err
 	}

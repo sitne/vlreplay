@@ -139,6 +139,7 @@ type pipeline struct {
 	fps             float64
 	format          Format
 	encoder         Encoder
+	selection       string
 	actualStart     float64
 	warnings        []string
 	downloadTimeout time.Duration

@@ -59,7 +59,7 @@ func (p *pipeline) reportExtraction(result *Result) {
 	if p.toolStderr == nil {
 		return
 	}
-	fmt.Fprintf(p.toolStderr, "--- vod extraction: %s ---\n", runSummary(result, p.start))
+	fmt.Fprintf(p.toolStderr, "--- vod extraction: %s ---\n", runSummary(result, p.start, p.selection))
 }
 
 // extract runs one strategy end to end: the section is cut out of the stream

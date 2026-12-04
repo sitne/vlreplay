@@ -10,7 +10,7 @@
 ; /DAppVersion from the committed VERSION file, and main_test.go fails if this
 ; fallback drifts from VERSION.
 #ifndef AppVersion
-  #define AppVersion "0.6.1"
+  #define AppVersion "0.6.2"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist-release\stage"

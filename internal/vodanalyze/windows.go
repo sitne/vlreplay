@@ -2,10 +2,10 @@ package vodanalyze
 
 // Roster helpers for callers that stitch several Analyze windows.
 //
-// Analyze bounds every window's roster on its own, so a caller that merges
-// windows only has to unify the track IDs and re-apply the bound when the merged
-// roster still holds more than ten players. TrimRoster and RebalanceLabels do
-// that; the cross-window identity check uses the normalised radius below.
+// Analyze bounds a window's roster unless Options.MaxRoster is negative, which a
+// merging caller sets so the identity pass sees every track. TrimRoster applies
+// the bound once, on the merged frames; RebalanceLabels repairs the labels. The
+// cross-window identity check uses the normalised radius below.
 
 // TrimRoster applies the roster bound to frames a caller merged from several
 // analyses.

@@ -3,6 +3,7 @@ package vodpipeline
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/sitne/vlreplay/internal/minimap"
@@ -353,6 +354,106 @@ func TestUnifyWindowTracksKeepsTheSameAgentApartAcrossTheMap(t *testing.T) {
 	}
 	if len(seen) != 2 || !seen["a1"] || !seen["b2"] {
 		t.Fatalf("track IDs = %v, want a1 plus the far track b2", seen)
+	}
+}
+
+// boundaryParts builds two 100 s windows of one player, the second one numbered
+// second. The first window sees the player until deadAt and then loses it, and
+// the second window first sees it 40 s in, at the respawn, far from where it died.
+// secondAgent is the label the second window reports, so a caller decides whether
+// the identity evidence agrees.
+func boundaryParts(secondAgent string, deadAt, second int) []windowAnalysis {
+	const (
+		frames     = 200
+		windowSize = 100.0
+		backAt     = 80
+	)
+	part := func(index int, id string, startSec float64, visible func(int) bool, x, y float64, agent string) windowAnalysis {
+		analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+		for f := 0; f < frames; f++ {
+			frame := vodanalyze.Frame{TMs: int64(f) * 500}
+			if visible(f) {
+				frame.Agents = []vodanalyze.TrackedAgent{{
+					ID: id, Role: minimap.RoleAttack, Agent: agent, X: x, Y: y, Score: 0.9,
+				}}
+			}
+			analysis.Frames = append(analysis.Frames, frame)
+		}
+		return windowAnalysis{
+			window:   frameWindow{index: index, startSec: startSec, endSec: startSec + windowSize},
+			analysis: analysis,
+		}
+	}
+	return []windowAnalysis{
+		part(0, "a1", 0, func(f int) bool { return f < deadAt }, 0.20, 0.30, "jett"),
+		part(second, "b1", float64(second)*windowSize, func(f int) bool { return f >= backAt }, 0.80, 0.70, secondAgent),
+	}
+}
+
+// TestUnifyWindowTracksJoinsAcrossADeathAtTheBoundary is the measured window-2
+// failure: a player who died before the earlier window ended has its last
+// position at the death, not at the boundary, so the distance to the respawn in
+// the next window is outside every gate. With no observation inside a boundary
+// window the position is not evidence, so the agent label both windows agree on
+// joins the player across the gap, whether the death was short or long.
+func TestUnifyWindowTracksJoinsAcrossADeathAtTheBoundary(t *testing.T) {
+	cases := []struct {
+		name   string
+		deadAt int
+	}{
+		// Dies at 5 s: no observation inside the earlier window's last 30 s.
+		{"dead before the boundary window", 10},
+		// Dies at 90 s: tracked inside it, but gone at the edge itself.
+		{"dead at the edge", 180},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parts := boundaryParts("jett", tc.deadAt, 1)
+			if gate, dist := windowTrackGate(parts), math.Hypot(0.80-0.20, 0.70-0.30); dist <= gate {
+				t.Fatalf("fixture distance %.3f is inside the gate %.3f; the position could join", dist, gate)
+			}
+			merged := mergeWindowAnalyses(parts, 0)
+			if merged == nil {
+				t.Fatal("mergeWindowAnalyses returned nil")
+			}
+			if ids := rosterIDs(merged.Frames); len(ids) != 1 || !ids["a1"] {
+				t.Fatalf("track IDs = %v, want the respawn joined into a1", ids)
+			}
+			for i := 200; i < len(merged.Frames); i++ {
+				for _, agent := range merged.Frames[i].Agents {
+					if agent.ID != "a1" {
+						t.Fatalf("second-window frame %d ID = %q, want a1", i, agent.ID)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestUnifyWindowTracksKeepsADeathApartWithoutALabel is the other side of the
+// rule: the position cannot prove the continuation across the death, so a label
+// that disagrees leaves the two tracks as two players instead of guessing.
+func TestUnifyWindowTracksKeepsADeathApartWithoutALabel(t *testing.T) {
+	merged := mergeWindowAnalyses(boundaryParts("omen", 10, 1), 0)
+	if merged == nil {
+		t.Fatal("mergeWindowAnalyses returned nil")
+	}
+	if ids := rosterIDs(merged.Frames); len(ids) != 2 || !ids["a1"] || !ids["b1"] {
+		t.Fatalf("track IDs = %v, want a1 and b1 kept apart", ids)
+	}
+}
+
+// TestUnifyWindowTracksKeepsALabelApartAcrossASkippedWindow limits the label
+// fallback to the boundary it explains: with a whole window unobserved between
+// the two appearances the label is no evidence of continuity, so the tracks stay
+// separate instead of joining across two windows.
+func TestUnifyWindowTracksKeepsALabelApartAcrossASkippedWindow(t *testing.T) {
+	merged := mergeWindowAnalyses(boundaryParts("jett", 10, 2), 0)
+	if merged == nil {
+		t.Fatal("mergeWindowAnalyses returned nil")
+	}
+	if ids := rosterIDs(merged.Frames); len(ids) != 2 || !ids["a1"] || !ids["b1"] {
+		t.Fatalf("track IDs = %v, want a1 and b1 kept apart across a missing window", ids)
 	}
 }
 

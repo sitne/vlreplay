@@ -6,7 +6,7 @@
 // analyses one replay and separates the two rosters by their round-1 side
 // ("start team"), but it has no multi-replay aggregation, map display
 // names/callouts/formations, compositions, buy classification or agent
-// profiles. See docs/skills/scouting-report/references/parity-gaps.md.
+// profiles.
 //
 // Security note: ExportBundle refuses to read images or write output outside
 // an explicit root, and the renderer draws a schematic position plot only.

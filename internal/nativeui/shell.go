@@ -50,7 +50,7 @@ const (
 	// show; the window's own title is "<replay> — vlreplay" while one is open.
 	shellAppName = "vlreplay"
 	// shellStateKey is the MyGo state key the window's position, size and
-	// maximized flag are saved under (docs/native-ui.md); it is product
+	// maximized flag are saved under; it is product
 	// prefixed so a legacy app's window state is never restored as ours.
 	shellStateKey = "vlreplay-main"
 	// shellLibraryTitle is the bar's title on the library screen. It is not

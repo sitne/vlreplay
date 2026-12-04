@@ -1,7 +1,7 @@
 // Package hudocr reads fixed HUD fields from VOD frames with the PP-OCRv4
 // recognition model and ONNX Runtime.
 //
-// The survey in docs/ocr-survey.md found that running text detection first is
+// Running text detection first is
 // both slower and less accurate on the small, fixed-position numbers of a
 // broadcast HUD: det split "9,900" and "13 - 7" into pieces. This package
 // therefore applies recognition only to caller-selected ROIs:

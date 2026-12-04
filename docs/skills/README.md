@@ -11,7 +11,6 @@ docs/skills/
   scouting-report/
     SKILL.md              # the skill: MCP config, tool sequence, rules
     references/
-      parity-gaps.md      # what is not ported from the vlrr Python stack yet
       report-template.md  # report structure / writing rules
       playbook-example.json # valid playbook.json (schemaVersion 1)
 ```

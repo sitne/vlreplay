@@ -66,7 +66,7 @@
     "internal/nativeui/interaction.go": 94,
     "internal/nativeui/killfeed.go": 99,
     "internal/nativeui/layers.go": 83,
-    "internal/nativeui/library.go": 22,
+    "internal/nativeui/library.go": 0,
     "internal/nativeui/los.go": 50,
     "internal/nativeui/mapchoice.go": 21,
     "internal/nativeui/mapview.go": 2,
@@ -75,12 +75,12 @@
     "internal/nativeui/palette.go": 119,
     "internal/nativeui/picker.go": 76,
     "internal/nativeui/picker_import.go": 76,
-    "internal/nativeui/picker_jobs.go": 75,
+    "internal/nativeui/picker_jobs.go": 73,
     "internal/nativeui/picker_logic.go": 92,
     "internal/nativeui/picker_state.go": 110,
     "internal/nativeui/picker_vod.go": 42,
     "internal/nativeui/playerdetail.go": 75,
-    "internal/nativeui/replay.go": 295,
+    "internal/nativeui/replay.go": 288,
     "internal/nativeui/run.go": 48,
     "internal/nativeui/settings.go": 4,
     "internal/nativeui/share.go": 123,
@@ -150,7 +150,7 @@
     "internal/updater/authenticode_other.go": 3,
     "internal/updater/authenticode_windows.go": 12,
     "internal/updater/network.go": 36,
-    "internal/updater/updater.go": 85,
+    "internal/updater/updater.go": 76,
     "internal/videoexport/videoexport.go": 89,
     "internal/viewer/board.go": 15,
     "internal/viewer/clock.go": 19,
@@ -257,9 +257,6 @@
     "internal/nativeui/hud.go": {
       "audit-id": 12
     },
-    "internal/nativeui/library.go": {
-      "audit-id": 2
-    },
     "internal/nativeui/los.go": {
       "audit-id": 1
     },
@@ -282,7 +279,7 @@
       "audit-id": 3
     },
     "internal/nativeui/replay.go": {
-      "audit-id": 29
+      "audit-id": 28
     },
     "internal/nativeui/share.go": {
       "narrative": 1

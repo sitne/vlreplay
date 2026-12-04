@@ -88,7 +88,7 @@ go tool mygo build -skip-installer -platform windows/amd64 -o build
 .\build\windows-amd64\vlreplay.exe --web --addr 127.0.0.1:8765
 ```
 
-`go build` / `go run` でもバージョンは正しく `0.3.4` と表示されます（`VERSION` を `go:embed`）。配布用 exe の PE リソースが必要な場合だけ `mygo build` を使ってください。リリース手順は [docs/release.md](docs/release.md)、インストーラの詳細は [docs/packaging.md](docs/packaging.md)。
+`go build` / `go run` でも `VERSION`（`go:embed`）から正しいバージョンが表示されます。配布用 exe の PE リソースが必要な場合だけ `mygo build` を使ってください。リリース手順は [docs/release.md](docs/release.md)、インストーラ定義は [packaging/vlreplay.iss](packaging/vlreplay.iss) を参照してください。
 
 ## バージョン
 

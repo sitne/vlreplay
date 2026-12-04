@@ -578,20 +578,6 @@ func (a *App) replayActions(c *ui.Context, p *replaySession, ladder labelLadder)
 		"リプレイライブラリを開く (.vrf / JSON)").Clicked() {
 		a.openPicker(c, pickerTabLibrary)
 	}
-	// The shared browser viewer is a secondary action: the bar wraps when a
-	// window cannot hold its groups, and the viewer is the entry the two narrow
-	// ladder steps drop rather than a primary control (UI-1). The command
-	// palette carries it at every width (palette.go), so the feature stays
-	// reachable without costing the primary surface its height. The icon and the
-	// tooltip say what the action does without the developer's word "Web UI"
-	// (F-38).
-	if ladder == labelFull {
-		if topBarIconButton(c, "open-webui", uiIconExternal, "ブラウザ版を開く",
-			"現在のリプレイを Astral Drift のブラウザ版で開く").Clicked() {
-			a.openWebUI()
-			c.Invalidate()
-		}
-	}
 	// 共有 publishes the board read-only to a loopback URL (share.go): a
 	// second browser follows the host's marks without being able to edit them.
 	a.shareControl(c, p)

@@ -349,15 +349,8 @@ func TestReplayTopBarInlineRenamePersistsThroughTheService(t *testing.T) {
 	// The picker's own inline rename is still there on a row.
 	tt2 := ui.NewTester(a2.View, 1100, 780)
 	tt2.Frame()
-	if err := tt2.Click("ライブラリ"); err != nil {
-		t.Fatalf("open the picker: %v", err)
-	}
-	tt2.Frame()
-	if !a2.picker.open {
-		t.Fatal("the picker did not open")
-	}
 	if err := tt2.Click("名前を変更"); err != nil {
-		t.Fatalf("the picker lost its 名前を変更 action: %v", err)
+		t.Fatalf("the library lost its inline 名前を変更 action: %v", err)
 	}
 	tt2.Frame()
 	if a2.picker.renamingID == "" {

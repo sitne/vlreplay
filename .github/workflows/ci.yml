@@ -20,6 +20,21 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Lint comments
+        run: go run ./tools/commentlint
+
+      - name: Comment baseline did not grow versus the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          base_ref="${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "$base_ref"
+          if git cat-file -e "FETCH_HEAD:tools/commentlint/baseline.json" 2>/dev/null; then
+            git show "FETCH_HEAD:tools/commentlint/baseline.json" > "$RUNNER_TEMP/commentlint-base.json"
+          else
+            printf '{"commentLines":{},"violations":{}}\n' > "$RUNNER_TEMP/commentlint-base.json"
+          fi
+          go run ./tools/commentlint -base "$RUNNER_TEMP/commentlint-base.json"
+
       - name: Install ffmpeg, CJK fonts and the native UI text backend
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk libpango-1.0-0 libpangocairo-1.0-0 libcairo2
 

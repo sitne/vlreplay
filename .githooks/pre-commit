@@ -28,4 +28,16 @@ if printf '%s\n' "$diff_added" | grep -E '(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{
   exit 1
 fi
 
+# 4. Comment hygiene and the comment-budget ratchet for staged Go sources.
+# Repository paths contain no whitespace, so the unquoted expansion is intended.
+staged_go=$(git diff --cached --name-only --diff-filter=ACMR -- 'internal/*.go' | grep -v '_test\.go$' || true)
+if [ -n "$staged_go" ]; then
+  # shellcheck disable=SC2086
+  if ! go run ./tools/commentlint $staged_go; then
+    echo "ERROR: commentlint rejected the staged Go sources above." >&2
+    echo "       Fix the comment, or run 'go run ./tools/commentlint -update' when adding a new file." >&2
+    exit 1
+  fi
+fi
+
 exit 0

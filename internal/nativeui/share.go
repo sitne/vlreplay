@@ -45,10 +45,11 @@ import (
 // and then for the rest of the process. Reopening another replay or board
 // republishes the same room, so one shared URL follows what the host shows.
 type shareState struct {
-	server *share.Server
-	room   *share.Room
-	url    string
-	err    string
+	server      *share.Server
+	room        *share.Room
+	url         string
+	err         string
+	savedRoomID string
 
 	// clientID identifies this process's ops in the room. Two clients of one
 	// room must never share it, because an op is skipped locally by this ID.
@@ -94,11 +95,12 @@ func (a *App) startShare() error {
 	}
 	a.rememberShareRoom(room.ID())
 	a.share = shareState{
-		server:     server,
-		room:       room,
-		url:        "http://" + listener.Addr().String() + "/share/" + room.ID(),
-		clientID:   clientID,
-		tombstones: map[string]struct{}{},
+		server:      server,
+		room:        room,
+		url:         "http://" + listener.Addr().String() + "/share/" + room.ID(),
+		clientID:    clientID,
+		savedRoomID: room.ID(),
+		tombstones:  map[string]struct{}{},
 	}
 	room.OnOps(a.handleShareOps)
 	go func() {
@@ -116,14 +118,18 @@ func (a *App) shareRoomIDPath() string {
 	return filepath.Join(dataDirOf(a.paths), "share", "room-id")
 }
 
+func (a *App) loadShareRoomID() {
+	if raw, err := os.ReadFile(a.shareRoomIDPath()); err == nil {
+		a.share.savedRoomID = strings.TrimSpace(string(raw))
+	}
+}
+
 // openShareRoom reopens the remembered room, replaying its op log, and falls
 // back to a fresh room when there is no remembered ID or it cannot be used.
 func (a *App) openShareRoom(server *share.Server) (*share.Room, error) {
-	if raw, err := os.ReadFile(a.shareRoomIDPath()); err == nil {
-		if id := strings.TrimSpace(string(raw)); id != "" {
-			if room, err := server.OpenRoom(id); err == nil {
-				return room, nil
-			}
+	if id := a.share.savedRoomID; id != "" {
+		if room, err := server.OpenRoom(id); err == nil {
+			return room, nil
 		}
 	}
 	return server.NewRoom()
@@ -132,6 +138,7 @@ func (a *App) openShareRoom(server *share.Server) (*share.Room, error) {
 // rememberShareRoom writes the room ID for the next launch. It is best effort:
 // an unwritable data directory still leaves a working in-memory room.
 func (a *App) rememberShareRoom(id string) {
+	a.share.savedRoomID = id
 	path := a.shareRoomIDPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return

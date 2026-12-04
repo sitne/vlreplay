@@ -1,27 +1,21 @@
 package nativeui
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/library"
 )
 
-// libraryView is screen 1: the replay library, as a native list.
 func (a *App) libraryView(c *ui.Context) {
 	t := a.theme
+	p := &a.picker
 	ui.Column(c).Fill().Padding(spaceL).Gap(spaceS).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).
 			Role(ui.RoleToolbar).Label("ライブラリ操作").Children(func() {
-			// The version belongs in the title bar's tooltip/about, not in the
-			// primary toolbar row where it competes with the actions (F-54).
 			ui.Text(c, "vlreplay").FontSize(fontSizeDisplay).Bold().TextColor(t.Accent)
 			ui.Textf(c, "%d 件", len(a.items)).FontSize(fontSizeSmall).TextColor(t.TextMuted)
-			// The picker is the full replay library (search, sort, rename,
-			// delete, and every ingest path); the screen below keeps the plain
-			// list for quick opening.
-			if ui.Button(c.Key("picker-library"), "ライブラリ").
-				Tooltip("統合リプレイライブラリを開く (検索・並び替え・名前変更・削除)").Clicked() {
-				a.openPicker(c, pickerTabLibrary)
-			}
 			if ui.Button(c.Key("picker-import"), "取り込み").
 				Tooltip("VLR.gg / VOD・.vrf・JSON を取り込む").Clicked() {
 				a.openPicker(c, pickerTabImport)
@@ -30,9 +24,6 @@ func (a *App) libraryView(c *ui.Context) {
 				Tooltip("リプレイなしでマップ上に駒や作戦を描ける戦術ボードを開く").Clicked() {
 				a.openStratPicker(c)
 			}
-			// The help and display settings are reachable from the library too,
-			// as the WebView's header buttons are, and the settings apply to the
-			// replay opened next.
 			if ui.Button(c.Key("library-help"), "？").
 				Label("ショートカット一覧を開く").
 				Tooltip("キーボードショートカット (? キー)").Clicked() {
@@ -76,18 +67,6 @@ func (a *App) libraryView(c *ui.Context) {
 				a.syncGameDataNow()
 				c.Invalidate()
 			}
-			// As on the replay screen (UI-1), the shared viewer is a wide-window
-			// action: at 960 the header already wraps, and the button costs a row
-			// the list would rather have. The command palette offers it
-			// everywhere. One name for the action everywhere: ブラウザ版を開く
-			// (F-38).
-			if topBarLadder(c) == labelFull {
-				if ui.Button(c.Key("open-webui"), "ブラウザ版を開く").
-					Tooltip("現在のリプレイを Astral Drift のブラウザ版で開く").Clicked() {
-					a.openWebUI()
-					c.Invalidate()
-				}
-			}
 			reloadLabel := "再読込"
 			if a.reloading {
 				reloadLabel = "読込中..."
@@ -102,30 +81,107 @@ func (a *App) libraryView(c *ui.Context) {
 		if a.errMsg != "" {
 			ui.Text(c, a.errMsg).FontSize(fontSizeSmall).TextColor(t.Danger)
 		}
+		if p.err != "" {
+			ui.Text(c, p.err).FontSize(fontSizeMeta).TextColor(t.Danger).FillWidth()
+		}
+
+		visible := a.pickerVisibleItems()
+		if len(a.items) > 0 {
+			a.libraryFilterBar(c, len(visible))
+		}
 
 		if len(a.items) == 0 {
 			ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "リプレイがありません").FontSize(fontSizeTitle).TextColor(t.TextMuted)
-				ui.Text(c, "「再読込」でライブラリを読み直せます").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+				ui.Text(c, "「取り込み」から VLR.gg / VOD・.vrf・JSON を追加できます").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			})
+		} else if len(visible) == 0 {
+			ui.Column(c).Grow(1).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "一致するリプレイがありません").FontSize(fontSizeTitle).TextColor(t.TextMuted)
+				ui.Text(c, "検索条件やフィルターを変更してください").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			})
 		} else {
-			a.list.Key = func(i int) any { return a.items[i].ID }
-			a.list.Label = func(i int) string { return listTitle(a.items[i]) }
+			if a.selected >= len(visible) {
+				a.selected = len(visible) - 1
+			}
+			a.list.Key = func(i int) any { return visible[i].ID }
+			a.list.Label = func(i int) string { return listTitle(visible[i]) }
 			a.list.Selected = &a.selected
-			list := ui.List(c, &a.list, len(a.items)).Grow(1).
+			list := ui.List(c, &a.list, len(visible)).Grow(1).
 				Label("リプレイ一覧")
-			list.Rows(a.libraryRow)
+			list.Rows(func(row ui.ListRow) {
+				a.libraryRow(row, visible[row.Index])
+			})
 			if list.Submitted() {
-				a.openSelected(c)
+				a.openSelectedFrom(c, visible)
 			}
 		}
 	})
 }
 
-func (a *App) libraryRow(row ui.ListRow) {
+func (a *App) libraryFilterBar(c *ui.Context, matchCount int) {
+	p := &a.picker
+	t := a.theme
+	if !p.sortInit {
+		p.sortField = pickerSortFieldUpdated
+		p.sortDesc = p.sortField.defaultDescending()
+		p.sortInit = true
+	}
+	all, v2t, vlrr, imported := pickerSourceCounts(a.items)
+
+	ui.Row(c).FillWidth().Gap(spaceS).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.SearchField(c.Key("lib-search"), &p.search).Label("リプレイを検索").
+			Placeholder("マップ・ID・選手名で検索").MinWidth(180).Grow(1)
+		if strings.TrimSpace(p.search) != "" {
+			ui.Textf(c, "%d 件", matchCount).FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		}
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			a.libraryFilterChip(c, "", fmt.Sprintf("すべて (%d)", all))
+			a.libraryFilterChip(c, library.SourceV2T, fmt.Sprintf("VOD (%d)", v2t))
+			a.libraryFilterChip(c, library.SourceVLRR, fmt.Sprintf("VRF (%d)", vlrr))
+			a.libraryFilterChip(c, library.SourceImported, fmt.Sprintf("インポート (%d)", imported))
+		})
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "並び順").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			p.sortText = pickerSortFieldLabels[p.sortField]
+			selectWidget := ui.Select(c.Key("lib-sort"), &p.sortText, pickerSortFieldLabels[:]).
+				MinWidth(112).Label("並び順").Tooltip("並び順のキー")
+			if selectWidget.Changed() {
+				for i, label := range pickerSortFieldLabels {
+					if p.sortText == label {
+						p.sortField = pickerSortField(i)
+						p.sortDesc = p.sortField.defaultDescending()
+						break
+					}
+				}
+				c.Invalidate()
+			}
+			a.sortDirectionToggle(c, "lib-sort-dir", &p.sortDesc)
+		})
+	})
+}
+
+func (a *App) libraryFilterChip(c *ui.Context, source library.ReplaySource, label string) {
+	p := &a.picker
+	var button ui.Element
+	if p.filter == source {
+		button = ui.PrimaryButton(c.Key(pickerKey{"lib-filter", string(source)}), label)
+	} else {
+		button = ui.Button(c.Key(pickerKey{"lib-filter", string(source)}), label)
+	}
+	if button.Clicked() {
+		p.filter = source
+		c.Invalidate()
+	}
+}
+
+func (a *App) libraryRow(row ui.ListRow, item library.ReplaySummary) {
 	rc := row.Context
 	t := a.theme
-	item := a.items[row.Index]
+	p := &a.picker
+	renaming := !p.open && p.renamingID == item.ID
+	confirming := !p.open && p.confirmDeleteID == item.ID
+	actionClicked := false
 
 	background := ui.Hex(colorBGCard)
 	border := ui.Hex(colorBorderDecorative)
@@ -157,8 +213,33 @@ func (a *App) libraryRow(row ui.ListRow) {
 			ui.Box(rc).Width(3).Height(28).Radius(2).Background(t.Accent)
 		}
 		ui.Text(rc, badge).FontSize(fontSizeMeta).Bold().TextColor(badgeColor)
+		if renaming {
+			input := ui.TextInput(rc.Key(pickerKey{item.ID, "lib-rename-input"}), &p.renameDraft).Grow(1).MaxLength(120).AutoFocus().
+				Label(fmt.Sprintf("%s の新しい名前", listTitle(item))).
+				Placeholder(listTitle(item)).
+				Tooltip("Enter またはフォーカスを外すと保存 / Esc で取消（空にすると既定のタイトルに戻ります）")
+			switch {
+			case input.Shortcut(0, ui.KeyEscape):
+				p.renamingID, p.renameDraft = "", ""
+				rc.Invalidate()
+			case input.Submitted(), input.FocusLeft():
+				a.commitRename(item.ID)
+				rc.Invalidate()
+			}
+			return
+		}
 		ui.Column(rc).Gap(2).Grow(1).Children(func() {
-			ui.Text(rc, listTitle(item)).FontSize(fontSizeTitle).TextColor(titleColor)
+			ui.Row(rc).Gap(spaceXS).AlignItems(ui.Center).Children(func() {
+				ui.Text(rc, listTitle(item)).FontSize(fontSizeTitle).TextColor(titleColor).
+					SingleLine().Ellipsis("…")
+				if companions := pickerCompanionLabels(item); len(companions) > 0 {
+					names := strings.Join(companions, "・")
+					ui.Textf(rc, "+%d", len(companions)).FontSize(fontSizeMeta).
+						TextColor(t.TextMuted).
+						Label(fmt.Sprintf("+%d（%s付き）", len(companions), names)).
+						Tooltip(names + " 付きのリプレイ")
+				}
+			})
 			meta := item.MapName
 			if meta == "" {
 				meta = "マップ不明"
@@ -166,26 +247,76 @@ func (a *App) libraryRow(row ui.ListRow) {
 			ui.Textf(rc, "%s · %dR · %s", meta, item.RoundCount, formatDuration(item.DurationMs)).
 				FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		})
-		ui.Icon(rc, uiIconChevron).Size(14, 14).TextColor(chevronColor)
+		actionClicked = a.libraryRowActions(rc, item, hovered || selected, confirming)
+		if !confirming {
+			ui.Icon(rc, uiIconChevron).Size(14, 14).TextColor(chevronColor)
+		}
 	})
-	if content.RowClicked() {
+	if !renaming && !confirming && !actionClicked && content.RowClicked() {
 		a.selected = row.Index
 		a.pendingOpen = item.ID
 		rc.Invalidate()
 	}
 }
 
-// openSelected opens the row chosen in the list.
-func (a *App) openSelected(c *ui.Context) {
-	if a.selected < 0 || a.selected >= len(a.items) {
+func (a *App) libraryRowActions(c *ui.Context, item library.ReplaySummary, active, confirming bool) bool {
+	p := &a.picker
+	t := a.theme
+	if confirming {
+		ui.Text(c, "削除しますか？").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		if ui.Button(c.Key(pickerKey{item.ID, "lib-delete-yes"}), "削除する").Clicked() {
+			a.requestDelete(item)
+			return true
+		}
+		if ui.Button(c.Key(pickerKey{item.ID, "lib-delete-no"}), "取消").Clicked() {
+			p.confirmDeleteID = ""
+			c.Invalidate()
+			return true
+		}
+		return false
+	}
+	color := ui.Hex(colorTextMuted)
+	if active {
+		color = ui.Hex(colorText)
+	}
+	action := func(key string, icon *ui.SVG, label, tooltip string, textColor ui.Color) ui.Element {
+		button := ui.Button(c.Key(pickerKey{item.ID, key}), "").
+			Size(hitSize, hitSize).Padding(0).TextColor(textColor).
+			Label(label).Tooltip(tooltip)
+		button.Children(func() {
+			ui.Icon(c, icon).Size(15, 15)
+		})
+		return button
+	}
+	if action("lib-rename", uiIconEdit, "名前を変更",
+		"名前を変更（Enter で保存 / Esc で取消）", color).Clicked() {
+		p.renamingID = item.ID
+		p.renameDraft = item.CustomTitle
+		c.Invalidate()
+		return true
+	}
+	if action("lib-copy", uiIconCopy, "IDをコピー",
+		"リプレイIDをクリップボードにコピーする", color).Clicked() {
+		a.copyReplayID(c, item.ID)
+		return true
+	}
+	if action("lib-delete", uiIconTrash, "削除",
+		"このリプレイを削除（確認あり）", ui.Hex(colorDanger)).Clicked() {
+		p.confirmDeleteID = item.ID
+		c.Invalidate()
+		return true
+	}
+	return false
+}
+
+func (a *App) openSelectedFrom(c *ui.Context, items []library.ReplaySummary) {
+	if a.selected < 0 || a.selected >= len(items) {
 		return
 	}
-	a.pendingOpen = a.items[a.selected].ID
+	a.pendingOpen = items[a.selected].ID
 	c.Invalidate()
 }
 
-// listTitle is the title shown for a library entry: the user's custom title
-// when set, else the generated one.
 func listTitle(item library.ReplaySummary) string {
 	if item.CustomTitle != "" {
 		return item.CustomTitle
@@ -193,9 +324,6 @@ func listTitle(item library.ReplaySummary) string {
 	return item.Title
 }
 
-// sourceBadge is the short source label and its color: the stored vlrr source
-// reads VRF (steel), the stored v2t source reads VOD (violet), and imports are
-// amber, as in src/lib/terminology.ts and the Web viewer's badges (app.js).
 func sourceBadge(source library.ReplaySource) (string, ui.Color) {
 	switch source {
 	case library.SourceVLRR:
@@ -207,8 +335,6 @@ func sourceBadge(source library.ReplaySource) (string, ui.Color) {
 	}
 }
 
-// sourceBadgeDescription is the one-line explanation of a source, shown as the
-// badge's tooltip: src/lib/terminology.ts's SOURCE_DESCRIPTIONS.
 func sourceBadgeDescription(source library.ReplaySource) string {
 	switch source {
 	case library.SourceVLRR:

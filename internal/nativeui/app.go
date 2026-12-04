@@ -159,6 +159,7 @@ func New(paths config.Paths) *App {
 		exitApp:           os.Exit,
 	}
 	a.loadNativeState()
+	a.loadShareRoomID()
 	a.importJSON = a.pickJSONFiles
 	a.picker.vodAnalyzeFPS = defaultVODAnalyzeFPS
 	a.shell.setTitle = a.setNativeWindowTitle

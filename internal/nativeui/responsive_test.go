@@ -205,12 +205,10 @@ func TestReplayTopBarKeepsMapHeightAtMinimumWindow(t *testing.T) {
 		t.Error("the command palette does not offer the ブラウザ版を開く action the narrow ladder relies on")
 	}
 
-	// A wide window has room for the button: it is back, as a visible
-	// affordance rather than only a command.
 	wide := ui.NewTester(a.View, 1440, 900)
 	wide.Frame()
-	if !wide.HasText("ブラウザ版を開く") {
-		t.Errorf("1440x900: the wide window does not show the ブラウザ版を開く button; texts: %q",
+	if wide.HasText("ブラウザ版を開く") {
+		t.Errorf("1440x900: the top bar should keep ブラウザ版を開く in the command palette only; texts: %q",
 			wide.Texts())
 	}
 }
@@ -261,8 +259,8 @@ func TestLibraryToolbarAtSmallWindow(t *testing.T) {
 
 	wide := ui.NewTester(a.View, 1440, 900)
 	wide.Frame()
-	if !wide.HasText("ブラウザ版を開く") {
-		t.Errorf("1440x900: the wide library header does not show the ブラウザ版を開く button; texts: %q",
+	if wide.HasText("ブラウザ版を開く") {
+		t.Errorf("1440x900: the library header should keep ブラウザ版を開く in the command palette only; texts: %q",
 			wide.Texts())
 	}
 }

@@ -174,12 +174,17 @@ func (h *pickerHarness) openPicker(tabLabel string) *ui.Tester {
 		hh = 780
 	}
 	tt := ui.NewTester(h.app.View, w, hh)
-	if err := tt.Click(tabLabel); err != nil {
-		h.t.Fatalf("click %q: %v", tabLabel, err)
+	if tabLabel == "ライブラリ" {
+		h.app.SetPickerOpen(true, "library")
+		tt.Frame()
+	} else {
+		if err := tt.Click(tabLabel); err != nil {
+			h.t.Fatalf("click %q: %v", tabLabel, err)
+		}
+		tt.Frame()
 	}
-	tt.Frame()
 	if !h.app.picker.open {
-		h.t.Fatalf("clicking %q did not open the picker; texts: %q", tabLabel, tt.Texts())
+		h.t.Fatalf("opening %q did not open the picker; texts: %q", tabLabel, tt.Texts())
 	}
 	return tt
 }
@@ -652,9 +657,7 @@ func TestPickerEscCloses(t *testing.T) {
 func TestPickerLayoutAtMinimumWindow(t *testing.T) {
 	h := newPickerHarness(t)
 	tt := ui.NewTester(h.app.View, 960, 600)
-	if err := tt.Click("ライブラリ"); err != nil {
-		t.Fatalf("click ライブラリ: %v", err)
-	}
+	h.app.SetPickerOpen(true, "library")
 	tt.Frame()
 	if !h.app.picker.open {
 		t.Fatal("the picker did not open at 960×600")
@@ -835,5 +838,54 @@ func TestPickerOnReplayScreenShowsCurrentBadge(t *testing.T) {
 	}
 	if h.app.screen != screenReplay || h.app.picker.open {
 		t.Fatalf("screen = %v, picker open = %v after opening a row", h.app.screen, h.app.picker.open)
+	}
+}
+
+func TestMainLibraryUnifiedControls(t *testing.T) {
+	h := newPickerHarness(t)
+	tt := ui.NewTester(h.app.View, 1100, 780)
+	tt.Frame()
+
+	if _, ok := tt.Access("ライブラリ"); ok {
+		t.Errorf("redundant ライブラリ button should be removed from main library toolbar; texts: %q", tt.Texts())
+	}
+	if tt.HasText("ブラウザ版を開く") {
+		t.Errorf("ブラウザ版を開く should not appear in main library toolbar; texts: %q", tt.Texts())
+	}
+	for _, want := range []string{"すべて (3)", "VOD (3)", "VRF (0)", "インポート (0)", "リプレイを検索", "並び順"} {
+		if !tt.HasText(want) {
+			t.Errorf("main library missing %q; texts: %q", want, tt.Texts())
+		}
+	}
+	maybeCapturePicker(t, "library_unified_1100x780.png", tt.Image())
+
+	tt960 := ui.NewTester(h.app.View, 960, 600)
+	tt960.Frame()
+	maybeCapturePicker(t, "library_unified_960x600.png", tt960.Image())
+
+	h.app.picker.search = "Haven"
+	tt.Frame()
+	if got := len(h.app.pickerVisibleItems()); got != 1 {
+		t.Fatalf("search Haven matched %d rows, want 1", got)
+	}
+	if err := tt.Click("名前を変更"); err != nil {
+		t.Fatalf("click inline rename on main library: %v", err)
+	}
+	tt.Frame()
+	if h.app.picker.renamingID != pickerTestHaven {
+		t.Fatalf("renamingID = %q, want %q", h.app.picker.renamingID, pickerTestHaven)
+	}
+	h.app.picker.renameDraft = "Main Screen Renamed"
+	h.app.commitRename(pickerTestHaven)
+	tt.Frame()
+	if got := listTitle(h.findItem(pickerTestHaven)); got != "Main Screen Renamed" {
+		t.Fatalf("renamed title = %q, want Main Screen Renamed", got)
+	}
+	if err := tt.Click("削除"); err != nil {
+		t.Fatalf("click delete on main library: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("削除しますか？") {
+		t.Fatalf("2-step delete confirmation missing; texts: %q", tt.Texts())
 	}
 }

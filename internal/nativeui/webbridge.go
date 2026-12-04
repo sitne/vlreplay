@@ -17,7 +17,7 @@ import (
 )
 
 // webBridge lazily starts an in-process HTTP server serving the embedded
-// Astral Drift Go WASM web viewer on localhost so desktop users can open the
+// vlreplay Go WASM web viewer on localhost so desktop users can open the
 // browser UI (or copy a team-sharing URL) in one click without CLI flags.
 type webBridge struct {
 	mu      sync.Mutex
@@ -63,7 +63,7 @@ func (b *webBridge) close() {
 	}
 }
 
-// openWebUI starts the embedded Astral Drift Web UI server (if not running yet)
+// openWebUI starts the embedded vlreplay Web UI server (if not running yet)
 // and opens it in the user's default browser, deep-linking to the currently
 // open replay and playback timestamp when available.
 func (a *App) openWebUI() {

@@ -210,6 +210,11 @@ func (a *App) sortDirectionToggle(c *ui.Context, key string, desc *bool) {
 
 // pickerVisibleItems is the list the ライブラリ tab shows: filtered then sorted.
 func (a *App) pickerVisibleItems() []library.ReplaySummary {
+	if !a.picker.sortInit {
+		a.picker.sortField = pickerSortFieldUpdated
+		a.picker.sortDesc = a.picker.sortField.defaultDescending()
+		a.picker.sortInit = true
+	}
 	return sortPickerReplays(
 		filterPickerReplays(a.items, a.picker.search, a.picker.filter),
 		a.picker.sortField,

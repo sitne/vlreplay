@@ -38,9 +38,10 @@ type Candidate struct {
 	WhiteRingScore float64
 	// AgentScore is the best face NCC score at the marker centre.
 	AgentScore float64
-	// Agent is the slug of the best-matching agent, or "" when no agent
-	// template was available.
+	// Agent is the best-matching agent slug, or "" when none was confirmed.
 	Agent string
+	// AgentScores is every template's best NCC on this marker, for re-matching.
+	AgentScores map[string]float64
 	// ViewDX and ViewDY form the unit view direction in frame coordinates.
 	ViewDX float64
 	ViewDY float64

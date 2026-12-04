@@ -142,8 +142,7 @@ type TrackedAgent struct {
 	// ID is the short track ID (a1, a2, ...). It survives frames without a
 	// detection for Tracking.MaxAge frames.
 	ID string `json:"id"`
-	// Agent is the detected agent slug, or "" when the detector could not
-	// match one.
+	// Agent is the detected agent slug, or "" when no label was confirmed.
 	Agent string `json:"agent"`
 	// Role is the marker ring role ("atk" or "def").
 	Role string `json:"role"`
@@ -174,9 +173,8 @@ type Analysis struct {
 	// RosterStats reports what the roster bound did, when it changed the
 	// frames. It is nil when the bound kept every observed player in place.
 	RosterStats *RosterStats `json:"rosterStats,omitempty"`
-	// Warnings reports recoverable analysis anomalies. The only current source
-	// is the roster bound dropping observations it could not attribute to a
-	// kept player.
+	// Warnings reports recoverable analysis anomalies: roster observations the
+	// bound could not place, and impossible agent labels it had to reassign.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -333,8 +331,10 @@ type Options struct {
 // marker that one template misreads or whose ring is read as the other team
 // continues its track instead of starting a new ID. A track's agent and role are
 // the majority of the labels it was observed with, so a single misread frame
-// cannot rename a player. Tracks are then merged into players: non-overlapping
-// tracks with the same role and agent are one player, and observations of
+// cannot rename a player. An unconfirmed label is backfilled from the track's
+// majority, so a frame the margin refused does not create a nameless player.
+// Tracks are then merged into players: non-overlapping tracks with the same
+// role and agent are one player, and observations of
 // players that do not fit the ten-player roster are remapped onto the nearest
 // kept player of the same role instead of being dropped wholesale.
 // The returned frames are trimmed to the attack and defense players covering the
@@ -461,8 +461,11 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if len(analysis.Frames) == 0 {
 		return nil, ErrNoFrames
 	}
+	backfillAgentLabels(analysis.Frames)
 	var rosterStats RosterStats
 	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+	rebalanceWarnings, _ := rebalanceAgentLabels(analysis.Frames, tracker.profiles)
+	analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
 	if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
 		analysis.RosterStats = &rosterStats
 		analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(

@@ -19,10 +19,18 @@ const (
 	// minDownloadTimeout and maxDownloadTimeout bound yt-dlp for one section.
 	// A section still downloading after the cap is not going to finish in a
 	// session, while the floor still covers the handshake, the keyframe cut and
-	// the merge of a short section. The cap covers the 75-minute range limit at
-	// the measured keyframe re-encode speed with margin.
+	// the merge of a short section. The 75-minute range limit is budgeted at
+	// 121 minutes (75 × 1.6 + 60s), so the cap must stay above that with room
+	// for a host slower than the development machine; 150 minutes does, and
+	// still stops a download that is never going to finish.
 	minDownloadTimeout = 10 * time.Minute
-	maxDownloadTimeout = 90 * time.Minute
+	maxDownloadTimeout = 150 * time.Minute
+
+	// longDownloadBudget is when an extraction is long enough to warn about
+	// before it starts: yt-dlp spends over an hour re-encoding the keyframes,
+	// and an operator who expected a short run must not mistake that for a
+	// hang.
+	longDownloadBudget = 60 * time.Minute
 
 	// downloadBytesPerSecond is the measured yt-dlp throughput when a section
 	// is fetched from a VOD host (about 0.9 MB/s on the development machine).
@@ -33,11 +41,12 @@ const (
 
 	// reencodeBudgetFactor and reencodeBudgetOverhead model the extra step
 	// --force-keyframes-at-cuts adds: yt-dlp re-encodes the whole section with
-	// libx264 so the cut lands on a keyframe. The measured progress was 1.25
-	// media seconds per wall second (0.8 wall seconds per media second); 1.6 is
-	// twice that inverse, and the minute covers the handshake, the merge and the
-	// keyframe seek. A 20-minute section needs ~960s at the measured speed; the
-	// old byte-only model gave it 666.7s, which is why every long run died.
+	// libx264 so the cut lands on a keyframe. The measured progress is about
+	// 1.3 media seconds per wall second (0.77 wall seconds per media second);
+	// 1.6 is about twice that inverse, and the minute covers the handshake, the
+	// merge and the keyframe seek. A 20-minute section needs ~923s at the
+	// measured speed; the old byte-only model gave it 666.7s, which is why
+	// every long run died.
 	reencodeBudgetFactor   = 1.6
 	reencodeBudgetOverhead = 60 * time.Second
 
@@ -81,6 +90,36 @@ func downloadTimeoutFor(startSec, endSec float64) time.Duration {
 	// A timeout needs no sub-second precision; rounding keeps the number the
 	// operator sees in the failure message and the tests exact.
 	return time.Duration(math.Round(estimated * float64(time.Second)))
+}
+
+// DownloadBudgetWarning returns the note shown when the yt-dlp budget for a
+// range exceeds an hour, or "" when the range is short enough to run quietly.
+// ExtractFrames reports the same note through ExtractOptions.Warn; exporting it
+// lets a caller that already knows the range (the CLI) print the warning before
+// the run starts waiting.
+func DownloadBudgetWarning(startSec, endSec float64) string {
+	budget := downloadTimeoutFor(startSec, endSec)
+	if budget <= longDownloadBudget {
+		return ""
+	}
+	return longDownloadWarning(endSec-startSec, budget)
+}
+
+// longDownloadWarning formats the note for a budget over longDownloadBudget.
+func longDownloadWarning(seconds float64, budget time.Duration) string {
+	return fmt.Sprintf(
+		"this %.0f-minute extraction is budgeted for up to %s of yt-dlp work; the keyframe re-encode is slow, so expect a long run",
+		seconds/60, formatDownloadBudget(budget))
+}
+
+// formatDownloadBudget renders a budget in whole minutes, as hours and minutes
+// once it passes an hour.
+func formatDownloadBudget(d time.Duration) string {
+	minutes := int((d + 30*time.Second) / time.Minute)
+	if minutes < 60 {
+		return fmt.Sprintf("%dm", minutes)
+	}
+	return fmt.Sprintf("%dh%dm", minutes/60, minutes%60)
 }
 
 // downloadPercentRe matches yt-dlp's --newline progress lines.

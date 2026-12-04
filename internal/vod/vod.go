@@ -164,6 +164,12 @@ type ExtractOptions struct {
 	// always did. Writes happen from the process-copy goroutines, so an
 	// implementation must be safe for concurrent use.
 	ToolStderr io.Writer
+	// Warn, when non-nil, receives recoverable notes about the run before the
+	// tools start, currently the long-extraction warning for a download budget
+	// over one hour. It is called once, on the goroutine that called
+	// ExtractFrames; a caller that keeps the note must be safe for concurrent
+	// use.
+	Warn func(string)
 
 	// Test seams. Production always uses execRunner and the default stage
 	// timeouts; tests drive the pipeline through a fake runner because CI has
@@ -214,6 +220,14 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 			ErrToolNotFound, opts.Tools.YTDLP, opts.Tools.FFmpeg)
 	}
 
+	// The budget is known before the first byte is fetched; say so while the
+	// operator is still waiting for the download to start rather than after
+	// the run has been silent for an hour.
+	downloadTimeout := stageTimeout(opts.downloadTimeout, downloadTimeoutFor(start, end))
+	if opts.Warn != nil && downloadTimeout > longDownloadBudget {
+		opts.Warn(longDownloadWarning(end-start, downloadTimeout))
+	}
+
 	outDir, err := filepath.Abs(opts.OutDir)
 	if err != nil {
 		return nil, fmt.Errorf("vod: resolve output directory: %w", err)
@@ -255,7 +269,7 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 		end:             end,
 		fps:             fps,
 		format:          format,
-		downloadTimeout: stageTimeout(opts.downloadTimeout, downloadTimeoutFor(start, end)),
+		downloadTimeout: downloadTimeout,
 		convertTimeout:  stageTimeout(opts.convertTimeout, defaultConvertTimeout),
 	}
 

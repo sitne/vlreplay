@@ -25,6 +25,13 @@ const (
 	// radius cannot merge two different players. The factor is deliberately
 	// small: 2x the gate still refuses a marker that jumped across the minimap.
 	reacquireGateFactor = 2.0
+	// agentMismatchPenaltyFraction and roleMismatchPenaltyFraction price a
+	// label disagreement into the association cost, as a fraction of the gate.
+	// The distance gate stays the only hard condition: a marker one template
+	// misread or a ring read as the other team still continues its track, while
+	// a same-label candidate at a comparable distance wins the assignment.
+	agentMismatchPenaltyFraction = 0.5
+	roleMismatchPenaltyFraction  = 0.5
 )
 
 // track is one live association target. Positions stay in frame pixels; the
@@ -38,6 +45,12 @@ type track struct {
 	py    float64
 	score float64
 	last  int
+	// agentVotes and roleVotes are the label evidence seen on this track. The
+	// most-seen label wins, so one misread frame cannot rename a player, while
+	// a genuinely different label (an agent flipped by both teams' picks, or a
+	// role that changes at the side switch) takes over once it is the majority.
+	agentVotes map[string]int
+	roleVotes  map[string]int
 }
 
 // retiredTrack is an ID whose live track expired. It stays reusable for
@@ -51,11 +64,13 @@ type retiredTrack struct {
 	at    int
 }
 
-// match is one candidate-to-track distance inside the gate.
+// match is one candidate-to-track assignment inside the gate. Cost is the
+// distance plus the label-mismatch penalties; it ranks the globally shortest
+// assignments.
 type match struct {
 	track     int
 	candidate int
-	distance  float64
+	cost      float64
 }
 
 // tracker associates minimap candidates across frames.
@@ -100,42 +115,105 @@ func (t *tracker) gate(transform minimap.Transform) float64 {
 	return t.maxDistance * float64(transform.Size) * (gateReferenceFPS / fps)
 }
 
-// move assigns the candidate position to the track at index ti.
+// move assigns the candidate position to the track at index ti and records the
+// candidate's labels in the track's identity vote.
 func (t *tracker) move(ti int, c minimap.Candidate, frame int) {
 	tr := t.tracks[ti]
 	tr.px, tr.py = c.PX, c.PY
 	tr.score = c.AgentScore
 	tr.last = frame
+	tr.vote(c)
+}
+
+// newTrack starts a track at the candidate's position and labels.
+func newTrack(id string, num int, c minimap.Candidate, frame int) *track {
+	tr := &track{id: id, num: num, px: c.PX, py: c.PY, score: c.AgentScore, last: frame}
+	tr.vote(c)
+	return tr
+}
+
+// vote records one observation's labels and moves the track to the majority
+// label. An empty agent means "no template matched" rather than a name, so it
+// is never counted and the track keeps the last name it had.
+func (tr *track) vote(c minimap.Candidate) {
+	if c.Role != "" {
+		if tr.roleVotes == nil {
+			tr.roleVotes = make(map[string]int, 2)
+		}
+		tr.roleVotes[c.Role]++
+		tr.role = majorityLabel(tr.roleVotes, tr.role)
+	}
+	if c.Agent != "" {
+		if tr.agentVotes == nil {
+			tr.agentVotes = make(map[string]int, 2)
+		}
+		tr.agentVotes[c.Agent]++
+		tr.agent = majorityLabel(tr.agentVotes, tr.agent)
+	}
+}
+
+// majorityLabel returns the most-observed label. A tie keeps the current label,
+// and a tie between two other labels is broken lexicographically, so the choice
+// never depends on map iteration order.
+func majorityLabel(votes map[string]int, current string) string {
+	best := current
+	bestCount := votes[current]
+	for label, count := range votes {
+		if label == current {
+			continue
+		}
+		if count > bestCount {
+			best, bestCount = label, count
+			continue
+		}
+		if count == bestCount && best != current && label < best {
+			best = label
+		}
+	}
+	return best
 }
 
 // update consumes one frame's candidates and returns the tracks observed in
 // that frame. A track is emitted only on frames where it was detected; it stays
 // alive for maxAge missed frames so a short occlusion keeps the same ID.
+//
+// Association is proximity-first: the only hard condition is the distance gate.
+// A label mismatch adds a penalty to the assignment cost, so a candidate of the
+// other team or a misread agent continues the nearby track instead of starting
+// a new ID. The track then updates its labels by majority, which is what keeps
+// a one-frame misread from renaming the player.
 func (t *tracker) update(frame int, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
 	transform = transform.Normalized()
 	gate := t.gate(transform)
+	agentPenalty := gate * agentMismatchPenaltyFraction
+	rolePenalty := gate * roleMismatchPenaltyFraction
 
-	// Collect every in-gate pair first, then take the globally shortest
+	// Collect every in-gate pair first, then take the globally cheapest
 	// matches. Greedy per-candidate matching would let a nearby candidate steal
-	// a track from a slightly farther but more plausible one.
+	// a track from a slightly farther but better-labelled one.
 	var matches []match
 	for ti, tr := range t.tracks {
 		if frame-tr.last > t.maxAge {
 			continue
 		}
 		for ci, c := range candidates {
-			if c.Agent != tr.agent || c.Role != tr.role {
+			distance := math.Hypot(c.PX-tr.px, c.PY-tr.py)
+			if distance > gate {
 				continue
 			}
-			distance := math.Hypot(c.PX-tr.px, c.PY-tr.py)
-			if distance <= gate {
-				matches = append(matches, match{track: ti, candidate: ci, distance: distance})
+			cost := distance
+			if c.Agent != "" && tr.agent != "" && c.Agent != tr.agent {
+				cost += agentPenalty
 			}
+			if c.Role != "" && tr.role != "" && c.Role != tr.role {
+				cost += rolePenalty
+			}
+			matches = append(matches, match{track: ti, candidate: ci, cost: cost})
 		}
 	}
 	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].distance != matches[j].distance {
-			return matches[i].distance < matches[j].distance
+		if matches[i].cost != matches[j].cost {
+			return matches[i].cost < matches[j].cost
 		}
 		if matches[i].track != matches[j].track {
 			return matches[i].track < matches[j].track
@@ -180,31 +258,13 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 		if ri, ok := t.takeRetired(frame, c); ok {
 			r := t.retired[ri]
 			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
-			t.tracks = append(t.tracks, &track{
-				id:    r.id,
-				num:   r.num,
-				agent: c.Agent,
-				role:  c.Role,
-				px:    c.PX,
-				py:    c.PY,
-				score: c.AgentScore,
-				last:  frame,
-			})
+			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
 		if t.nextID < t.maxIDs {
 			t.nextID++
-			t.tracks = append(t.tracks, &track{
-				id:    fmt.Sprintf("a%d", t.nextID),
-				num:   t.nextID,
-				agent: c.Agent,
-				role:  c.Role,
-				px:    c.PX,
-				py:    c.PY,
-				score: c.AgentScore,
-				last:  frame,
-			})
+			t.tracks = append(t.tracks, newTrack(fmt.Sprintf("a%d", t.nextID), t.nextID, c, frame))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}

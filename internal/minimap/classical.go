@@ -34,6 +34,11 @@ const (
 	// full VALORANT round. The detector only guesses a line-up, so a caller
 	// with a larger roster can raise ClassicalConfig.MaxCandidates.
 	defaultMaxCandidates = 10
+	// sameAgentSeparationFraction is the minimum distance between two
+	// candidates of one (role, agent) pair, as a fraction of the minimap edge.
+	// Two markers closer than this are the same marker's duplicate peaks, not
+	// the same agent picked by both teams.
+	sameAgentSeparationFraction = 0.06
 )
 
 // ClassicalConfig configures the Pure Go classical detector. The caller owns
@@ -69,8 +74,9 @@ type ClassicalConfig struct {
 	CropFraction float64
 	// MaxCandidates bounds one Detect result. Zero selects
 	// defaultMaxCandidates (10, a full round); negative values are rejected.
-	// Per-(role, agent) dedupe already bounds a 5+5 roster to ten; this trims
-	// a caller that configures more agent templates than a round can show.
+	// A (role, agent) pair may contribute two candidates when the same agent
+	// is picked by both teams, so this caps a caller that configures more
+	// agent templates than a round can show.
 	MaxCandidates int
 }
 
@@ -102,6 +108,9 @@ type ClassicalDetector struct {
 	backgroundOK  bool
 	pad           int
 	maxCandidates int
+	// sameAgentDistance is the minimum separation, in frame pixels, between
+	// two kept candidates of one (role, agent) pair.
+	sameAgentDistance float64
 }
 
 var _ Detector = (*ClassicalDetector)(nil)
@@ -189,6 +198,13 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 	}
 	d.nmsRadius = d.nmsDist / 2
 	d.mergeDist = 4.5 * d.scale
+	// Two same-icon markers are distinct players once they are farther apart
+	// than the peak merge distance. The fraction is the practical floor: a
+	// real minimap never draws two markers closer together.
+	d.sameAgentDistance = sameAgentSeparationFraction * float64(transform.Size)
+	if floor := 2 * d.mergeDist; d.sameAgentDistance < floor {
+		d.sameAgentDistance = floor
+	}
 
 	// View cone bins: 72 bins over a radius-25*scale patch.
 	d.viewRad = int(math.Ceil(25 * d.scale))
@@ -412,47 +428,114 @@ func (d *ClassicalDetector) Detect(frame image.Image, roi image.Rectangle) ([]Ca
 	return d.limitCandidates(out), nil
 }
 
-// limitCandidates enforces Detect's output contract: one candidate per
-// (role, agent) pair, then at most maxCandidates overall. A single frame can
-// otherwise report one weak peak per icon template per wall edge, which the
-// tracker would turn into dozens of IDs.
+// limitCandidates enforces Detect's output contract: at most two candidates per
+// (role, agent) pair, and only when they are spatially apart, then at most
+// maxCandidates overall. A single frame can otherwise report one weak peak per
+// icon template per wall edge, which the tracker would turn into dozens of IDs.
+//
+// Two candidates of one pair are both real when both teams picked the same
+// agent: the minimap then shows two markers with the same icon, and the old
+// one-per-pair rule silently deleted whichever marker scored lower. They are
+// one marker's duplicate peaks only when they sit on top of each other, so the
+// second candidate is kept only at least sameAgentDistance away.
 func (d *ClassicalDetector) limitCandidates(in []Candidate) []Candidate {
 	if len(in) == 0 {
 		return nil
 	}
-	best := make(map[string]int, len(in))
+	byPair := make(map[string][]int, len(in))
 	for i, c := range in {
 		key := c.Role + "\x00" + c.Agent
-		if j, ok := best[key]; !ok || candidatePlausibility(c) > candidatePlausibility(in[j]) {
-			best[key] = i
+		byPair[key] = append(byPair[key], i)
+	}
+	kept := make([]Candidate, 0, len(in))
+	for _, indices := range byPair {
+		best := indices[0]
+		for _, i := range indices[1:] {
+			if betterCandidate(in[i], in[best], i, best) {
+				best = i
+			}
+		}
+		kept = append(kept, in[best])
+		second := -1
+		for _, i := range indices {
+			if i == best {
+				continue
+			}
+			if math.Hypot(in[i].PX-in[best].PX, in[i].PY-in[best].PY) < d.sameAgentDistance {
+				continue
+			}
+			if second < 0 || betterCandidate(in[i], in[second], i, second) {
+				second = i
+			}
+		}
+		if second >= 0 {
+			kept = append(kept, in[second])
 		}
 	}
-	kept := make([]Candidate, 0, len(best))
-	for i, c := range in {
-		if best[c.Role+"\x00"+c.Agent] == i {
-			kept = append(kept, c)
+	roleFirst(kept)
+
+	// Two candidates per pair means an attack-first truncation can fill the
+	// whole budget and erase the defense team, so each role is capped first
+	// and the remaining slots are filled from whichever role has more.
+	attackCap := (d.maxCandidates + 1) / 2
+	defenseCap := d.maxCandidates / 2
+	var attack, defense []Candidate
+	for _, c := range kept {
+		if c.Role == RoleDefense {
+			defense = append(defense, c)
+		} else {
+			attack = append(attack, c)
 		}
 	}
-	sort.SliceStable(kept, func(i, j int) bool {
-		if kept[i].Role != kept[j].Role {
-			return kept[i].Role == RoleAttack
+	attackKept := min(len(attack), attackCap)
+	defenseKept := min(len(defense), defenseCap)
+	selected := make([]Candidate, 0, d.maxCandidates)
+	selected = append(selected, attack[:attackKept]...)
+	selected = append(selected, defense[:defenseKept]...)
+	if len(selected) < d.maxCandidates {
+		rest := make([]Candidate, 0, len(attack)-attackKept+len(defense)-defenseKept)
+		rest = append(rest, attack[attackKept:]...)
+		rest = append(rest, defense[defenseKept:]...)
+		roleFirst(rest)
+		if room := d.maxCandidates - len(selected); len(rest) > room {
+			rest = rest[:room]
 		}
-		si, sj := candidatePlausibility(kept[i]), candidatePlausibility(kept[j])
+		selected = append(selected, rest...)
+		roleFirst(selected)
+	}
+	return selected
+}
+
+// betterCandidate reports whether candidate a should beat b for the same
+// (role, agent) pair. The detector's plausibility decides, and the earlier
+// candidate breaks a tie so the result never depends on map iteration order.
+func betterCandidate(a, b Candidate, ia, ib int) bool {
+	sa, sb := candidatePlausibility(a), candidatePlausibility(b)
+	if sa != sb {
+		return sa > sb
+	}
+	return ia < ib
+}
+
+// roleFirst sorts candidates into Detect's output order: attack before defense,
+// then score-descending, with deterministic tie-breaks.
+func roleFirst(cands []Candidate) {
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].Role != cands[j].Role {
+			return cands[i].Role == RoleAttack
+		}
+		si, sj := candidatePlausibility(cands[i]), candidatePlausibility(cands[j])
 		if si != sj {
 			return si > sj
 		}
-		if kept[i].Agent != kept[j].Agent {
-			return kept[i].Agent < kept[j].Agent
+		if cands[i].Agent != cands[j].Agent {
+			return cands[i].Agent < cands[j].Agent
 		}
-		if kept[i].PY != kept[j].PY {
-			return kept[i].PY < kept[j].PY
+		if cands[i].PY != cands[j].PY {
+			return cands[i].PY < cands[j].PY
 		}
-		return kept[i].PX < kept[j].PX
+		return cands[i].PX < cands[j].PX
 	})
-	if len(kept) > d.maxCandidates {
-		kept = kept[:d.maxCandidates]
-	}
-	return kept
 }
 
 // candidatePlausibility is the detector's own score: the best face NCC plus a

@@ -471,6 +471,62 @@ func TestDetectCapsCandidatesPerRoleAndAgent(t *testing.T) {
 	}
 }
 
+// TestLimitCandidatesKeepsTwoSameAgentMarkersWhenApart pins the loosened
+// per-pair cap: when both teams picked the same agent, two markers with the same
+// icon are real players and both survive, but a duplicate peak of the same
+// marker stays a single candidate. The pair is a hard "at most two" rule.
+func TestLimitCandidatesKeepsTwoSameAgentMarkersWhenApart(t *testing.T) {
+	icons, atk, def := rosterIcons(1)
+	d, err := NewClassicalDetector(ClassicalConfig{
+		Transform:     Transform{X0: 0, Y0: 0, Size: 400},
+		AgentIcons:    icons,
+		AttackAgents:  atk,
+		DefenseAgents: def,
+	})
+	if err != nil {
+		t.Fatalf("NewClassicalDetector: %v", err)
+	}
+	if d.sameAgentDistance <= 0 {
+		t.Fatalf("sameAgentDistance = %v, want a positive separation", d.sameAgentDistance)
+	}
+
+	cands := []Candidate{
+		{PX: 100, PY: 100, Role: RoleAttack, Agent: "atk0", AgentScore: 0.90},
+		// A duplicate peak of the marker above: higher plausibility, but only
+		// two pixels away, so it must beat that marker and not add a second
+		// candidate of its own.
+		{PX: 102, PY: 100, Role: RoleAttack, Agent: "atk0", AgentScore: 0.95},
+		// The second real marker of the same pair, far across the minimap.
+		{PX: 300, PY: 100, Role: RoleAttack, Agent: "atk0", AgentScore: 0.80},
+		// The other role's candidate for the same agent is a separate pair.
+		{PX: 100, PY: 300, Role: RoleDefense, Agent: "def0", AgentScore: 0.90},
+	}
+	kept := d.limitCandidates(cands)
+	if len(kept) != 3 {
+		t.Fatalf("kept %d candidates, want the two real atk0 markers and the def0 marker: %+v", len(kept), kept)
+	}
+	attackXs := make([]float64, 0, 2)
+	for _, c := range kept {
+		key := c.Role + "\x00" + c.Agent
+		switch key {
+		case RoleAttack + "\x00atk0":
+			attackXs = append(attackXs, c.PX)
+		case RoleDefense + "\x00def0":
+		default:
+			t.Fatalf("unexpected candidate pair %q: %+v", key, c)
+		}
+	}
+	if len(attackXs) != 2 || math.Abs(attackXs[0]-102) > 1e-9 || math.Abs(attackXs[1]-300) > 1e-9 {
+		t.Fatalf("attack candidates = %v, want the best peak at 102 and the far marker at 300", attackXs)
+	}
+	// The close duplicate of the best candidate must not fill the third slot.
+	for _, c := range kept {
+		if c.Role == RoleAttack && c.PX == 100 {
+			t.Fatalf("near duplicate of the best candidate survived: %+v", kept)
+		}
+	}
+}
+
 // darkSpectateFrame paints a broadcast spectate minimap: a near-black floor,
 // textured cyan-grey wall bands and bright map outlines. The texture is what
 // the old 0.08 ring / 0.28 face floors picked up as markers; markers are drawn

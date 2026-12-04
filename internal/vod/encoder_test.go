@@ -1,6 +1,7 @@
 package vod
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -80,22 +81,60 @@ func TestResolveEncoderReadsTheEnvironment(t *testing.T) {
 }
 
 func TestEncoderAttempts(t *testing.T) {
-	cases := map[Encoder][]Encoder{
-		EncoderAuto:  {EncoderCopy, EncoderNVENC, EncoderCPU},
-		EncoderCopy:  {EncoderCopy},
-		EncoderNVENC: {EncoderNVENC},
-		EncoderCPU:   {EncoderCPU},
+	cases := []struct {
+		name     string
+		encoder  Encoder
+		codec    sourceCodec
+		probeErr error
+		want     []Encoder
+	}{
+		{"auto av1", EncoderAuto, codecAV1, nil, []Encoder{EncoderNVENC, EncoderCPU, EncoderCopy}},
+		{"auto hevc", EncoderAuto, codecHEVC, nil, []Encoder{EncoderNVENC, EncoderCPU, EncoderCopy}},
+		{"auto unnamed codec", EncoderAuto, "vp9", nil, []Encoder{EncoderNVENC, EncoderCPU, EncoderCopy}},
+		{"auto h264", EncoderAuto, codecH264, nil, []Encoder{EncoderCopy, EncoderNVENC, EncoderCPU}},
+		{"auto probe failure", EncoderAuto, codecUnknown, errors.New("exit status 1"), []Encoder{EncoderNVENC, EncoderCPU, EncoderCopy}},
+		{"copy pin ignores the codec", EncoderCopy, codecAV1, nil, []Encoder{EncoderCopy}},
+		{"nvenc pin ignores the codec", EncoderNVENC, codecH264, nil, []Encoder{EncoderNVENC}},
+		{"cpu pin ignores the codec", EncoderCPU, codecAV1, nil, []Encoder{EncoderCPU}},
 	}
-	for encoder, want := range cases {
-		t.Run(string(encoder), func(t *testing.T) {
-			got := encoder.attempts()
-			if len(got) != len(want) {
-				t.Fatalf("attempts() = %v, want %v", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, reason := tc.encoder.attempts(tc.codec, tc.probeErr)
+			if len(got) != len(tc.want) {
+				t.Fatalf("attempts(%q, %v) = %v, want %v", tc.codec, tc.probeErr, got, tc.want)
 			}
 			for i := range got {
-				if got[i] != want[i] {
-					t.Fatalf("attempts() = %v, want %v", got, want)
+				if got[i] != tc.want[i] {
+					t.Fatalf("attempts(%q, %v) = %v, want %v", tc.codec, tc.probeErr, got, tc.want)
 				}
+			}
+			if tc.encoder != EncoderAuto && reason != "" {
+				t.Errorf("a pinned strategy must not explain an auto choice, got %q", reason)
+			}
+		})
+	}
+}
+
+// TestAutoPlanExplainsItsChoice pins the one-line reason the diagnostics carry:
+// it must name the source codec and the cost a copy would pay.
+func TestAutoPlanExplainsItsChoice(t *testing.T) {
+	cases := []struct {
+		name     string
+		codec    sourceCodec
+		probeErr error
+		want     string
+	}{
+		{"av1", codecAV1, nil, "source=av1: copy would serialize the decode"},
+		{"hevc", codecHEVC, nil, "source=hevc: copy would serialize the decode"},
+		{"vp9", "vp9", nil, "source=vp9: copy would serialize the decode"},
+		{"h264", codecH264, nil, "source=h264: copy is cheaper than a re-encode"},
+		{"probe failure", codecUnknown, errors.New("exit status 1"), "source unknown: the codec probe failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got := autoPlan(tc.codec, tc.probeErr)
+			if got != tc.want {
+				t.Errorf("autoPlan(%q, %v) reason = %q, want %q", tc.codec, tc.probeErr, got, tc.want)
 			}
 		})
 	}
@@ -203,12 +242,16 @@ func TestExtractFramesNVENCArgs(t *testing.T) {
 	}
 }
 
-// TestExtractFramesAutoPrefersCopy pins auto's first choice and its fallback
-// chain: a copy that fails is retried with nvenc, a nvenc that fails is
-// retried with cpu, and every downgrade is reported.
-func TestExtractFramesAutoPrefersCopy(t *testing.T) {
+// TestExtractFramesAutoPrefersCopyForH264 pins the H.264 exception to auto's
+// GPU-first order: its decoder keeps up after the download, so the copy runs
+// first, and a copy that fails is retried with nvenc while every downgrade is
+// reported.
+func TestExtractFramesAutoPrefersCopyForH264(t *testing.T) {
 	outDir := t.TempDir()
 	opts := testOptions(outDir)
+	opts.probeSourceCodec = fixedSourceCodec(codecH264, nil)
+	var diag bytes.Buffer
+	opts.ToolStderr = &diag
 	var warnings []string
 	opts.Warn = func(message string) { warnings = append(warnings, message) }
 
@@ -271,7 +314,208 @@ func TestExtractFramesAutoPrefersCopy(t *testing.T) {
 	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, "\n"), "falling back to nvenc") {
 		t.Errorf("the result must carry the downgrade note: %v", res.Warnings)
 	}
+	if want := "encoder=nvenc (source=h264: copy is cheaper than a re-encode)"; !strings.Contains(diag.String(), want) {
+		t.Errorf("diagnostics missing %q:\n%s", want, diag.String())
+	}
 }
+
+// TestExtractFramesAutoPrefersNVENCForAV1 pins the measured regression this
+// change fixes: with an AV1 source a copy serializes the download and the AV1
+// decode, so auto must start with the GPU cut and record why.
+func TestExtractFramesAutoPrefersNVENCForAV1(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.probeSourceCodec = fixedSourceCodec(codecAV1, nil)
+	var diag bytes.Buffer
+	opts.ToolStderr = &diag
+	run := successRunner(t, 2, 4)
+	opts.runner = run
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if res.Encoder != EncoderNVENC {
+		t.Fatalf("result encoder = %q, want nvenc for an AV1 source", res.Encoder)
+	}
+	down := run.recorded()[0]
+	if down.exe != fakeTools.YTDLP {
+		t.Fatalf("first call = %q, want yt-dlp", down.exe)
+	}
+	if _, downloader := downloadFlags(t, down.args); downloader != nvencArgs {
+		t.Errorf("first cut = %q, want the nvenc cut %q", downloader, nvencArgs)
+	}
+	if want := "encoder=nvenc (source=av1: copy would serialize the decode)"; !strings.Contains(diag.String(), want) {
+		t.Errorf("diagnostics missing %q:\n%s", want, diag.String())
+	}
+}
+
+// TestExtractFramesAutoUsesNVENCWhenTheProbeFails pins the fail-closed rule: an
+// unknown codec must never promote copy, because a wrong guess costs the whole
+// extraction while an unnecessary GPU pass only costs the GPU pass.
+func TestExtractFramesAutoUsesNVENCWhenTheProbeFails(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.probeSourceCodec = fixedSourceCodec(codecUnknown, errors.New("probe failed"))
+	var diag bytes.Buffer
+	opts.ToolStderr = &diag
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if res.Encoder != EncoderNVENC {
+		t.Fatalf("result encoder = %q, want nvenc when the codec is unknown", res.Encoder)
+	}
+	down := run.recorded()[0]
+	if _, downloader := downloadFlags(t, down.args); downloader != nvencArgs {
+		t.Errorf("first cut = %q, want the nvenc cut %q", downloader, nvencArgs)
+	}
+	if want := "encoder=nvenc (source unknown: the codec probe failed)"; !strings.Contains(diag.String(), want) {
+		t.Errorf("diagnostics missing %q:\n%s", want, diag.String())
+	}
+}
+
+// TestExtractFramesPinnedStrategySkipsTheCodecProbe proves an explicit strategy
+// is still run alone and without the probe: the operator already decided, and
+// the probe would only add a network round trip.
+func TestExtractFramesPinnedStrategySkipsTheCodecProbe(t *testing.T) {
+	for _, encoder := range []Encoder{EncoderCopy, EncoderNVENC, EncoderCPU} {
+		t.Run(string(encoder), func(t *testing.T) {
+			opts := testOptions(t.TempDir())
+			opts.Encoder = encoder
+			probed := false
+			opts.probeSourceCodec = func(context.Context, string) (sourceCodec, error) {
+				probed = true
+				return codecAV1, nil
+			}
+			opts.runner = successRunner(t, 1, 1)
+
+			res, err := ExtractFrames(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("ExtractFrames: %v", err)
+			}
+			if probed {
+				t.Error("a pinned strategy must not probe the source codec")
+			}
+			if res.Encoder != encoder {
+				t.Errorf("result encoder = %q, want the pinned %q", res.Encoder, encoder)
+			}
+		})
+	}
+}
+
+// TestProbeSourceCodecReadsTheSelectedFormat pins the probe's command and its
+// reading: one simulated extractor pass for the codec of the format the
+// pipeline would download, never a section download.
+func TestProbeSourceCodecReadsTheSelectedFormat(t *testing.T) {
+	cases := map[string]sourceCodec{
+		"av01.0.09M.08":   codecAV1,
+		"avc1.640033":     codecH264,
+		"hvc1.1.6.L93.B0": codecHEVC,
+		"vp09.00.10.08":   "vp09.00.10.08",
+	}
+	for raw, want := range cases {
+		t.Run(raw, func(t *testing.T) {
+			run := &fakeRunner{fn: func(_ context.Context, _ fakeCall, stdout, _ io.Writer) error {
+				fmt.Fprintln(stdout, raw)
+				return nil
+			}}
+			p := &pipeline{run: run, tools: fakeTools}
+
+			got, err := p.probeSourceCodec(context.Background(), optsURL())
+			if err != nil {
+				t.Fatalf("probeSourceCodec: %v", err)
+			}
+			if got != want {
+				t.Errorf("probeSourceCodec(%q) = %q, want %q", raw, got, want)
+			}
+
+			call := run.recorded()[0]
+			if call.exe != fakeTools.YTDLP {
+				t.Fatalf("probe ran %q, want yt-dlp", call.exe)
+			}
+			if got := argValue(t, call.args, "--print"); got != "%(vcodec)s" {
+				t.Errorf("--print = %q, want the video codec field", got)
+			}
+			if got := argValue(t, call.args, "-f"); got != downloadFormat {
+				t.Errorf("-f = %q, want the download format %q", got, downloadFormat)
+			}
+			if hasArg(call.args, "--download-sections") {
+				t.Errorf("the codec probe must not download a section: %v", call.args)
+			}
+			if n := len(call.args); n < 2 || call.args[n-2] != "--" || call.args[n-1] != optsURL() {
+				t.Errorf("the URL must be last and preceded by --: %v", call.args)
+			}
+		})
+	}
+}
+
+// TestProbeSourceCodecRejectsAnEmptyAnswer proves a probe that runs but reports
+// no codec fails closed instead of being read as any particular codec.
+func TestProbeSourceCodecRejectsAnEmptyAnswer(t *testing.T) {
+	for _, raw := range []string{"", "None"} {
+		t.Run(fmt.Sprintf("%q", raw), func(t *testing.T) {
+			run := &fakeRunner{fn: func(_ context.Context, _ fakeCall, stdout, _ io.Writer) error {
+				fmt.Fprintln(stdout, raw)
+				return nil
+			}}
+			p := &pipeline{run: run, tools: fakeTools}
+
+			codec, err := p.probeSourceCodec(context.Background(), optsURL())
+			if err == nil {
+				t.Fatalf("an empty codec answer must fail, got %q", codec)
+			}
+			if codec != codecUnknown {
+				t.Errorf("codec = %q, want unknown", codec)
+			}
+		})
+	}
+}
+
+// TestProbeSourceCodecReturnsTheChildFailure proves a failed extractor pass is
+// an error for the caller to turn into the GPU-first fallback, not a silent
+// H.264 guess.
+func TestProbeSourceCodecReturnsTheChildFailure(t *testing.T) {
+	run := &fakeRunner{fn: func(_ context.Context, _ fakeCall, _, stderr io.Writer) error {
+		fmt.Fprintln(stderr, "ERROR: [youtube] abcdefghijk: Sign in to confirm your age")
+		return errors.New("exit status 1")
+	}}
+	p := &pipeline{run: run, tools: fakeTools}
+
+	codec, err := p.probeSourceCodec(context.Background(), optsURL())
+	if err == nil || !strings.Contains(err.Error(), "yt-dlp") {
+		t.Fatalf("error = %v, want a yt-dlp failure", err)
+	}
+	if codec != codecUnknown {
+		t.Errorf("codec = %q, want unknown", codec)
+	}
+}
+
+// TestExtractFramesStopsWhenTheCodecProbeIsCancelled proves a cancelled probe
+// aborts the run: the caller asked to stop, so starting a download would spend
+// the same budget on the work that was just cancelled.
+func TestExtractFramesStopsWhenTheCodecProbeIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts := testOptions(t.TempDir())
+	opts.probeSourceCodec = func(context.Context, string) (sourceCodec, error) {
+		cancel()
+		return codecUnknown, context.Canceled
+	}
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+
+	if _, err := ExtractFrames(ctx, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if got := len(run.recorded()); got != 0 {
+		t.Errorf("runner calls = %d, want 0: a cancelled probe must not download", got)
+	}
+}
+
+// optsURL is the fake VOD URL the probe tests use.
+func optsURL() string { return "https://www.youtube.com/watch?v=abcdefghijk" }
 
 // TestExtractFramesAutoFallsBackToCPU pins the end of the chain: when the GPU
 // cut fails too, the run re-encodes with libx264 exactly as it always did, and
@@ -568,18 +812,22 @@ func TestExtractFramesResetsBetweenStrategies(t *testing.T) {
 }
 
 // TestRunSummaryReportsTheExtraction pins the diagnostics line an operator
-// reads when an extraction was slow or shifted.
+// reads when an extraction was slow or shifted, including auto's reason.
 func TestRunSummaryReportsTheExtraction(t *testing.T) {
 	result := &Result{
 		Encoder:        EncoderNVENC,
 		ActualStartSec: 58.2,
 		Elapsed:        2*time.Minute + 30*time.Second,
 	}
-	got := runSummary(result, 60)
+	got := runSummary(result, 60, "")
 	for _, want := range []string{"encoder=nvenc", "actual-start=58.200s", "start-offset=-1.800s", "elapsed=2m30s"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("runSummary = %q, missing %q", got, want)
 		}
+	}
+	reason := "source=av1: copy would serialize the decode"
+	if got := runSummary(result, 60, reason); !strings.Contains(got, "encoder=nvenc ("+reason+")") {
+		t.Errorf("runSummary = %q, missing the auto reason %q", got, reason)
 	}
 }
 

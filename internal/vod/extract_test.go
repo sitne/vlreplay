@@ -105,7 +105,16 @@ func testOptions(outDir string) ExtractOptions {
 		Tools:           fakeTools,
 		downloadTimeout: 5 * time.Second,
 		convertTimeout:  5 * time.Second,
+		// Most tests exercise the cut, not the codec probe. An H.264 answer
+		// keeps auto's copy-first chain, so their call sequences stay about the
+		// cut; the probe's own outcomes have dedicated tests.
+		probeSourceCodec: fixedSourceCodec(codecH264, nil),
 	}
+}
+
+// fixedSourceCodec answers the codec probe without a tool call.
+func fixedSourceCodec(codec sourceCodec, err error) func(context.Context, string) (sourceCodec, error) {
+	return func(context.Context, string) (sourceCodec, error) { return codec, err }
 }
 
 func argValue(t *testing.T, args []string, name string) string {

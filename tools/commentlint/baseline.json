@@ -161,6 +161,7 @@
     "internal/vod/probe.go": 27,
     "internal/vod/run.go": 26,
     "internal/vod/runner.go": 17,
+    "internal/vod/sourcecodec.go": 45,
     "internal/vod/tools.go": 101,
     "internal/vod/vod.go": 133,
     "internal/vodanalyze/json.go": 10,

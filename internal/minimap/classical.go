@@ -87,6 +87,7 @@ type ClassicalDetector struct {
 	iconSize      int
 	innerSize     int
 	templates     map[string]*template
+	variants      map[string][]*template
 	attack        []string
 	defense       []string
 	specRole      string
@@ -145,6 +146,7 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 		scale:         float64(transform.Size) / referenceSize,
 		transform:     transform,
 		templates:     make(map[string]*template),
+		variants:      make(map[string][]*template),
 		specRole:      cfg.SpectatedRole,
 		specAgent:     cfg.SpectatedAgent,
 		pad:           cfg.Pad,
@@ -181,11 +183,12 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 		if icon == nil {
 			return nil, fmt.Errorf("%w: %s", ErrMissingAgentIcon, slug)
 		}
-		tmpl, err := newTemplate(icon, d.iconSize, d.innerSize, cropFraction)
+		scales, err := newTemplateScales(icon, d.iconSize, d.innerSize, cropFraction)
 		if err != nil {
 			return nil, fmt.Errorf("minimap: build template for %s: %w", slug, err)
 		}
-		d.templates[slug] = tmpl
+		d.variants[slug] = scales
+		d.templates[slug] = scales[0]
 	}
 
 	// v2t's donut kernel: annulus 5.5..9.0 * scale, centre disk 3.5 * scale.
@@ -437,13 +440,20 @@ func (d *ClassicalDetector) Detect(frame image.Image, roi image.Rectangle) ([]Ca
 // agent: the minimap then shows two markers with the same icon, and the old
 // one-per-pair rule silently deleted whichever marker scored lower. They are
 // one marker's duplicate peaks only when they sit on top of each other, so the
-// second candidate is kept only at least sameAgentDistance away.
+// second candidate is kept only at least sameAgentDistance away. Unlabelled
+// candidates are exempt: they share no agent to be capped on, and capping
+// them would delete the markers whose label the margin check just refused.
 func (d *ClassicalDetector) limitCandidates(in []Candidate) []Candidate {
 	if len(in) == 0 {
 		return nil
 	}
 	byPair := make(map[string][]int, len(in))
+	var unlabelled []int
 	for i, c := range in {
+		if c.Agent == "" {
+			unlabelled = append(unlabelled, i)
+			continue
+		}
 		key := c.Role + "\x00" + c.Agent
 		byPair[key] = append(byPair[key], i)
 	}
@@ -472,6 +482,23 @@ func (d *ClassicalDetector) limitCandidates(in []Candidate) []Candidate {
 			kept = append(kept, in[second])
 		}
 	}
+	sort.SliceStable(unlabelled, func(a, b int) bool {
+		return betterCandidate(in[unlabelled[a]], in[unlabelled[b]], unlabelled[a], unlabelled[b])
+	})
+	keptUnlabelled := make([]Candidate, 0, len(unlabelled))
+	for _, i := range unlabelled {
+		blocked := false
+		for _, k := range keptUnlabelled {
+			if math.Hypot(in[i].PX-k.PX, in[i].PY-k.PY) < d.sameAgentDistance {
+				blocked = true
+				break
+			}
+		}
+		if !blocked {
+			keptUnlabelled = append(keptUnlabelled, in[i])
+		}
+	}
+	kept = append(kept, keptUnlabelled...)
 	roleFirst(kept)
 
 	// Two candidates per pair means an attack-first truncation can fill the
@@ -676,20 +703,18 @@ func (d *ClassicalDetector) extractRole(
 
 	out := make([]Candidate, 0, len(merged))
 	for _, p := range merged {
-		bestAgent := ""
-		bestScore := -1.0
+		scores := make([]agentScore, 0, len(targets))
 		for _, slug := range targets {
 			fmap := faceMaps[slug]
-			tmpl := d.templates[slug]
-			if fmap == nil || tmpl == nil {
+			if fmap == nil {
 				continue
 			}
-			sc := max3x3Face(fmap, tmpl, img, p.x, p.y)
-			if sc > bestScore {
-				bestScore = sc
-				bestAgent = slug
-			}
+			scores = append(scores, agentScore{
+				slug:  slug,
+				score: faceScoreAt(fmap, d.variants[slug], img, p.x, p.y),
+			})
 		}
+		bestAgent, bestScore := decideAgent(scores, agentMargin)
 		rScore := max3x3(ringTeam, p.x, p.y, img.w, img.h)
 		wScore := max3x3(ringWhite, p.x, p.y, img.w, img.h)
 		dx, dy, conf := d.estimateView(p.x, p.y, coneEnergy, teamMaskF, img.w, img.h)
@@ -701,41 +726,13 @@ func (d *ClassicalDetector) extractRole(
 			WhiteRingScore: wScore,
 			AgentScore:     bestScore,
 			Agent:          bestAgent,
+			AgentScores:    agentScoreMap(scores),
 			ViewDX:         dx,
 			ViewDY:         dy,
 			ViewConf:       conf,
 		})
 	}
 	return out
-}
-
-// max3x3Face returns the max NCC over the 3x3 neighbourhood, evaluating pixels
-// that were not in the foreground gate on demand.
-func max3x3Face(fm *floatImage, tmpl *template, img *rgbImage, x, y int) float64 {
-	best := -math.MaxFloat64
-	for yy := y - 1; yy <= y+1; yy++ {
-		if yy < 0 || yy >= fm.h {
-			continue
-		}
-		for xx := x - 1; xx <= x+1; xx++ {
-			if xx < 0 || xx >= fm.w {
-				continue
-			}
-			i := yy*fm.w + xx
-			v := fm.px[i]
-			if math.IsNaN(float64(v)) {
-				v = float32(nccAt(img, tmpl, xx, yy))
-				fm.px[i] = v
-			}
-			if float64(v) > best {
-				best = float64(v)
-			}
-		}
-	}
-	if best == -math.MaxFloat64 {
-		return -1
-	}
-	return best
 }
 
 // max3x3 returns the maximum of the in-bounds 3x3 neighbourhood.

@@ -6,7 +6,6 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
-	"math"
 	"os"
 	"sort"
 
@@ -23,6 +22,11 @@ type template struct {
 	px   [3][]float32
 	mean [3]float64
 	norm [3]float64 // sum((template - mean)^2)
+	luma []float32
+	// lumaMean and lumaNorm describe the luma plane for the contrast-inverted
+	// comparison in nccAt.
+	lumaMean float64
+	lumaNorm float64
 }
 
 // newTemplate builds the 13*scale icon template v2t matches: crop the central
@@ -58,6 +62,7 @@ func newTemplate(src image.Image, iconSize, innerSize int, cropFraction float64)
 		size: innerSize,
 		half: innerSize / 2,
 		px:   [3][]float32{make([]float32, innerSize*innerSize), make([]float32, innerSize*innerSize), make([]float32, innerSize*innerSize)},
+		luma: make([]float32, innerSize*innerSize),
 	}
 	planes := [3][]uint8{inner.r, inner.g, inner.b}
 	for c := 0; c < 3; c++ {
@@ -76,55 +81,18 @@ func newTemplate(src image.Image, iconSize, innerSize int, cropFraction float64)
 		}
 		t.norm[c] = norm
 	}
+	var lumaSum float64
+	for i := range t.luma {
+		v := 0.299*float64(t.px[0][i]) + 0.587*float64(t.px[1][i]) + 0.114*float64(t.px[2][i])
+		t.luma[i] = float32(v)
+		lumaSum += v
+	}
+	t.lumaMean = lumaSum / float64(len(t.luma))
+	for _, v := range t.luma {
+		d := float64(v) - t.lumaMean
+		t.lumaNorm += d * d
+	}
 	return t, nil
-}
-
-// nccAt computes OpenCV TM_CCOEFF_NORMED between the template and the frame
-// window centred at (cx, cy), averaged over the three channels. It returns -1
-// when the window is not fully inside the frame, matching the border fill in
-// v2t's _dense_face_ncc.
-func nccAt(img *rgbImage, t *template, cx, cy int) float64 {
-	x0 := cx - t.half
-	y0 := cy - t.half
-	x1 := x0 + t.size
-	y1 := y0 + t.size
-	if x0 < 0 || y0 < 0 || x1 > img.w || y1 > img.h {
-		return -1
-	}
-	planes := [3][]uint8{img.r, img.g, img.b}
-	total := 0.0
-	for c := 0; c < 3; c++ {
-		if t.norm[c] <= 1e-12 {
-			// cv2.TM_CCOEFF_NORMED reports 1.0 for a zero-variance
-			// template, whatever the window contains. Keep that quirk so
-			// the per-channel average matches the Python detector.
-			total += 1
-			continue
-		}
-		var sumI, sumI2, cross float64
-		tp := t.px[c]
-		src := planes[c]
-		ti := 0
-		for y := y0; y < y1; y++ {
-			row := y * img.w
-			for x := x0; x < x1; x++ {
-				iv := float64(src[row+x])
-				tv := float64(tp[ti])
-				sumI += iv
-				sumI2 += iv * iv
-				cross += iv * tv
-				ti++
-			}
-		}
-		n := float64(t.size * t.size)
-		num := cross - t.mean[c]*sumI
-		den := t.norm[c] * (sumI2 - sumI*sumI/n)
-		if den <= 1e-12 {
-			continue
-		}
-		total += num / math.Sqrt(den)
-	}
-	return total / 3
 }
 
 // LoadAgentIcons decodes agent icons through an assets.Store. It tries the v2t

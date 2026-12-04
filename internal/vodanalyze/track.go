@@ -51,6 +51,7 @@ type track struct {
 	// role that changes at the side switch) takes over once it is the majority.
 	agentVotes map[string]int
 	roleVotes  map[string]int
+	profiles   agentProfiles
 }
 
 // retiredTrack is an ID whose live track expired. It stays reusable for
@@ -88,6 +89,7 @@ type tracker struct {
 	nextID      int
 	tracks      []*track
 	retired     []retiredTrack
+	profiles    agentProfiles
 	dropped     int
 }
 
@@ -101,6 +103,7 @@ func newTracker(opts TrackingOptions, fps float64) *tracker {
 		maxDistance: opts.MaxDistanceFraction,
 		fps:         normalizeFPS(fps),
 		maxIDs:      maxIDs,
+		profiles:    newAgentProfiles(),
 	}
 }
 
@@ -126,15 +129,15 @@ func (t *tracker) move(ti int, c minimap.Candidate, frame int) {
 }
 
 // newTrack starts a track at the candidate's position and labels.
-func newTrack(id string, num int, c minimap.Candidate, frame int) *track {
-	tr := &track{id: id, num: num, px: c.PX, py: c.PY, score: c.AgentScore, last: frame}
+func newTrack(id string, num int, c minimap.Candidate, frame int, profiles agentProfiles) *track {
+	tr := &track{id: id, num: num, px: c.PX, py: c.PY, score: c.AgentScore, last: frame, profiles: profiles}
 	tr.vote(c)
 	return tr
 }
 
 // vote records one observation's labels and moves the track to the majority
-// label. An empty agent means "no template matched" rather than a name, so it
-// is never counted and the track keeps the last name it had.
+// label. An empty agent means "no label was confirmed" rather than a name, so
+// it is never counted and the track keeps the last name it had.
 func (tr *track) vote(c minimap.Candidate) {
 	if c.Role != "" {
 		if tr.roleVotes == nil {
@@ -150,6 +153,7 @@ func (tr *track) vote(c minimap.Candidate) {
 		tr.agentVotes[c.Agent]++
 		tr.agent = majorityLabel(tr.agentVotes, tr.agent)
 	}
+	tr.profiles.observe(tr.id, c.AgentScores)
 }
 
 // majorityLabel returns the most-observed label. A tie keeps the current label,
@@ -258,13 +262,13 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 		if ri, ok := t.takeRetired(frame, c); ok {
 			r := t.retired[ri]
 			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
-			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame))
+			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, t.profiles))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
 		if t.nextID < t.maxIDs {
 			t.nextID++
-			t.tracks = append(t.tracks, newTrack(fmt.Sprintf("a%d", t.nextID), t.nextID, c, frame))
+			t.tracks = append(t.tracks, newTrack(fmt.Sprintf("a%d", t.nextID), t.nextID, c, frame, t.profiles))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
@@ -346,14 +350,11 @@ func (t *tracker) takeRetired(frame int, c minimap.Candidate) (int, bool) {
 	return best, best >= 0
 }
 
-// reacquire returns the live track of the same role and agent that most
-// plausibly owns the candidate within radius, or -1. Only tracks that have not
-// emitted a position this frame are eligible, because one marker cannot belong
-// to two IDs.
-//
-// Unlike assignToExisting, the agent must match too: the goal is to recognise
-// the same player after a sparse sample, not to find a slot for an extra
-// detection.
+// reacquire returns the live track of the same role that most plausibly owns
+// the candidate within radius, or -1. Only tracks that have not emitted a
+// position this frame are eligible, because one marker cannot belong to two
+// IDs. A known agent must match; an empty one is unknown, not a disagreement,
+// so a frame the margin check refused can still continue its player's track.
 func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool, radius float64) (int, bool) {
 	best := -1
 	bestDist := math.Inf(1)
@@ -361,7 +362,10 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 		if frame-tr.last > t.maxAge {
 			continue
 		}
-		if emitted[ti] || tr.role != c.Role || tr.agent != c.Agent {
+		if emitted[ti] || tr.role != c.Role {
+			continue
+		}
+		if c.Agent != "" && tr.agent != "" && tr.agent != c.Agent {
 			continue
 		}
 		dist := math.Hypot(c.PX-tr.px, c.PY-tr.py)

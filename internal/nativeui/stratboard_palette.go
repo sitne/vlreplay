@@ -92,6 +92,14 @@ func (a *App) stratRosterAgents(roleFilter string) []assets.AgentAsset {
 	if a.meta == nil || len(a.meta.AgentsByUuid) == 0 {
 		return nil
 	}
+	if a.stratRosterMeta == a.meta && a.stratRosterCache != nil {
+		if cached, ok := a.stratRosterCache[roleFilter]; ok {
+			return cached
+		}
+	} else {
+		a.stratRosterMeta = a.meta
+		a.stratRosterCache = map[string][]assets.AgentAsset{}
+	}
 	roleRank := map[string]int{
 		"Duelist":    0,
 		"Initiator":  1,
@@ -122,6 +130,7 @@ func (a *App) stratRosterAgents(roleFilter string) []assets.AgentAsset {
 		}
 		return strings.ToLower(out[i].DisplayName) < strings.ToLower(out[j].DisplayName)
 	})
+	a.stratRosterCache[roleFilter] = out
 	return out
 }
 

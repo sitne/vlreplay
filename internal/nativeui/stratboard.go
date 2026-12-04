@@ -391,17 +391,16 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 	case tok.Shape == tactical.ShapeWall || tok.Kind == tactical.TokenWall:
 		ex, ey := vp.worldToCanvas(p.mapAsset, p.rotation, tok.EndX, tok.EndY)
 		x2, y2 := float32(ex), float32(ey)
-		line := (&ui.Path{}).MoveTo(x, y).LineTo(x2, y2)
 		if selected {
-			pt.StrokePath(line, 11, ui.Hex(colorSelection).Alpha(0.55))
+			pt.Line(x, y, x2, y2, 11, ui.Hex(colorSelection).Alpha(0.55))
 		}
 		// Outer tactical barrier glow + dark contrast core + bright wall beam.
-		pt.StrokePath(line, 9, col.Alpha(0.26*alphaScale))
-		pt.StrokePath(line, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alphaScale))
-		pt.StrokePath(line, 2.6, col.Alpha(0.95*alphaScale))
+		pt.Line(x, y, x2, y2, 9, col.Alpha(0.26*alphaScale))
+		pt.Line(x, y, x2, y2, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alphaScale))
+		pt.Line(x, y, x2, y2, 2.6, col.Alpha(0.95*alphaScale))
 		// Endpoint caps.
-		pt.FillPath((&ui.Path{}).Circle(x, y, 4), col.Alpha(alphaScale))
-		pt.FillPath((&ui.Path{}).Circle(x2, y2, 4), col.Alpha(alphaScale))
+		fillCircle(pt, x, y, 4, col.Alpha(alphaScale))
+		fillCircle(pt, x2, y2, 4, col.Alpha(alphaScale))
 		// Midpoint ability icon badge.
 		mx, my := (x+x2)/2, (y+y2)/2
 		a.drawStratAbilityBadge(pt, mx, my, 11, tok, col, selected, alphaScale)
@@ -430,7 +429,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 			pt.StrokePath(cone, 1.4, col.Alpha(0.85*alphaScale))
 		}
 		// Center direction vector.
-		pt.StrokePath((&ui.Path{}).MoveTo(x, y).LineTo(x2, y2), 1.6, col.Alpha(0.9*alphaScale))
+		pt.Line(x, y, x2, y2, 1.6, col.Alpha(0.9*alphaScale))
 		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
 
 	case tok.Shape == tactical.ShapeCircle || tok.Kind == tactical.TokenSmoke || tok.Kind == tactical.TokenMolly:
@@ -438,36 +437,34 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 		if rPx < 14 {
 			rPx = 14
 		}
-		circle := (&ui.Path{}).Circle(x, y, rPx)
 		fillAlpha := float32(0.26)
 		if tok.Kind == tactical.TokenAbility {
 			fillAlpha = 0.14 // recon / alarmbot scan ring stays airy
 		}
-		pt.FillPath(circle, col.Alpha(fillAlpha*alphaScale))
+		fillCircle(pt, x, y, rPx, col.Alpha(fillAlpha*alphaScale))
 		if selected {
-			pt.StrokePath(circle, 3.0, ui.Hex(colorSelection))
+			strokeCircle(pt, x, y, rPx, 3.0, ui.Hex(colorSelection))
 		} else {
-			pt.StrokePath(circle, 1.8, col.Alpha(0.9*alphaScale))
+			strokeCircle(pt, x, y, rPx, 1.8, col.Alpha(0.9*alphaScale))
 		}
 		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
 
 	case tok.Kind == tactical.TokenSpike:
 		r := float32(13)
-		disc := (&ui.Path{}).Circle(x, y, r)
 		if selected {
-			pt.StrokePath((&ui.Path{}).Circle(x, y, r+3.5), 2.6, ui.Hex(colorSelection))
+			strokeCircle(pt, x, y, r+3.5, 2.6, ui.Hex(colorSelection))
 		}
-		pt.FillPath(disc, ui.Hex(colorBGDeep).Alpha(0.92))
-		pt.StrokePath(disc, 2.2, col)
+		fillCircle(pt, x, y, r, ui.Hex(colorBGDeep).Alpha(0.92))
+		strokeCircle(pt, x, y, r, 2.2, col)
 		drawSpikeGlyph(pt, x, y, r*0.58, col, ui.Hex(colorBGDeep))
 
 	case tok.Kind == tactical.TokenAgent:
 		r := float32(16)
 		if selected {
-			pt.StrokePath((&ui.Path{}).Circle(x, y, r+3.5), 2.8, ui.Hex(colorSelection))
+			strokeCircle(pt, x, y, r+3.5, 2.8, ui.Hex(colorSelection))
 		}
 		// Subtle dark outer halo for contrast on bright map areas.
-		pt.FillPath((&ui.Path{}).Circle(x, y, r+1.5), ui.Hex(colorBGDeep).Alpha(0.85))
+		fillCircle(pt, x, y, r+1.5, ui.Hex(colorBGDeep).Alpha(0.85))
 		bm := a.agentIcon(tok.AgentID)
 		if bm != nil {
 			rect := ui.Rect{X: x - r + 1.5, Y: y - r + 1.5, W: (r - 1.5) * 2, H: (r - 1.5) * 2}
@@ -475,7 +472,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 				pt.Image(bm, rect, ui.FillBox)
 			})
 		} else {
-			pt.FillPath((&ui.Path{}).Circle(x, y, r), ui.Hex(colorBGPanel))
+			fillCircle(pt, x, y, r, ui.Hex(colorBGPanel))
 			lbl := tok.Label
 			if lbl == "" {
 				lbl = "A"
@@ -484,7 +481,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 			}
 			pt.Text(x-labelWidth(lbl, 10)/2, y-5, lbl, 10, ui.Hex(colorText))
 		}
-		pt.StrokePath((&ui.Path{}).Circle(x, y, r), 2.4, col)
+		strokeCircle(pt, x, y, r, 2.4, col)
 		if selected && tok.Label != "" {
 			lw := labelWidth(tok.Label, 9) + 8
 			pill := ui.Rect{X: x - lw/2, Y: y + r + 3, W: lw, H: 15}
@@ -500,11 +497,10 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 
 func (a *App) drawStratAbilityBadge(pt *ui.Painter, x, y, r float32, tok tactical.BoardToken, col ui.Color, selected bool, alphaScale float32) {
 	if selected {
-		pt.StrokePath((&ui.Path{}).Circle(x, y, r+3), 2.4, ui.Hex(colorSelection))
+		strokeCircle(pt, x, y, r+3, 2.4, ui.Hex(colorSelection))
 	}
-	disc := (&ui.Path{}).Circle(x, y, r)
-	pt.FillPath(disc, ui.Hex(colorBGDeep).Alpha(0.88*alphaScale))
-	pt.StrokePath(disc, 1.6, col.Alpha(0.95*alphaScale))
+	fillCircle(pt, x, y, r, ui.Hex(colorBGDeep).Alpha(0.88*alphaScale))
+	strokeCircle(pt, x, y, r, 1.6, col.Alpha(0.95*alphaScale))
 
 	var bm *ui.Bitmap
 	if tok.AgentID != "" || tok.AbilityName != "" {

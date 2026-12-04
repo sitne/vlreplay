@@ -500,8 +500,8 @@ func paintExportPlayerCard(s *exportSnapshot, f *exportFrame, pt *ui.Painter, sl
 			bx = iconX + k
 		}
 		by := iconY + k
-		pt.FillPath((&ui.Path{}).Circle(bx, by, br), ui.Hex(colorBGDeep))
-		pt.StrokePath((&ui.Path{}).Circle(bx, by, br), 1, ui.Hex(colorText).Alpha(0.45))
+		fillCircle(pt, bx, by, br, ui.Hex(colorBGDeep))
+		strokeCircle(pt, bx, by, br, 1, ui.Hex(colorText).Alpha(0.45))
 		drawSpikeGlyph(pt, bx, by, br*0.78, ui.Hex(colorText), ui.Hex(colorBGDeep))
 	}
 	if !alive {

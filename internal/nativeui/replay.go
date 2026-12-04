@@ -125,10 +125,10 @@ func (a *App) replayView(c *ui.Context) {
 					if p.inspectActive && p.focusedSlot == p.inspectSlot {
 						p.showInspectionCard()
 					}
-				} else {
+				} else if !p.dragging && p.draggingTokenID == "" && !p.stratPlacing {
 					// Still on the map: re-resolve the hover so its card follows the
 					// frame instead of freezing at the values from the last pointer
-					// move.
+					// move. Skipped while actively panning/dragging for 0-overhead drags.
 					p.refreshHover()
 				}
 				if a.drawer.open && !overlay {

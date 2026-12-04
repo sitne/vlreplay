@@ -101,8 +101,8 @@ func drawAnnotation(p *replaySession, pt *ui.Painter, vp mapViewport, ann *sessi
 	if selected && !eraseHover && ann.Kind != annotationKindArrow {
 		// The stroke's ends get the selection's dots, as the WebView draws them.
 		for _, endpoint := range [][2]float32{points[0], points[len(points)-1]} {
-			pt.FillPath((&ui.Path{}).Circle(endpoint[0], endpoint[1], 4.2), selectionHaloColor)
-			pt.StrokePath((&ui.Path{}).Circle(endpoint[0], endpoint[1], 4.2), 1.5, ui.Hex(colorBGDeep))
+			fillCircle(pt, endpoint[0], endpoint[1], 4.2, selectionHaloColor)
+			strokeCircle(pt, endpoint[0], endpoint[1], 4.2, 1.5, ui.Hex(colorBGDeep))
 		}
 	}
 }
@@ -181,8 +181,8 @@ func drawRulerMark(p *replaySession, pt *ui.Painter, vp mapViewport, ann *sessio
 	}
 	pt.StrokePath((&ui.Path{}).MoveTo(ax, ay).LineTo(bx, by).Dash(0, 6, 4), 2.2, st.line)
 	for _, endpoint := range [][2]float32{{ax, ay}, {bx, by}} {
-		pt.FillPath((&ui.Path{}).Circle(endpoint[0], endpoint[1], st.dotRadius), st.dot)
-		pt.StrokePath((&ui.Path{}).Circle(endpoint[0], endpoint[1], st.dotRadius), 1.5, ui.Hex(colorBGDeep))
+		fillCircle(pt, endpoint[0], endpoint[1], st.dotRadius, st.dot)
+		strokeCircle(pt, endpoint[0], endpoint[1], st.dotRadius, 1.5, ui.Hex(colorBGDeep))
 	}
 	drawRulerLabel(pt, p.mapBounds, (ax+bx)/2, (ay+by)/2, rulerMarkLabel(ann), st.labelBorder)
 }

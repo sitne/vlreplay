@@ -109,13 +109,15 @@ const (
 // input-driven changes are deferred to the next frame's applyPending so a
 // frame never builds half of one screen and half of another.
 type App struct {
-	paths       config.Paths
-	sessions    *session.Store
-	boards      *tactical.BoardStore
-	stratPicker stratPickerState
-	assets      *assets.Store
-	meta        *assets.Metadata
-	theme       *ui.Theme
+	paths            config.Paths
+	sessions         *session.Store
+	boards           *tactical.BoardStore
+	stratPicker      stratPickerState
+	stratRosterMeta  *assets.Metadata
+	stratRosterCache map[string][]assets.AgentAsset
+	assets           *assets.Store
+	meta             *assets.Metadata
+	theme            *ui.Theme
 
 	// svc is the replay service the picker drives: listing, opening, renaming,
 	// deleting, importing JSON/.vrf and the ingest jobs all come from it, so

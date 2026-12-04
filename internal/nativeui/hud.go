@@ -580,8 +580,8 @@ func paintHUDAgentTile(pt *ui.Painter, r ui.Rect, bm *ui.Bitmap, initials string
 		// tile's top-left corner.
 		sx, sy := r.X+1.5, r.Y+1.5
 		srad := float32(6.5)
-		pt.FillPath((&ui.Path{}).Circle(sx, sy, srad), ui.Hex(colorBGDeep).Alpha(0.95))
-		pt.StrokePath((&ui.Path{}).Circle(sx, sy, srad), 1, ui.Hex(colorText).Alpha(0.45))
+		fillCircle(pt, sx, sy, srad, ui.Hex(colorBGDeep).Alpha(0.95))
+		strokeCircle(pt, sx, sy, srad, 1, ui.Hex(colorText).Alpha(0.45))
 		drawSpikeGlyph(pt, sx, sy, srad*0.58, ui.Hex(colorText), ui.Hex(colorBGDeep))
 	}
 }

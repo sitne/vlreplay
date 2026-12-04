@@ -299,7 +299,7 @@ func (p *replaySession) drawResidualFlightPath(pt *ui.Painter, vp mapViewport,
 	}
 	pt.StrokePath(path, 3.8, ui.Hex(colorAbilityBadge).Alpha(float32(0.68*alpha)))
 	pt.StrokePath(path.Dash(0, 5, 4), 2.0, col.Alpha(float32(alpha)))
-	pt.FillPath((&ui.Path{}).Circle(canvas[0][0], canvas[0][1], 2.6), col.Alpha(float32(alpha)))
+	fillCircle(pt, canvas[0][0], canvas[0][1], 2.6, col.Alpha(float32(alpha)))
 }
 
 // drawAbilityArrowHead is the ability passes' arrowhead (renderer.ts's

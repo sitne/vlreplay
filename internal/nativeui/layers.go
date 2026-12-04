@@ -354,11 +354,9 @@ func drawShotTracers(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		}
 		ox32, oy32 := float32(ox), float32(oy)
 		tx32, ty32 := float32(tx), float32(ty)
-		pt.StrokePath((&ui.Path{}).MoveTo(ox32, oy32).LineTo(tx32, ty32), 1.8,
-			ui.Hex(colorTracer).Alpha(float32(alpha*0.85)))
+		pt.Line(ox32, oy32, tx32, ty32, 1.8, ui.Hex(colorTracer).Alpha(float32(alpha*0.85)))
 		if shot.hasTarget {
-			pt.FillPath((&ui.Path{}).Circle(tx32, ty32, 3.2),
-				ui.Hex(colorDanger).Alpha(float32(alpha)))
+			fillCircle(pt, tx32, ty32, 3.2, ui.Hex(colorDanger).Alpha(float32(alpha)))
 		}
 	}
 }

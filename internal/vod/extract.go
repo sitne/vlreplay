@@ -47,8 +47,9 @@ const (
 	reencodeBudgetFactor   = 1.6
 	reencodeBudgetOverhead = 60 * time.Second
 
-	// defaultConvertTimeout bounds ffmpeg for one section.
-	defaultConvertTimeout = 10 * time.Minute
+	minConvertTimeout = 10 * time.Minute
+	maxConvertTimeout = 60 * time.Minute
+	convertOverhead   = 2 * time.Minute
 
 	// maxChildTail bounds the child output kept for error messages.
 	maxChildTail = 8 << 10
@@ -86,6 +87,21 @@ func downloadTimeoutFor(startSec, endSec float64) time.Duration {
 	}
 	// A timeout needs no sub-second precision; rounding keeps the number the
 	// operator sees in the failure message and the tests exact.
+	return time.Duration(math.Round(estimated * float64(time.Second)))
+}
+
+func convertTimeoutFor(startSec, endSec float64) time.Duration {
+	seconds := endSec - startSec
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return minConvertTimeout
+	}
+	estimated := seconds + convertOverhead.Seconds()
+	switch {
+	case estimated <= minConvertTimeout.Seconds():
+		return minConvertTimeout
+	case estimated >= maxConvertTimeout.Seconds():
+		return maxConvertTimeout
+	}
 	return time.Duration(math.Round(estimated * float64(time.Second)))
 }
 
@@ -301,6 +317,7 @@ func (p *pipeline) convertArgs(source string) []string {
 		"-nostdin",
 		"-loglevel", "error",
 		"-y",
+		"-hwaccel", "auto",
 		"-ss", "0",
 		"-t", formatSeconds(p.sampleSpan()),
 		"-i", source,

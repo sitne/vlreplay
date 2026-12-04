@@ -292,7 +292,7 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 		format:          format,
 		actualStart:     start,
 		downloadTimeout: downloadTimeout,
-		convertTimeout:  stageTimeout(opts.convertTimeout, defaultConvertTimeout),
+		convertTimeout:  stageTimeout(opts.convertTimeout, convertTimeoutFor(opts.StartSec, opts.EndSec)),
 	}
 
 	attempts, selection, err := base.planAttempts(ctx, encoder, target, opts.probeSourceCodec)

@@ -27,8 +27,8 @@ func rosterCandidate(agent, role string, u, v float64) minimap.Candidate {
 
 // rosterCandidates is a twelve-marker frame: the ten-player roster plus one
 // stray marker per side standing in a corner. A broadcast really can produce a
-// detection that belongs to nobody, and the per-window bound is what keeps it
-// out of the merged roster.
+// detection that belongs to nobody, and the merged bound is what keeps it out of
+// the final roster.
 func rosterCandidates() []minimap.Candidate {
 	attack := []string{"jett", "omen", "raze", "sage", "sova", "neon"}
 	defense := []string{"viper", "cypher", "reyna", "breach", "chamber", "killjoy"}
@@ -61,8 +61,8 @@ type windowedRun struct {
 }
 
 // runWindowedRosterFixture runs a 36 s range as three 12 s windows with the
-// twelve-marker fixture: each window has to bound its own roster before the
-// windows are merged.
+// twelve-marker fixture: a multi-window run keeps every window's twelve tracks
+// and lets the merged bound reduce them to the ten-player roster.
 func runWindowedRosterFixture(t *testing.T) windowedRun {
 	t.Helper()
 	hud := longHUD(36, 2)
@@ -106,10 +106,11 @@ func rosterObservationCount(frames []vodanalyze.Frame) int {
 	return count
 }
 
-// TestRunBoundsEveryWindowToTenPlayers is the window-roster contract: the bound
-// runs inside each window, so a window never hands the merge more than its ten
-// players, and the merged bundle still holds ten players.
-func TestRunBoundsEveryWindowToTenPlayers(t *testing.T) {
+// TestRunKeepsEveryWindowTrackAndBoundsTheMergedRoster is the window-roster
+// contract: a window of a multi-window run keeps every track it tracked, because
+// the cross-window identity pass needs them, and the merged roster is bounded
+// once, after the merge, so twelve tracks become ten players.
+func TestRunKeepsEveryWindowTrackAndBoundsTheMergedRoster(t *testing.T) {
 	run := runWindowedRosterFixture(t)
 	if got, want := run.result.Windows, 3; got != want {
 		t.Errorf("Windows = %d, want %d", got, want)
@@ -120,17 +121,32 @@ func TestRunBoundsEveryWindowToTenPlayers(t *testing.T) {
 	if len(run.windows) != 3 {
 		t.Fatalf("the pipeline analyzed %d windows, want 3", len(run.windows))
 	}
+	markers := len(rosterCandidates())
 	for i, window := range run.windows {
-		if window.options.MaxRoster < 0 {
-			t.Errorf("window %d disabled the roster bound (MaxRoster = %d)", i, window.options.MaxRoster)
+		if window.options.MaxRoster >= 0 {
+			t.Errorf("window %d bounded its own roster (MaxRoster = %d), want every track kept",
+				i, window.options.MaxRoster)
 		}
-		if ids := rosterIDs(window.analysis.Frames); len(ids) != vodanalyze.DefaultMaxRoster {
-			t.Errorf("window %d kept %d track IDs (%v), want the ten the bound keeps", i, len(ids), ids)
+		if ids := rosterIDs(window.analysis.Frames); len(ids) != markers {
+			t.Errorf("window %d kept %d track IDs (%v), want all %d", i, len(ids), ids, markers)
 		}
-		for frameIndex, frame := range window.analysis.Frames {
-			if len(frame.Agents) != vodanalyze.DefaultMaxRoster {
-				t.Fatalf("window %d frame %d has %d agents, want %d", i, frameIndex, len(frame.Agents), vodanalyze.DefaultMaxRoster)
-			}
+	}
+
+	parts := make([]windowAnalysis, 0, len(run.windows))
+	for _, window := range run.windows {
+		parts = append(parts, windowAnalysis{window: window.window, analysis: window.analysis})
+	}
+	merged := mergeWindowAnalyses(parts, 0)
+	if got := len(rosterIDs(merged.Frames)); got != markers {
+		t.Fatalf("merged analysis holds %d track IDs, want the %d the windows kept", got, markers)
+	}
+	finalizeMergedRoster(merged, true, 18_000)
+	if got := len(rosterIDs(merged.Frames)); got != vodanalyze.DefaultMaxRoster {
+		t.Fatalf("the merged bound kept %d track IDs, want %d", got, vodanalyze.DefaultMaxRoster)
+	}
+	for i, frame := range merged.Frames {
+		if len(frame.Agents) != vodanalyze.DefaultMaxRoster {
+			t.Fatalf("merged frame %d has %d agents, want %d", i, len(frame.Agents), vodanalyze.DefaultMaxRoster)
 		}
 	}
 
@@ -143,46 +159,37 @@ func TestRunBoundsEveryWindowToTenPlayers(t *testing.T) {
 	}
 }
 
-// TestMergedRosterKeepsEachWindowBound is the regression test for the merged
-// remap: because every window arrives with its own ten-player roster, the
-// merged analysis already holds the ten players and the merged bound has no
-// observation left to drop.
-func TestMergedRosterKeepsEachWindowBound(t *testing.T) {
+// TestWindowedRosterDropsOnlyAfterTheMerge is the measured cause of the low
+// window coverage: a per-window bound drops observations the merge never gets to
+// see. Each window must keep every observation it detected, and the merged bound
+// is what removes the fixture's stray markers.
+func TestWindowedRosterDropsOnlyAfterTheMerge(t *testing.T) {
 	run := runWindowedRosterFixture(t)
-	parts := make([]windowAnalysis, 0, len(run.windows))
-	for _, window := range run.windows {
-		parts = append(parts, windowAnalysis{window: window.window, analysis: window.analysis})
-	}
-	merged := mergeWindowAnalyses(parts, 0)
-	if got := len(rosterIDs(merged.Frames)); got != vodanalyze.DefaultMaxRoster {
-		t.Fatalf("merged analysis holds %d track IDs, want the ten every window kept", got)
-	}
-
-	before := rosterObservationCount(merged.Frames)
-	finalizeMergedRoster(merged, true, 18_000)
-	if after := rosterObservationCount(merged.Frames); after != before {
-		t.Errorf("the merged bound removed %d of %d observations, want none: each window was already bounded",
-			before-after, before)
-	}
-	for i, frame := range merged.Frames {
-		if len(frame.Agents) != vodanalyze.DefaultMaxRoster {
-			t.Fatalf("merged frame %d has %d agents, want %d", i, len(frame.Agents), vodanalyze.DefaultMaxRoster)
-		}
-	}
-
-	dropped, observed := 0, 0
+	observed, dropped := 0, 0
 	for _, window := range run.windows {
 		observed += len(window.analysis.Frames) * len(rosterCandidates())
 		if stats := window.analysis.RosterStats; stats != nil {
 			dropped += stats.DroppedObservations
 		}
 	}
-	if dropped == 0 {
-		t.Fatalf("the fixture's stray markers were not dropped by any window bound; the ratio below is vacuous")
+	if observed == 0 {
+		t.Fatal("the fixture analyzed no observations")
 	}
-	if ratio := float64(dropped) / float64(observed); ratio >= 0.30 {
-		t.Errorf("the roster bound dropped %.1f%% of the observations (%d of %d), want under 30%%",
+	if ratio := float64(dropped) / float64(observed); ratio >= 0.10 {
+		t.Errorf("the windows dropped %.1f%% of their observations (%d of %d), want under 10%%",
 			ratio*100, dropped, observed)
+	}
+
+	parts := make([]windowAnalysis, 0, len(run.windows))
+	for _, window := range run.windows {
+		parts = append(parts, windowAnalysis{window: window.window, analysis: window.analysis})
+	}
+	merged := mergeWindowAnalyses(parts, 0)
+	before := rosterObservationCount(merged.Frames)
+	finalizeMergedRoster(merged, true, 18_000)
+	if after := rosterObservationCount(merged.Frames); after >= before {
+		t.Fatalf("the merged bound removed %d of %d observations, want the stray markers gone",
+			before-after, before)
 	}
 }
 

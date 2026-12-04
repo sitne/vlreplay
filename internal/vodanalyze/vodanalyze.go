@@ -307,9 +307,9 @@ type Options struct {
 	// time, with at most a short gap between them. The observations of players
 	// outside the bound are remapped onto the nearest kept player of the same
 	// role when it was close in space, and RosterStats reports what could not be
-	// placed. Zero selects DefaultMaxRoster (10). A negative value disables the
-	// bound, which is useful for debugging but lets a noisy detector overflow
-	// vodreplay's roster.
+	// placed. Zero selects DefaultMaxRoster (10); a negative value disables the
+	// bound, which a caller that merges windows needs so the identity pass can
+	// see every track before the merge bounds the roster once.
 	MaxRoster int
 
 	// align is a test seam for the one-shot alignment. Nil uses

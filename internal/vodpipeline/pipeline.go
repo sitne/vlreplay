@@ -301,7 +301,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			maxWindowFPS = fps
 		}
 		base := estimateFrameTotal(cfg.startSec, window.startSec, effectiveFPS)
-		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps)
+		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, len(windows), fps)
 		release()
 		if analyzeErr != nil {
 			if errors.Is(analyzeErr, vodanalyze.ErrAlignment) {
@@ -376,7 +376,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if !haveHalf {
 		halfStartMs = -1
 	}
-	finalizeMergedRoster(analysis, len(parts) > 1, halfStartMs)
+	finalizeMergedRoster(analysis, len(windows) > 1, halfStartMs)
 
 	cfg.progress.report(StageWrite, 0, 1)
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{

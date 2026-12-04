@@ -175,9 +175,8 @@ type frameProvider struct {
 	baseDir string
 }
 
-// openFrameProvider resolves the tools once for the whole run and prepares the
-// directory the per-window extractions write into. The extractFrames test seam
-// replaces the tools entirely, as it does on the single-window path.
+// openFrameProvider resolves the tools and prepares the directory the
+// per-window extractions write into; extractFrames replaces the tools entirely.
 func (c *config) openFrameProvider(ctx context.Context) (*frameProvider, func(), error) {
 	if c.source != nil {
 		return &frameProvider{cfg: c, source: c.source}, func() {}, nil
@@ -217,10 +216,9 @@ func (c *config) openFrameProvider(ctx context.Context) (*frameProvider, func(),
 // openWindow returns the frame source for one window, the rate its timestamps
 // use and the function that releases its storage. A single window keeps the
 // pre-windowing behavior: an injected source is passed through and an extracted
-// window is left in place when the caller supplied OutDir. With several windows
-// every extraction gets its own directory and that directory is removed after
-// the analysis. The rate is the extraction's EffectiveFPS, which internal/vod
-// may have lowered to fit the frame budget.
+// window is left in place when the caller supplied OutDir; with several windows
+// each extraction gets its own directory, removed after the analysis, and the
+// rate is the extraction's EffectiveFPS, which internal/vod may have lowered.
 func (p *frameProvider) openWindow(ctx context.Context, w frameWindow, total int) (vodanalyze.FrameSource, float64, func(), error) {
 	c := p.cfg
 	if p.source != nil {
@@ -304,8 +302,10 @@ func (p *frameProvider) extractWindow(ctx context.Context, w frameWindow, outDir
 // sampler with timestamps on the whole-range clock. fps is the rate this
 // window's timestamps use (the extraction may have lowered the requested one),
 // while base and totalFrames are the global progress counters. The per-frame
-// OCR and detection reports therefore stay monotonic across windows.
-func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodanalyze.FrameSource, sampler *hudSampler, base, totalFrames int, fps float64) (*vodanalyze.Analysis, error) {
+// OCR and detection reports therefore stay monotonic across windows. A window of
+// a multi-window run keeps every track it saw, because the identity pass needs
+// all of them and the merged roster is bounded once after the merge.
+func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodanalyze.FrameSource, sampler *hudSampler, base, totalFrames, windows int, fps float64) (*vodanalyze.Analysis, error) {
 	observed := &observingSource{
 		inner:    source,
 		hud:      sampler,
@@ -313,6 +313,10 @@ func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodana
 		total:    totalFrames,
 		offsetMs: w.offsetMs(c.startSec),
 		report:   c.progress,
+	}
+	maxRoster := 0
+	if windows > 1 {
+		maxRoster = -1
 	}
 	options := vodanalyze.Options{
 		StartSec:      w.startSec,
@@ -334,6 +338,7 @@ func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodana
 		AlignOptions:  c.alignOptions,
 		MinAlignScore: c.minAlignScore,
 		Tracking:      c.tracking,
+		MaxRoster:     maxRoster,
 	}
 	if c.analyze != nil {
 		return c.analyze(ctx, options, w)

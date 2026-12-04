@@ -3,16 +3,16 @@ package vodpipeline
 // Cross-window track identity.
 //
 // Every window runs its own tracker, so one player gets a fresh a1..aN ID in
-// each window and the same ID string names different players from one window to
-// the next. The frames of one player must be renamed to one ID before the
-// roster bound runs. A track joins a cluster of an earlier window when the later
-// track starts after the earlier one ends and the boundary positions are within
-// the tracker gate. The role is not a condition: the marker colour is the side
-// the player is on now, so both teams flip it at the half and requiring it would
-// split every player into one cluster per half. The agent label is evidence, not
-// a condition, because each window labels independently; agreeing labels
-// discount the distance and disagreeing ones add to it. The earliest ID of a
-// cluster is its representative; a taken string gets a numeric suffix.
+// each window and the same ID string names different players in the next. The
+// frames of one player must be renamed to one ID before the roster bound runs. A
+// track joins a cluster of an earlier window when the later track starts after
+// the earlier one ends and the boundary positions are within the tracker gate.
+// The role is not a condition: the marker colour is the side the player is on
+// now, so both teams flip it at the half and requiring it would split a player.
+// The agent label is evidence, not a condition, because each window labels
+// independently; agreeing labels discount the distance, disagreeing ones add.
+// The distance is evidence only with an observation inside each boundary window:
+// a death next to the edge leaves none there, so the label alone can join then.
 
 import (
 	"fmt"
@@ -28,8 +28,15 @@ const clusterAgentBonusFraction = 0.2
 // clusterAgentMismatchFraction prices a known, different label below the gate.
 const clusterAgentMismatchFraction = 0.5
 
-// windowTrackID keys a track ID by the window whose tracker issued it. The
-// window is part of the identity because each tracker restarts at a1.
+// boundaryWindowSeconds is how close to a window edge an observation places the
+// player at that edge; boundaryTailMs is the same in the analysis clock.
+const (
+	boundaryWindowSeconds = 30.0
+	boundaryTailMs        = int64(boundaryWindowSeconds * 1000)
+)
+
+// windowTrackID keys a track ID by the window whose tracker issued it: every
+// tracker restarts at a1.
 type windowTrackID struct {
 	window int
 	id     string
@@ -37,15 +44,19 @@ type windowTrackID struct {
 
 // windowTrack is one window-local track with the boundary evidence compared.
 type windowTrack struct {
-	key        windowTrackID
-	order      int
-	agent      string
-	firstMs    int64
-	lastMs     int64
-	firstX     float64
-	firstY     float64
-	lastX      float64
-	lastY      float64
+	key     windowTrackID
+	order   int
+	agent   string
+	firstMs int64
+	lastMs  int64
+	firstX  float64
+	firstY  float64
+	lastX   float64
+	lastY   float64
+	// firstFresh and lastFresh are false when the first observation is more than
+	// boundaryWindowSeconds into the window, or the last that far before its end.
+	firstFresh bool
+	lastFresh  bool
 	agentVotes map[string]int
 }
 
@@ -60,13 +71,13 @@ type windowTrackCluster struct {
 	lastMs     int64
 	lastX      float64
 	lastY      float64
+	lastFresh  bool
 	members    []windowTrackID
 }
 
 // unifyWindowTracks renames merged window frames to one track ID per player and
 // returns the rename so a caller can carry per-track evidence across it. merged
-// must hold the parts concatenated in order by mergeWindowAnalyses; the window a
-// frame came from is not recoverable from the merged timeline alone.
+// must hold the parts concatenated in order: a frame's window is not recoverable.
 func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rangeStart float64) map[windowTrackID]string {
 	if merged == nil || len(parts) < 2 {
 		return nil
@@ -107,9 +118,10 @@ func collectWindowTracks(parts []windowAnalysis, rangeStart float64) []*windowTr
 	tracks := make([]*windowTrack, 0, len(parts)*vodanalyze.DefaultMaxRoster)
 	byKey := make(map[windowTrackID]*windowTrack, cap(tracks))
 	for _, part := range parts {
-		offset := part.window.offsetMs(rangeStart)
+		start := part.window.offsetMs(rangeStart)
+		end := int64(math.Round((part.window.endSec - rangeStart) * 1000))
 		for _, frame := range part.analysis.Frames {
-			tMs := frame.TMs + offset
+			tMs := frame.TMs + start
 			for _, agent := range frame.Agents {
 				id := strings.TrimSpace(agent.ID)
 				if id == "" {
@@ -125,6 +137,7 @@ func collectWindowTracks(parts []windowAnalysis, rangeStart float64) []*windowTr
 						lastMs:     tMs,
 						firstX:     agent.X,
 						firstY:     agent.Y,
+						firstFresh: tMs <= start+boundaryTailMs,
 						agentVotes: make(map[string]int, 2),
 					}
 					byKey[key] = track
@@ -132,6 +145,7 @@ func collectWindowTracks(parts []windowAnalysis, rangeStart float64) []*windowTr
 				}
 				track.lastMs = tMs
 				track.lastX, track.lastY = agent.X, agent.Y
+				track.lastFresh = tMs >= end-boundaryTailMs
 				if slug := strings.TrimSpace(agent.Agent); slug != "" {
 					track.agentVotes[slug]++
 					track.agent = majorityRosterLabel(track.agentVotes, track.agent)
@@ -143,8 +157,7 @@ func collectWindowTracks(parts []windowAnalysis, rangeStart float64) []*windowTr
 }
 
 // majorityRosterLabel returns the most-voted label, keeping the current label on
-// a tie and breaking a tie between other labels lexicographically, so the
-// identity check never depends on map iteration order.
+// a tie and breaking other ties lexicographically, so map order never decides.
 func majorityRosterLabel(votes map[string]int, current string) string {
 	best := current
 	bestCount := votes[current]
@@ -174,6 +187,7 @@ func newWindowCluster(track *windowTrack) *windowTrackCluster {
 		lastMs:     track.lastMs,
 		lastX:      track.lastX,
 		lastY:      track.lastY,
+		lastFresh:  track.lastFresh,
 		members:    []windowTrackID{track.key},
 	}
 	cluster.voteAgent(track)
@@ -190,10 +204,9 @@ func (c *windowTrackCluster) voteAgent(track *windowTrack) {
 	c.agent = majorityRosterLabel(c.agentVotes, c.agent)
 }
 
-// clusterWindowTracks joins tracks that the boundary position allows to be the
+// clusterWindowTracks joins tracks that the boundary evidence allows to be the
 // same player, and leaves the rest as their own. A track only joins a cluster
-// from an earlier window: overlapping tracks inside one window are two players,
-// and the per-window roster already merged there.
+// from an earlier window: overlapping tracks inside one window are two players.
 func clusterWindowTracks(tracks []*windowTrack, gate float64) []*windowTrackCluster {
 	clusters := make([]*windowTrackCluster, 0, len(tracks))
 	agentBonus := gate * clusterAgentBonusFraction
@@ -208,12 +221,17 @@ func clusterWindowTracks(tracks []*windowTrack, gate float64) []*windowTrackClus
 			if track.key.window <= cluster.lastWindow || track.firstMs <= cluster.lastMs {
 				continue
 			}
+			// A position is boundary evidence only when observed inside the window
+			// at the edge; without one the label decides, across the next window.
+			placed := cluster.lastFresh && track.firstFresh
 			dist := math.Hypot(track.firstX-cluster.lastX, track.firstY-cluster.lastY)
-			if dist > gate {
+			if placed && dist > gate {
 				continue
 			}
-			// The gate is the only hard condition; the label only moves the
-			// cost inside it, because labels are per-window guesses.
+			if !placed && (track.key.window != cluster.lastWindow+1 || cluster.agent == "" || track.agent != cluster.agent) {
+				continue
+			}
+			// Inside the gate the label only moves the cost: labels are guesses.
 			cost := dist
 			if cluster.agent != "" && track.agent != "" {
 				if cluster.agent == track.agent {
@@ -222,8 +240,7 @@ func clusterWindowTracks(tracks []*windowTrack, gate float64) []*windowTrackClus
 					cost += agentPenalty
 				}
 			}
-			// Distance first, then the closer window boundary, then creation
-			// order: the choice never depends on map iteration.
+			// Distance first, then the closer boundary, then creation order.
 			gap := track.firstMs - cluster.lastMs
 			better := false
 			switch {
@@ -248,14 +265,15 @@ func clusterWindowTracks(tracks []*windowTrack, gate float64) []*windowTrackClus
 		best.lastWindow = track.key.window
 		best.lastMs = track.lastMs
 		best.lastX, best.lastY = track.lastX, track.lastY
+		best.lastFresh = track.lastFresh
 		best.voteAgent(track)
 	}
 	return clusters
 }
 
 // windowTrackRepresentatives resolves every window-local ID to its cluster's
-// representative. The earliest appearance keeps the plain ID; a later player
-// that started at the same string gets a suffix instead of sharing a slot.
+// representative: the earliest appearance keeps the plain ID, a later player
+// starting at the same string gets a suffix instead of sharing a slot.
 func windowTrackRepresentatives(clusters []*windowTrackCluster) map[windowTrackID]string {
 	reserved := make(map[string]bool, len(clusters))
 	for _, cluster := range clusters {
@@ -276,8 +294,7 @@ func windowTrackRepresentatives(clusters []*windowTrackCluster) map[windowTrackI
 	return remap
 }
 
-// freeTrackID returns a unique subject for a representative string another
-// cluster already took.
+// freeTrackID returns a unique subject for a string another cluster took.
 func freeTrackID(base string, used, reserved map[string]bool) string {
 	for n := 2; ; n++ {
 		candidate := fmt.Sprintf("%s-%d", base, n)

@@ -30,6 +30,7 @@ func TestInstallerContract(t *testing.T) {
 		`CloseApplications=yes`,
 		`RestartApplications=no`,
 		`Filename: "{app}\vlreplay.exe"; Description: "{cm:LaunchProgram,vlreplay}"; Flags: nowait postinstall skipifsilent`,
+		`ShouldRelaunchAfterSilentUpdate`,
 	}
 	for _, want := range required {
 		if !strings.Contains(iss, want) {

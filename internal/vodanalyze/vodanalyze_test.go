@@ -1379,6 +1379,63 @@ func TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates(t *testing.T) {
 	}
 }
 
+// TestTrimMergedRosterKeepsBothHalvesWithoutASideCap is the merged bound's
+// regression: every player's role vote says attack because the first half is
+// longer, so the per-side cap would keep only five of the ten. The half-aware
+// selection keeps all ten and the remap leaves every frame at ten agents.
+func TestTrimMergedRosterKeepsBothHalvesWithoutASideCap(t *testing.T) {
+	const (
+		firstHalfFrames  = 20
+		secondHalfFrames = 10
+		halfStartMs      = 10_000
+	)
+	frames := make([]Frame, 0, firstHalfFrames+secondHalfFrames)
+	for i := 0; i < firstHalfFrames+secondHalfFrames; i++ {
+		tMs := int64(i) * 500
+		frame := Frame{TMs: tMs}
+		for p := 0; p < DefaultMaxRoster; p++ {
+			role := minimap.RoleAttack
+			if p >= DefaultMaxRoster/2 {
+				role = minimap.RoleDefense
+			}
+			if tMs >= halfStartMs {
+				role = oppositeTestRole(role)
+			}
+			frame.Agents = append(frame.Agents, TrackedAgent{
+				ID: fmt.Sprintf("p%d", p+1), Role: role,
+				Agent: fmt.Sprintf("agent%d", p+1),
+				X:     0.05 + float64(p)*0.09, Y: 0.5, Score: 0.9,
+			})
+		}
+		frames = append(frames, frame)
+	}
+
+	trimmed, stats := TrimMergedRoster(frames, DefaultMaxRoster, 2, halfStartMs)
+	kept := make(map[string]bool, DefaultMaxRoster)
+	for i, frame := range trimmed {
+		if len(frame.Agents) != DefaultMaxRoster {
+			t.Fatalf("frame %d has %d agents, want the full %d-player roster", i, len(frame.Agents), DefaultMaxRoster)
+		}
+		for _, agent := range frame.Agents {
+			kept[agent.ID] = true
+		}
+	}
+	if len(kept) != DefaultMaxRoster {
+		t.Fatalf("kept %d players (%v), want %d: the per-side cap dropped a half", len(kept), kept, DefaultMaxRoster)
+	}
+	if stats.DroppedObservations != 0 || stats.RemappedObservations != 0 {
+		t.Errorf("stats = %+v, want nothing dropped from a full roster", stats)
+	}
+}
+
+// oppositeTestRole returns the other marker role.
+func oppositeTestRole(role string) string {
+	if role == minimap.RoleAttack {
+		return minimap.RoleDefense
+	}
+	return minimap.RoleAttack
+}
+
 // TestTrimRosterRemapsDroppedObservations pins the remap rule: an ID that the
 // roster bound does not keep is not deleted wholesale. Its observations are
 // attributed to the nearest kept player of the same role when that player was

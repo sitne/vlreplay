@@ -159,7 +159,7 @@ func TestMergedRosterKeepsEachWindowBound(t *testing.T) {
 	}
 
 	before := rosterObservationCount(merged.Frames)
-	finalizeMergedRoster(merged, true)
+	finalizeMergedRoster(merged, true, 18_000)
 	if after := rosterObservationCount(merged.Frames); after != before {
 		t.Errorf("the merged bound removed %d of %d observations, want none: each window was already bounded",
 			before-after, before)
@@ -274,7 +274,7 @@ func TestMergedRosterRebalancesDuplicateAgentLabels(t *testing.T) {
 			first,
 			scores(1),
 		}), 0)
-		finalizeMergedRoster(merged, true)
+		finalizeMergedRoster(merged, true, 18_000)
 
 		agents := sideAgents(merged.Frames)
 		if got, want := len(agents[minimap.RoleAttack]), len(trueAgents); got != want {
@@ -300,7 +300,7 @@ func TestMergedRosterRebalancesDuplicateAgentLabels(t *testing.T) {
 			profilesFor(0),
 			profilesFor(1),
 		}), 0)
-		finalizeMergedRoster(merged, true)
+		finalizeMergedRoster(merged, true, 18_000)
 
 		if !containsWarning(merged.Warnings, "did not justify a change") {
 			t.Errorf("warnings = %v, want the duplicate-label warning", merged.Warnings)

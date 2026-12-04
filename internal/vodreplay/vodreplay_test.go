@@ -806,11 +806,63 @@ func TestBuildAllowsTheSameAgentOnBothSides(t *testing.T) {
 	}
 }
 
+// TestBuildStartTeamUsesTheFirstHalfRoles pins the side vote across the swap:
+// the marker role is the current side, so a player tracked through both halves
+// must be named from the first half only, and a player first seen after the half
+// must have the observed side inverted.
+func TestBuildStartTeamUsesTheFirstHalfRoles(t *testing.T) {
+	dir := t.TempDir()
+	mapAsset := testMapAsset(t)
+	analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+	// The second half is longer than the first, so the whole-track majority is
+	// the post-swap role and only the first-half vote can name the start side.
+	for tMs := int64(0); tMs <= 22_000; tMs += 500 {
+		agents := make([]vodanalyze.TrackedAgent, 0, 2)
+		role := "atk"
+		if tMs >= 10_000 {
+			role = "def"
+		}
+		for slot, id := range []string{"a1", "a2"} {
+			if id == "a2" && tMs < 10_000 {
+				// The second player was only tracked after the swap.
+				continue
+			}
+			worldX, worldY := worldPath(tMs, slot)
+			uv := viewer.WorldToRawUV(worldX, worldY, mapAsset)
+			agents = append(agents, vodanalyze.TrackedAgent{
+				ID: id, Agent: testAgentSlugs[slot], Role: role,
+				X: uv.U, Y: uv.V, Score: 0.9,
+			})
+		}
+		analysis.Frames = append(analysis.Frames, vodanalyze.Frame{TMs: tMs, Agents: agents})
+	}
+	matchRounds := []rounds.Round{
+		{Number: 1, StartMs: 0, EndMs: 9_000, Winner: rounds.WinnerAtk, ScoreAtk: 0, ScoreDef: 0, Confidence: 0.9},
+		{Number: rounds.HalftimeRound, StartMs: 10_000, EndMs: 22_000, Winner: rounds.WinnerDef, ScoreAtk: 1, ScoreDef: 0, Confidence: 0.8},
+	}
+
+	bundle, err := Build(analysis, matchRounds, testMetadata(), Options{
+		Dir: dir, ReplayID: "start-team-half", BuyPhaseMs: DefaultBuyPhaseMs,
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(bundle.Players) != 2 {
+		t.Fatalf("players = %d, want 2", len(bundle.Players))
+	}
+	for i, player := range bundle.Players {
+		if player.StartTeam != "attacker" {
+			t.Errorf("player %d (%s) startTeam = %q, want the first-half side attacker",
+				i, player.Subject, player.StartTeam)
+		}
+	}
+}
+
 // TestBuildStartTeamFollowsTheMajorityRole pins the side vote: the first
 // observation used to fix a track's start team, so a ring misread for one frame
 // at the start of the round put the player on the wrong side for the whole
 // bundle. A 20-minute window came out with six attackers and four defenders
-// from exactly that; the side now follows most of the track's frames.
+// from exactly that; the first half's majority now decides.
 func TestBuildStartTeamFollowsTheMajorityRole(t *testing.T) {
 	dir := t.TempDir()
 	analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}

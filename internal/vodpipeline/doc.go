@@ -55,9 +55,8 @@
 //
 // The left score is fed as the attacker score and the right score as the
 // defender score. Which team is on which side is not recoverable from the HUD
-// alone, so a caller that knows the sides must post-process the rounds it gets
-// back (internal/vodreplay already emits a constant attacker start team for the
-// same reason).
+// alone; internal/vodreplay names each player's start team from the first half's
+// marker roles and emits a constant attacker start team for the rounds.
 //
 // # Failure policy
 //

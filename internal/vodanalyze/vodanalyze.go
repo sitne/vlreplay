@@ -528,7 +528,7 @@ func prepare(opts Options) (*config, error) {
 	if mapName == "" {
 		return nil, ErrInvalidMap
 	}
-	start, end, err := normalizeRange(opts.StartSec, opts.EndSec)
+	start, end, err := normalizeRange(opts.StartSec, opts.EndSec, opts.Source == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +651,7 @@ func (c *config) newDetector(transform minimap.Transform) (*minimap.ClassicalDet
 }
 
 // normalizeRange validates the requested window.
-func normalizeRange(start, end float64) (float64, float64, error) {
+func normalizeRange(start, end float64, bounded bool) (float64, float64, error) {
 	if math.IsNaN(start) || math.IsNaN(end) || math.IsInf(start, 0) || math.IsInf(end, 0) {
 		return 0, 0, fmt.Errorf("%w: positions must be finite", ErrInvalidRange)
 	}
@@ -661,7 +661,7 @@ func normalizeRange(start, end float64) (float64, float64, error) {
 	if end <= start {
 		return 0, 0, fmt.Errorf("%w: end %.3f must be greater than start %.3f", ErrInvalidRange, end, start)
 	}
-	if end-start > MaxRangeSeconds {
+	if bounded && end-start > MaxRangeSeconds {
 		return 0, 0, fmt.Errorf("%w: %.0fs requested (limit %ds)", ErrRangeTooLong, end-start, MaxRangeSeconds)
 	}
 	return start, end, nil

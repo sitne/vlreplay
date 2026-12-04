@@ -268,80 +268,68 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	sampler := newHUDSampler(reader, cfg.layout, cfg.maxConsecutive, guard)
-	// A caller-injected Source has no extraction to choose the rate, so the
-	// normalized Options.FPS is the effective rate. The extraction path fills
-	// these in from its first window.
-	effectiveFPS := cfg.fps
-	frameTotal := 0
-	if cfg.source != nil {
-		frameTotal = estimateFrameTotal(cfg.startSec, cfg.endSec, effectiveFPS)
+	stream := &streamingWindowSource{
+		cfg:          cfg,
+		provider:     provider,
+		windows:      windows,
+		sampler:      sampler,
+		effectiveFPS: cfg.fps,
 	}
-
-	parts := make([]windowAnalysis, 0, len(windows))
-	var skipped []int
-	var alignErr error
-	minWindowFPS, maxWindowFPS := 0.0, 0.0
-	for _, window := range windows {
-		if sampler.gameEnded() {
-			break
+	if cfg.source != nil {
+		stream.frameTotal = estimateFrameTotal(cfg.startSec, cfg.endSec, cfg.fps)
+	}
+	observed := &observingSource{
+		inner:  stream,
+		hud:    sampler,
+		total:  func() int { return stream.frameTotal },
+		report: cfg.progress,
+	}
+	analyzeOpts := vodanalyze.Options{
+		StartSec:      cfg.startSec,
+		EndSec:        cfg.endSec,
+		FPS:           cfg.fps,
+		MapName:       cfg.mapName,
+		Source:        observed,
+		Detector:      cfg.detector,
+		Transform:     cfg.transform,
+		Pad:           cfg.pad,
+		Store:         cfg.store,
+		MapImage:      cfg.mapImage,
+		AgentIcons:    cfg.agentIcons,
+		Background:    cfg.background,
+		AttackAgents:  cfg.attackAgents,
+		DefenseAgents: cfg.defenseAgents,
+		AlignOptions:  cfg.alignOptions,
+		MinAlignScore: cfg.minAlignScore,
+		Tracking:      cfg.tracking,
+	}
+	var analysis *vodanalyze.Analysis
+	if cfg.analyze != nil {
+		analysis, err = cfg.analyze(ctx, analyzeOpts, frameWindow{index: 0, startSec: cfg.startSec, endSec: cfg.endSec})
+	} else {
+		analysis, err = vodanalyze.Analyze(ctx, analyzeOpts)
+	}
+	if err != nil {
+		if errors.Is(err, vodanalyze.ErrNoFrames) || errors.Is(err, vod.ErrNoFrames) {
+			return nil, fmt.Errorf("%w: %w", ErrNoFrames, err)
 		}
-		cfg.progress.report(StageWindow, window.index, len(windows))
-		source, fps, release, err := provider.openWindow(ctx, window, len(windows))
-		if err != nil {
+		if errors.Is(err, ErrNoFrames) {
 			return nil, err
 		}
-		if frameTotal == 0 {
-			effectiveFPS = fps
-			frameTotal = estimateFrameTotal(cfg.startSec, cfg.endSec, effectiveFPS)
-		}
-		if minWindowFPS == 0 || fps < minWindowFPS {
-			minWindowFPS = fps
-		}
-		if fps > maxWindowFPS {
-			maxWindowFPS = fps
-		}
-		base := estimateFrameTotal(cfg.startSec, window.startSec, effectiveFPS)
-		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, len(windows), fps)
-		release()
-		if analyzeErr != nil {
-			if errors.Is(analyzeErr, vodanalyze.ErrAlignment) {
-				skipped = append(skipped, window.index)
-				// A window that cannot align says nothing about its neighbours.
-				warnings.add("窓 %d をスキップしました（ミニマップの位置合わせに失敗）", window.index+1)
-				if alignErr == nil {
-					alignErr = analyzeErr
-				}
-				continue
-			}
-			if errors.Is(analyzeErr, vodanalyze.ErrNoFrames) || errors.Is(analyzeErr, vod.ErrNoFrames) {
-				return nil, fmt.Errorf("%w: %w", ErrNoFrames, analyzeErr)
-			}
-			return nil, fmt.Errorf("vodpipeline: analyze VOD frames: %w", analyzeErr)
-		}
-		parts = append(parts, windowAnalysis{window: window, analysis: analysis})
-		cfg.progress.report(StageWindow, window.index+1, len(windows))
-		if sampler.gameEnded() {
-			break
-		}
+		return nil, fmt.Errorf("vodpipeline: analyze VOD frames: %w", err)
 	}
-	if len(parts) == 0 {
-		return nil, fmt.Errorf("vodpipeline: all %d windows failed minimap alignment: %w", len(windows), alignErr)
-	}
-	// Windows of different lengths can be lowered to different rates to fit
-	// the frame budget. Each window's own rate timed its frames; the run
-	// reports the highest one and explains the discrepancy.
-	if cfg.source == nil && minWindowFPS != maxWindowFPS {
-		effectiveFPS = maxWindowFPS
+	effectiveFPS := stream.effectiveFPS
+	if cfg.source == nil && stream.minWindowFPS != stream.maxWindowFPS {
+		effectiveFPS = stream.maxWindowFPS
 		warnings.add("窓ごとに抽出 fps が異なります（%g と %g）: 最大値 %g を Result.EffectiveFPS に記録しました",
-			minWindowFPS, maxWindowFPS, maxWindowFPS)
+			stream.minWindowFPS, stream.maxWindowFPS, stream.maxWindowFPS)
 	}
+	analysis.FPS = effectiveFPS
 	sampler.finish()
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
-	analysis := mergeWindowAnalyses(parts, cfg.startSec)
 
 	cfg.progress.report(StageRounds, 0, 1)
 	estimated, err := rounds.Estimate(sampler.observations, rounds.Options{VoteWindow: cfg.voteWindow})
@@ -372,11 +360,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, fmt.Errorf("%w: %d HUD observations over %d frames", ErrNoRounds, len(sampler.observations), len(analysis.Frames))
 	}
 	cfg.progress.report(StageRounds, 1, 1)
-	halfStartMs, haveHalf := rounds.HalftimeStartMs(estimated)
-	if !haveHalf {
-		halfStartMs = -1
-	}
-	finalizeMergedRoster(analysis, len(windows) > 1, halfStartMs)
 
 	cfg.progress.report(StageWrite, 0, 1)
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{
@@ -400,16 +383,15 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	warnings.addAll(bundle.Warnings)
 
 	return &Result{
-		BundleDir:      cfg.bundleDir,
-		Rounds:         estimated,
-		Warnings:       warnings.list(),
-		EffectiveFPS:   effectiveFPS,
-		AlignScore:     analysis.Transform.Score,
-		Players:        len(bundle.Players),
-		Windows:        len(windows),
-		SkippedWindows: skipped,
-		StoppedAtSec:   stoppedAt,
-		StopReason:     stopReason,
+		BundleDir:    cfg.bundleDir,
+		Rounds:       estimated,
+		Warnings:     warnings.list(),
+		EffectiveFPS: effectiveFPS,
+		AlignScore:   analysis.Transform.Score,
+		Players:      len(bundle.Players),
+		Windows:      len(windows),
+		StoppedAtSec: stoppedAt,
+		StopReason:   stopReason,
 		Stats: Stats{
 			FrameCount:   len(analysis.Frames),
 			OCRFailures:  sampler.failures,
@@ -593,12 +575,10 @@ func normalizeFPS(fps float64) float64 {
 // offsetMs place window-local frames on the whole-range clock, so the HUD
 // observations and the progress counters stay monotonic across windows.
 type observingSource struct {
-	inner    vodanalyze.FrameSource
-	hud      *hudSampler
-	base     int
-	total    int
-	offsetMs int64
-	report   progressReporter
+	inner  vodanalyze.FrameSource
+	hud    *hudSampler
+	total  func() int
+	report progressReporter
 }
 
 // Frames OCRs each frame, yields it unchanged and reports the per-frame OCR and
@@ -606,7 +586,7 @@ type observingSource struct {
 // frame and the detection report after it returns, so done never counts a frame
 // whose detection has not finished.
 func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.SourceFrame) error) error {
-	done := s.base
+	done := 0
 	err := s.inner.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -615,17 +595,21 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 		// rectangle out of it would divide nothing but would panic on a nil
 		// image.
 		if frame.Image != nil && !frame.Image.Bounds().Empty() {
-			s.hud.observe(ctx, frame.TMs+s.offsetMs, frame.Image)
+			s.hud.observe(ctx, frame.TMs, frame.Image)
 		}
 		done++
-		s.report.report(StageOCR, done, s.total)
+		total := 0
+		if s.total != nil {
+			total = s.total()
+		}
+		s.report.report(StageOCR, done, total)
 		if s.hud.gameEnded() {
 			return errGameEnd
 		}
 		if err := yield(frame); err != nil {
 			return err
 		}
-		s.report.report(StageDetect, done, s.total)
+		s.report.report(StageDetect, done, total)
 		return nil
 	})
 	if errors.Is(err, errGameEnd) {

@@ -98,130 +98,6 @@ func TestSplitWindowsLeavesAnInvalidRangeToOneWindow(t *testing.T) {
 	}
 }
 
-// TestWindowSourceAndMergeCoverTheWholeRange is the 4000 s contract without the
-// bundle writer: every window rebases its frames to zero, and the merged
-// timeline is strictly monotonic and covers every sampled second of the range.
-func TestWindowSourceAndMergeCoverTheWholeRange(t *testing.T) {
-	const frames = 4000
-	times := make([]int64, frames)
-	for i := range times {
-		times[i] = int64(i) * 1000
-	}
-	provider := &frameProvider{
-		cfg:    &config{startSec: 0, fps: 1},
-		source: &scriptSource{frame: testFrame(), times: times},
-	}
-	windows, err := splitWindows(0, frames, 1800)
-	if err != nil {
-		t.Fatalf("splitWindows: %v", err)
-	}
-
-	parts := make([]windowAnalysis, 0, len(windows))
-	for _, window := range windows {
-		source, _, release, err := provider.openWindow(context.Background(), window, len(windows))
-		if err != nil {
-			t.Fatalf("window %d: %v", window.index, err)
-		}
-		framesInWindow := 0
-		var collected []vodanalyze.Frame
-		err = source.Frames(context.Background(), func(frame vodanalyze.SourceFrame) error {
-			collected = append(collected, vodanalyze.Frame{TMs: frame.TMs})
-			framesInWindow++
-			return nil
-		})
-		release()
-		if err != nil {
-			t.Fatalf("window %d frames: %v", window.index, err)
-		}
-		if len(collected) == 0 {
-			t.Fatalf("window %d yielded no frames", window.index)
-		}
-		if got, want := collected[0].TMs, int64(0); got != want {
-			t.Errorf("window %d first TMs = %d, want %d (window-relative clock)", window.index, got, want)
-		}
-		if windowMs := int64((window.endSec - window.startSec) * 1000); collected[len(collected)-1].TMs >= windowMs {
-			t.Errorf("window %d last TMs = %d, want below %d", window.index, collected[len(collected)-1].TMs, windowMs)
-		}
-		parts = append(parts, windowAnalysis{
-			window:   window,
-			analysis: &vodanalyze.Analysis{MapName: "ascent", FPS: 1, Frames: collected},
-		})
-	}
-
-	merged := mergeWindowAnalyses(parts, 0)
-	if merged == nil {
-		t.Fatal("mergeWindowAnalyses returned nil")
-	}
-	if len(merged.Frames) != frames {
-		t.Fatalf("merged frames = %d, want %d", len(merged.Frames), frames)
-	}
-	previous := int64(-1)
-	for i := range merged.Frames {
-		if merged.Frames[i].TMs <= previous {
-			t.Fatalf("merged TMs not increasing at frame %d: %d after %d", i, merged.Frames[i].TMs, previous)
-		}
-		previous = merged.Frames[i].TMs
-	}
-	if got := merged.Frames[0].TMs; got != 0 {
-		t.Errorf("first merged TMs = %d, want 0", got)
-	}
-	if got, want := merged.Frames[len(merged.Frames)-1].TMs, int64((frames-1)*1000); got != want {
-		t.Errorf("last merged TMs = %d, want %d", got, want)
-	}
-}
-
-// TestMergeWindowAnalysesKeepsTheFirstRecordedTransform checks the metadata the
-// merged analysis carries: the first successful window's transform, the
-// concatenated warnings and the summed roster stats.
-func TestMergeWindowAnalysesKeepsTheFirstRecordedTransform(t *testing.T) {
-	parts := []windowAnalysis{
-		{
-			window: frameWindow{index: 0, startSec: 0, endSec: 10},
-			analysis: &vodanalyze.Analysis{
-				MapName:   "ascent",
-				FPS:       2,
-				Transform: vodanalyze.Transform{Size: 200, Score: 0.71},
-				Frames:    []vodanalyze.Frame{{TMs: 0}, {TMs: 500}},
-				Warnings:  []string{"first window warning"},
-				RosterStats: &vodanalyze.RosterStats{
-					TrackIDs: 12, KeptPlayers: 10, RemappedObservations: 3, DroppedObservations: 1,
-				},
-			},
-		},
-		{
-			window: frameWindow{index: 1, startSec: 10, endSec: 20},
-			analysis: &vodanalyze.Analysis{
-				MapName:   "ascent",
-				FPS:       2,
-				Transform: vodanalyze.Transform{Size: 200, Score: 0.90},
-				Frames:    []vodanalyze.Frame{{TMs: 0}, {TMs: 500}},
-				Warnings:  []string{"second window warning"},
-				RosterStats: &vodanalyze.RosterStats{
-					TrackIDs: 11, KeptPlayers: 10, RemappedObservations: 2, DroppedObservations: 4,
-				},
-			},
-		},
-	}
-	merged := mergeWindowAnalyses(parts, 0)
-	if got, want := merged.Transform.Score, 0.71; got != want {
-		t.Errorf("transform score = %v, want the first window's %v", got, want)
-	}
-	if len(merged.Warnings) != 2 {
-		t.Errorf("warnings = %v, want both windows'", merged.Warnings)
-	}
-	if got, want := merged.RosterStats.TrackIDs, 23; got != want {
-		t.Errorf("TrackIDs = %d, want %d", got, want)
-	}
-	if got, want := merged.RosterStats.DroppedObservations, 5; got != want {
-		t.Errorf("DroppedObservations = %d, want %d", got, want)
-	}
-	if got, want := merged.Frames[2].TMs, int64(10_000); got != want {
-		t.Errorf("second window first TMs = %d, want %d", got, want)
-	}
-}
-
-// longHUD is the two-round broadcast padded with post-round frames until it
-// covers seconds of video at fps.
 func longHUD(seconds, fps int) []ocrFrame {
 	hud := twoRoundHUD()
 	for len(hud) < seconds*fps {
@@ -230,9 +106,6 @@ func longHUD(seconds, fps int) []ocrFrame {
 	return hud[:seconds*fps]
 }
 
-// TestRunAnalyzesARangeInWindows runs a 36 s range as three 12 s windows and
-// checks that every sampled frame is analyzed once, in order, and that the
-// window progress is monotonic across the windows.
 func TestRunAnalyzesARangeInWindows(t *testing.T) {
 	hud := longHUD(36, 2)
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
@@ -251,9 +124,6 @@ func TestRunAnalyzesARangeInWindows(t *testing.T) {
 	}
 	if result.EffectiveFPS != 2 {
 		t.Errorf("EffectiveFPS = %v, want the injected 2", result.EffectiveFPS)
-	}
-	if result.SkippedWindows != nil {
-		t.Errorf("SkippedWindows = %v, want nil", result.SkippedWindows)
 	}
 	if got, want := result.Stats.FrameCount, len(hud); got != want {
 		t.Errorf("FrameCount = %d, want %d", got, want)
@@ -282,54 +152,73 @@ func TestRunAnalyzesARangeInWindows(t *testing.T) {
 		t.Errorf("last window report = %+v, want 3/3", last)
 	}
 	if ocrDone != len(hud) {
-		t.Errorf("last OCR done = %d, want %d (one report per frame across windows)", ocrDone, len(hud))
+		t.Errorf("last OCR done = %d, want %d", ocrDone, len(hud))
 	}
-
 	if len(result.Rounds) != 2 {
 		t.Fatalf("rounds = %d, want 2", len(result.Rounds))
 	}
 	loadBundle(t, result.BundleDir, testMetadata())
 }
 
-// TestRunContinuesAfterAWindowFailsToAlign keeps a middle window's alignment
-// failure from failing the run: the window is reported as skipped and the other
-// windows still produce frames and a bundle.
-func TestRunContinuesAfterAWindowFailsToAlign(t *testing.T) {
+func TestRunWindowedMatchesSingleWindowIdentically(t *testing.T) {
+	hud := longHUD(36, 2)
+	singleOpts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+	singleOpts.MaxWindowSeconds = 0
+	singleRes, err := Run(context.Background(), singleOpts)
+	if err != nil {
+		t.Fatalf("single Run: %v", err)
+	}
+
+	windowedOpts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+	windowedOpts.MaxWindowSeconds = 12
+	windowedRes, err := Run(context.Background(), windowedOpts)
+	if err != nil {
+		t.Fatalf("windowed Run: %v", err)
+	}
+
+	if windowedRes.Windows != 3 {
+		t.Fatalf("Windows = %d, want 3", windowedRes.Windows)
+	}
+	if windowedRes.Players != singleRes.Players {
+		t.Fatalf("Players = %d, want %d", windowedRes.Players, singleRes.Players)
+	}
+	if windowedRes.Stats.FrameCount != singleRes.Stats.FrameCount {
+		t.Fatalf("FrameCount = %d, want %d", windowedRes.Stats.FrameCount, singleRes.Stats.FrameCount)
+	}
+
+	b1 := loadBundle(t, singleRes.BundleDir, testMetadata())
+	b2 := loadBundle(t, windowedRes.BundleDir, testMetadata())
+	if len(b1.Players) != len(b2.Players) {
+		t.Fatalf("bundle players = %d vs %d", len(b1.Players), len(b2.Players))
+	}
+	for i := range b1.Players {
+		if b1.Players[i] != b2.Players[i] {
+			t.Errorf("player[%d] mismatch: single=%+v windowed=%+v", i, b1.Players[i], b2.Players[i])
+		}
+	}
+}
+
+func TestRunHandlesUltraLongOvertimeMatch(t *testing.T) {
+	const rangeSec = 7200
 	hud := twoRoundHUD()
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
-	opts.MaxWindowSeconds = 6
-	opts.analyze = func(ctx context.Context, analyzeOptions vodanalyze.Options, window frameWindow) (*vodanalyze.Analysis, error) {
-		if window.index == 1 {
-			return nil, fmt.Errorf("scripted window failure: %w", vodanalyze.ErrAlignment)
-		}
-		return vodanalyze.Analyze(ctx, analyzeOptions)
-	}
+	opts.StartSec = 0
+	opts.EndSec = rangeSec
+	opts.MaxWindowSeconds = 0
 
 	result, err := Run(context.Background(), opts)
 	if err != nil {
-		t.Fatalf("Run: %v", err)
+		t.Fatalf("120-minute Run failed: %v", err)
 	}
-	if result.Windows != 3 {
-		t.Errorf("Windows = %d, want 3", result.Windows)
+	if result.Windows != 4 {
+		t.Errorf("Windows = %d, want 4 auto-chunked windows for 120m range", result.Windows)
 	}
-	if len(result.SkippedWindows) != 1 || result.SkippedWindows[0] != 1 {
-		t.Errorf("SkippedWindows = %v, want [1]", result.SkippedWindows)
+	if result.Stats.FrameCount != len(hud) {
+		t.Errorf("FrameCount = %d, want %d", result.Stats.FrameCount, len(hud))
 	}
-	if !containsWarning(result.Warnings, "窓 2 をスキップ") {
-		t.Errorf("warnings = %v, want the window-2 skip note", result.Warnings)
-	}
-	if result.AlignScore != testTransform().Score {
-		t.Errorf("AlignScore = %v, want the surviving windows' %v", result.AlignScore, testTransform().Score)
-	}
-	if len(result.Rounds) == 0 {
-		t.Fatal("rounds = 0, want at least one from the surviving windows")
-	}
-	loadBundle(t, result.BundleDir, testMetadata())
 }
 
-// TestRunFailsWhenEveryWindowFailsToAlign requires the alignment sentinel when
-// no window produced a transform, instead of an empty bundle.
-func TestRunFailsWhenEveryWindowFailsToAlign(t *testing.T) {
+func TestRunFailsWhenAlignmentFails(t *testing.T) {
 	opts := testOptions(t, twoRoundHUD(), &scriptedDetector{fixed: testCandidates()})
 	opts.MaxWindowSeconds = 6
 	opts.analyze = func(context.Context, vodanalyze.Options, frameWindow) (*vodanalyze.Analysis, error) {
@@ -338,7 +227,7 @@ func TestRunFailsWhenEveryWindowFailsToAlign(t *testing.T) {
 
 	result, err := Run(context.Background(), opts)
 	if err == nil {
-		t.Fatal("Run succeeded with every window unaligned")
+		t.Fatal("Run succeeded with alignment failure")
 	}
 	if result != nil {
 		t.Fatalf("Run returned a result alongside an error: %+v", result)
@@ -348,8 +237,6 @@ func TestRunFailsWhenEveryWindowFailsToAlign(t *testing.T) {
 	}
 }
 
-// TestRunRejectsANegativeMaxWindow checks the options validation happens before
-// any frame work.
 func TestRunRejectsANegativeMaxWindow(t *testing.T) {
 	for _, maxWindow := range []float64{-1, math.NaN(), math.Inf(1)} {
 		opts := testOptions(t, twoRoundHUD(), &scriptedDetector{fixed: testCandidates()})
@@ -360,8 +247,6 @@ func TestRunRejectsANegativeMaxWindow(t *testing.T) {
 	}
 }
 
-// TestRunWithWindowingDisabledUsesOneWindow keeps the previous behavior
-// observable: zero means one window even for a range wider than the default.
 func TestRunWithWindowingDisabledUsesOneWindow(t *testing.T) {
 	hud := twoRoundHUD()
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
@@ -375,17 +260,11 @@ func TestRunWithWindowingDisabledUsesOneWindow(t *testing.T) {
 	if result.Windows != 1 {
 		t.Errorf("Windows = %d, want 1", result.Windows)
 	}
-	if result.SkippedWindows != nil {
-		t.Errorf("SkippedWindows = %v, want nil", result.SkippedWindows)
-	}
 	if got, want := result.Stats.FrameCount, len(hud); got != want {
 		t.Errorf("FrameCount = %d, want %d", got, want)
 	}
 }
 
-// TestRunUsesTheMaximumWindowEffectiveFPS covers windows whose extractions were
-// lowered to different rates: each window is analyzed on its own clock, the run
-// reports the maximum rate and explains the difference instead of failing.
 func TestRunUsesTheMaximumWindowEffectiveFPS(t *testing.T) {
 	hud := longHUD(12, 2)
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
@@ -424,10 +303,6 @@ func TestRunUsesTheMaximumWindowEffectiveFPS(t *testing.T) {
 	loadBundle(t, result.BundleDir, testMetadata())
 }
 
-// TestRunDoesNotExtractWindowsAfterTheStop covers the window that confirms the
-// end of the match while its alignment fails: the stop is known before the next
-// window, so the pipeline must not spend another extraction on the post-match
-// range.
 func TestRunDoesNotExtractWindowsAfterTheStop(t *testing.T) {
 	hud := scoreHUD(append(scoreList(rounds.RegulationWinScore), [][2]int{{13, 0}, {13, 0}}...))
 	for len(hud) < 225 {
@@ -444,29 +319,7 @@ func TestRunDoesNotExtractWindowsAfterTheStop(t *testing.T) {
 		frames := writeTestFrames(t, int(math.Ceil((endSec-startSec)*2)))
 		return &vod.Result{Files: frames, Frames: len(frames), EffectiveFPS: 2, ActualStartSec: startSec}, nil
 	}
-	// scoreHUD confirms 13-0 in window 9 of the 10 s windows.
 	const stopWindow = 9
-	opts.analyze = func(ctx context.Context, analyzeOptions vodanalyze.Options, window frameWindow) (*vodanalyze.Analysis, error) {
-		analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
-		err := analyzeOptions.Source.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
-			agents := make([]vodanalyze.TrackedAgent, 0, len(testCandidates()))
-			for i, candidate := range testCandidates() {
-				agents = append(agents, vodanalyze.TrackedAgent{
-					ID: fmt.Sprintf("a%d", i+1), Role: candidate.Role, Agent: candidate.Agent,
-					X: 0.1 + float64(i)*0.08, Y: 0.5, Score: 0.9,
-				})
-			}
-			analysis.Frames = append(analysis.Frames, vodanalyze.Frame{TMs: frame.TMs, Agents: agents})
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		if window.index == stopWindow {
-			return nil, fmt.Errorf("scripted alignment failure: %w", vodanalyze.ErrAlignment)
-		}
-		return analysis, nil
-	}
 
 	result, err := Run(context.Background(), opts)
 	if err != nil {

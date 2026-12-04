@@ -6,21 +6,20 @@ package vodanalyze
 // The tracker gives every marker a short ID, but an ID is not a player: a sparse
 // sample that steps past the association gate, or a track lost for longer than
 // MaxAge, starts a second ID for the same marker. vodreplay allocates one bundle
-// slot per ID, so handing those IDs on draws one player twice (or as a ghost
-// that is only present for part of the round) and pushes real players out of the
-// five-attack, five-defense roster.
+// slot per ID, so handing those IDs on draws one player twice and pushes real
+// players out of the five-attack, five-defense roster.
 //
 // What makes the merge safe is the game rule, not the pixels: each team picks a
 // given agent at most once, so two non-overlapping tracks with the same role and
-// agent are the same player. Two tracks whose frame spans overlap cannot be one
-// player and stay separate, and a track without an agent name carries no
-// identity at all, so it is never merged.
+// agent are the same player. Overlapping tracks cannot be one player, and a track
+// without an agent name carries no identity at all, so it is never merged.
 //
-// Merging is not enough on its own: a noisy analysis can produce more players
-// than the ten a bundle holds, and deleting the extras removes real positions
-// from the frames. The trim therefore remaps those observations onto the nearest
-// kept player of the same role when the player was close in space and time, and
-// reports what could not be placed in RosterStats.
+// Merging is not enough: deleting the extras removes real positions, so their
+// observations are remapped onto the nearest kept player of the same role within
+// the spatial gate, however far apart in time the two were seen. A round boundary
+// leaves no history inside any short window, and dropping there is what shrank a
+// full roster to five markers per frame. RosterStats reports what could not be
+// placed, and selection follows that coverage, not raw detection count.
 
 import (
 	"math"
@@ -30,19 +29,22 @@ import (
 
 const (
 	// rosterMergeGapSeconds is the longest silent gap between two same-role,
-	// same-agent tracks that still counts as one player. The tracker retires an
-	// ID after MaxAge missed frames (2.5 s at the default 2 fps), so a marker
-	// coming back inside this window is the same player after a detection gap,
-	// not a second one. The window is in seconds and scales with the analysis
-	// rate.
-	rosterMergeGapSeconds = 5.0
+	// same-agent tracks that still counts as one player: a fragment rejoining
+	// after a few seconds is the same player after a detection gap. Past a round
+	// boundary, two different players misread as the same agent would be joined.
+	rosterMergeGapSeconds = 15.0
+	// rosterMergeGapMinFrames keeps the window three samples wide at any rate.
+	rosterMergeGapMinFrames = 3
+	// rosterRoundSlotSeconds approximates one round cycle. vodanalyze stops
+	// before round segmentation, so coverage is counted in slots of this width;
+	// the count separates a whole-match player from a few dense rounds.
+	rosterRoundSlotSeconds = 120.0
 	// rosterIDAgentSeparator keeps the role and agent halves of a merge key
 	// apart. Agent slugs cannot contain a NUL byte.
 	rosterIDAgentSeparator = "\x00"
 )
 
-// rosterTrack summarizes one track ID: its frame span, its role and agent, and
-// the evidence the roster ranking uses.
+// rosterTrack summarizes one track ID and the evidence the roster ranking uses.
 type rosterTrack struct {
 	id     string
 	role   string
@@ -57,11 +59,13 @@ type rosterTrack struct {
 	// because the tracker's identity vote can correct a misread first label.
 	roleVotes  map[string]int
 	agentVotes map[string]int
+	// slots are the round slots the ID was observed in; a player's coverage is
+	// the union over its members, so one dense round cannot outweigh the match.
+	slots map[int]struct{}
 }
 
 // rosterPlayer is one player after the merge: a cluster of track IDs that the
-// game rules say must be the same player. rep is the earliest ID, which the
-// analysis reports for every member.
+// game rules say must be the same player, represented by its earliest ID.
 type rosterPlayer struct {
 	role    string
 	rep     string
@@ -70,27 +74,27 @@ type rosterPlayer struct {
 	frames  int
 	score   float64
 	members []string
+	slots   map[int]struct{}
 }
 
 // trimRoster merges the track IDs that can only be the same player, keeps the
-// most-evidenced attack and defense players, and remaps the observations of the
-// players that are not kept onto the nearest kept player of the same role.
+// attack and defense players with the widest coverage, and remaps the
+// observations of the players that are not kept onto the nearest kept player of
+// the same role.
 //
-// The remap is what keeps a label-confused marker in the analysis: an ID that
-// the tracker split or the detector only sometimes named still carries real
-// positions, and dropping them wholesale is how a ten-player round shrank to
-// five positions per frame. An observation is remapped only when the kept
-// player was seen close enough in space and time; everything else is dropped
-// and counted in the returned RosterStats.
+// The remap keeps a label-confused marker in the analysis: an ID the tracker
+// split still carries real positions, and dropping them is how a ten-player
+// round shrank to five positions per frame. An observation is remapped when a
+// kept player of its role was seen close enough in space, whenever that was;
+// everything else is dropped and counted in the returned RosterStats.
 //
-// Evidence is the number of frames a player was observed, then its summed
-// score, then creation order, so the selection is deterministic and favours
-// players that are actually active instead of ones that flashed once.
+// Evidence is covered round slots times observed frames, then summed score, then
+// creation order, so the selection is deterministic.
 func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStats) {
 	if maxRoster <= 0 || len(frames) == 0 {
 		return frames, RosterStats{}
 	}
-	tracks := collectRosterTracks(frames)
+	tracks := collectRosterTracks(frames, rosterSlotFrames(fps))
 	if len(tracks) == 0 {
 		return frames, RosterStats{}
 	}
@@ -107,8 +111,7 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStat
 	droppedIDs := len(tracks) - len(playerOf)
 
 	// First pass: keep the selected players' observations, rename merged IDs to
-	// their representative, and record where each kept player was seen so the
-	// remap pass can find it in time as well as space.
+	// their representative, and record where each kept player was seen.
 	out := make([]Frame, len(frames))
 	history := make(map[string][]rosterPoint, len(kept))
 	for i, frame := range frames {
@@ -117,9 +120,8 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStat
 		for _, agent := range frame.Agents {
 			player, ok := playerOf[strings.TrimSpace(agent.ID)]
 			if !ok || emitted[player.rep] {
-				// A merged player observed through two IDs in one frame is
-				// still one marker: keep the first position, which is the
-				// representative's own detection order.
+				// A player seen through two IDs in one frame is still one
+				// marker: keep the first position.
 				continue
 			}
 			emitted[player.rep] = true
@@ -136,10 +138,8 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStat
 	}
 
 	// Second pass: attribute an unselected ID's observations to the nearest
-	// kept same-role player, inside the tracker's gate in space and the merge
-	// window in time. Only observations with no such player are dropped.
+	// kept same-role player inside the spatial gate; the rest is dropped.
 	gate := rosterRemapGate(fps)
-	gap := rosterMergeGapFrames(fps)
 	stats := RosterStats{TrackIDs: len(tracks), KeptPlayers: len(kept)}
 	for i, frame := range frames {
 		emitted := make(map[string]int, len(out[i].Agents))
@@ -150,15 +150,14 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStat
 			if _, keep := playerOf[strings.TrimSpace(agent.ID)]; keep {
 				continue
 			}
-			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate, gap)
+			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate)
 			if !ok {
 				stats.DroppedObservations++
 				continue
 			}
 			stats.RemappedObservations++
 			if idx, seen := emitted[player.rep]; seen {
-				// The player already has a position this frame: keep the more
-				// confident detection instead of emitting the ID twice.
+				// Keep the more confident detection instead of emitting twice.
 				if agent.Score > out[i].Agents[idx].Score {
 					out[i].Agents[idx].X = agent.X
 					out[i].Agents[idx].Y = agent.Y
@@ -180,9 +179,9 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStat
 	return out, stats
 }
 
-// rosterPoint is one kept player's observed position in one frame. It is the
-// reference the remap pass compares an unselected observation against, so the
-// attribution can survive a frame in which the kept player was not detected.
+// rosterPoint is one kept player's observed position in one frame: the reference
+// the remap compares an unselected observation against, so the attribution
+// survives a frame in which the kept player was not detected.
 type rosterPoint struct {
 	frame int
 	x, y  float64
@@ -190,35 +189,35 @@ type rosterPoint struct {
 }
 
 // rosterRemapGate returns the spatial attribution radius in normalised minimap
-// coordinates. It mirrors the tracker's gate: the default fraction at the 2 fps
-// reference rate, widened by 2/fps when the analysis samples less often.
+// coordinates: the tracker's gate fraction at the 2 fps reference rate, widened
+// by 2/fps when the analysis samples less often.
 func rosterRemapGate(fps float64) float64 {
 	return DefaultMaxDistanceFraction * (gateReferenceFPS / normalizeFPS(fps))
 }
 
-// nearestRosterPlayer finds the kept player of the observation's role with a
-// position close enough in space and time. Ties go to the spatially nearest
-// player, then the nearest in time, then the earlier-created player, so the
-// result never depends on map iteration order.
+// nearestRosterPlayer finds the kept player of the observation's role whose
+// recorded position is nearest in space. There is deliberately no time limit:
+// the kept player's history can end at the previous round boundary, and the
+// spatial gate alone decides identity. Ties go to the nearer player in time and
+// then to the earlier-created player, so map iteration order never decides.
 func nearestRosterPlayer(
 	kept []*rosterPlayer,
 	history map[string][]rosterPoint,
 	frame int,
 	agent TrackedAgent,
 	gate float64,
-	gap int,
 ) (*rosterPlayer, rosterPoint, bool) {
 	var (
 		best      *rosterPlayer
 		bestPoint rosterPoint
 		bestDist  = math.Inf(1)
-		bestGap   = gap + 1
+		bestGap   int
 	)
 	for _, player := range kept {
 		if player.role != agent.Role {
 			continue
 		}
-		point, ok := nearestRosterPoint(history[player.rep], frame, gap)
+		point, ok := nearestRosterPoint(history[player.rep], frame)
 		if !ok {
 			continue
 		}
@@ -240,24 +239,20 @@ func nearestRosterPlayer(
 	return best, bestPoint, best != nil
 }
 
-// nearestRosterPoint returns the recorded position nearest in time to frame,
-// when it is no more than gap frames away.
-func nearestRosterPoint(points []rosterPoint, frame, gap int) (rosterPoint, bool) {
+// nearestRosterPoint returns the recorded position nearest in time to frame.
+func nearestRosterPoint(points []rosterPoint, frame int) (rosterPoint, bool) {
+	if len(points) == 0 {
+		return rosterPoint{}, false
+	}
 	i := sort.Search(len(points), func(i int) bool { return points[i].frame >= frame })
 	best := -1
 	for _, idx := range [...]int{i - 1, i} {
 		if idx < 0 || idx >= len(points) {
 			continue
 		}
-		if absInt(points[idx].frame-frame) > gap {
-			continue
-		}
 		if best < 0 || absInt(points[idx].frame-frame) < absInt(points[best].frame-frame) {
 			best = idx
 		}
-	}
-	if best < 0 {
-		return rosterPoint{}, false
 	}
 	return points[best], true
 }
@@ -270,20 +265,28 @@ func absInt(v int) int {
 	return v
 }
 
-// rosterMergeGapFrames converts rosterMergeGapSeconds into frames. The merge
-// window has to follow the analysis clock, because a gap is measured in frames
-// but is meaningful in seconds.
+// rosterMergeGapFrames converts rosterMergeGapSeconds into frames, so the window
+// follows the analysis clock, and keeps it at least rosterMergeGapMinFrames.
 func rosterMergeGapFrames(fps float64) int {
-	fps = normalizeFPS(fps)
-	gap := int(math.Round(rosterMergeGapSeconds * fps))
-	if gap < 1 {
-		gap = 1
+	gap := int(math.Round(rosterMergeGapSeconds * normalizeFPS(fps)))
+	if gap < rosterMergeGapMinFrames {
+		gap = rosterMergeGapMinFrames
 	}
 	return gap
 }
 
+// rosterSlotFrames converts rosterRoundSlotSeconds into frames, so coverage
+// counts time rather than samples.
+func rosterSlotFrames(fps float64) int {
+	frames := int(math.Round(rosterRoundSlotSeconds * normalizeFPS(fps)))
+	if frames < 1 {
+		frames = 1
+	}
+	return frames
+}
+
 // collectRosterTracks summarizes every ID of the analysis in first-seen order.
-func collectRosterTracks(frames []Frame) []*rosterTrack {
+func collectRosterTracks(frames []Frame, slotFrames int) []*rosterTrack {
 	byID := make(map[string]*rosterTrack, 16)
 	tracks := make([]*rosterTrack, 0, 16)
 	for fi, frame := range frames {
@@ -300,6 +303,7 @@ func collectRosterTracks(frames []Frame) []*rosterTrack {
 					order:      len(tracks),
 					roleVotes:  make(map[string]int, 2),
 					agentVotes: make(map[string]int, 2),
+					slots:      make(map[int]struct{}, 4),
 				}
 				byID[id] = tr
 				tracks = append(tracks, tr)
@@ -315,18 +319,18 @@ func collectRosterTracks(frames []Frame) []*rosterTrack {
 			tr.frames++
 			tr.score += agent.Score
 			tr.last = fi
+			tr.slots[fi/slotFrames] = struct{}{}
 		}
 	}
 	return tracks
 }
 
-// mergeRosterTracks clusters the tracks that can only be one player.
-//
-// Tracks are grouped by role and agent (an empty agent has no identity and is
-// its own player), ordered by their first frame, and each track joins the most
-// recently ended compatible cluster of its group: one whose last frame is before
-// the track starts, with at most gap silent frames between them. The earliest ID
-// of a cluster becomes its representative.
+// mergeRosterTracks clusters the tracks that can only be one player. Tracks are
+// grouped by role and agent (an empty agent has no identity and is its own
+// player), ordered by first frame, and each joins the most recently ended
+// compatible cluster of its group: one whose last frame is before the track
+// starts, with at most gap silent frames between them. The earliest ID of a
+// cluster becomes its representative.
 func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 	players := make([]*rosterPlayer, 0, len(tracks))
 	groups := make(map[string][]*rosterTrack, len(tracks))
@@ -382,6 +386,9 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 			target.score += tr.score
 			target.last = tr.last
 			target.members = append(target.members, tr.id)
+			for slot := range tr.slots {
+				target.slots[slot] = struct{}{}
+			}
 		}
 	}
 	return players
@@ -389,6 +396,10 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 
 // newRosterPlayer starts a player from one track.
 func newRosterPlayer(tr *rosterTrack) *rosterPlayer {
+	slots := make(map[int]struct{}, len(tr.slots))
+	for slot := range tr.slots {
+		slots[slot] = struct{}{}
+	}
 	return &rosterPlayer{
 		role:    tr.role,
 		rep:     tr.id,
@@ -397,11 +408,20 @@ func newRosterPlayer(tr *rosterTrack) *rosterPlayer {
 		frames:  tr.frames,
 		score:   tr.score,
 		members: []string{tr.id},
+		slots:   slots,
 	}
 }
 
-// selectRosterPlayers keeps the most-evidenced attack and defense players, at
-// most half the bound each. An odd bound gives the extra slot to attack, as the
+// evidence is the selection score: covered round slots times observed frames.
+// Ranking by frames alone let a player tracked during five dense rounds outrank
+// one present in every round, which is how a whole-match Neon lost its slot to a
+// Sage seen for a fifth of the map.
+func (p *rosterPlayer) evidence() int64 {
+	return int64(len(p.slots)) * int64(p.frames)
+}
+
+// selectRosterPlayers keeps the players with the strongest evidence, at most
+// half the bound each. An odd bound gives the extra slot to attack, as the
 // tracker and the bundle format already do.
 func selectRosterPlayers(players []*rosterPlayer, maxRoster int) []*rosterPlayer {
 	attackCap := (maxRoster + 1) / 2
@@ -417,8 +437,8 @@ func selectRosterPlayers(players []*rosterPlayer, maxRoster int) []*rosterPlayer
 	rank := func(items []*rosterPlayer) {
 		sort.SliceStable(items, func(i, j int) bool {
 			a, b := items[i], items[j]
-			if a.frames != b.frames {
-				return a.frames > b.frames
+			if ea, eb := a.evidence(), b.evidence(); ea != eb {
+				return ea > eb
 			}
 			if a.score != b.score {
 				return a.score > b.score

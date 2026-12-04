@@ -62,15 +62,16 @@ const (
 	DefaultMaxDistanceFraction = 0.05
 	// DefaultMaxIDs bounds the number of track IDs one analysis may issue.
 	// Beyond it the tracker reuses retired IDs or assigns candidates to an
-	// existing track instead of creating one.
-	DefaultMaxIDs = 64
+	// existing track. A noisy 1 fps broadcast spent the old cap of 64 within
+	// 120 frames, so the budget now covers a full match.
+	DefaultMaxIDs = 256
 	// DefaultMaxRoster is the number of tracked players Analyze keeps in its
 	// output: five attack and five defense markers, the VALORANT team size.
 	// A detector working on a noisy broadcast can identify more IDs over a
 	// long window; vodreplay allocates one bundle slot per ID, so the analysis
 	// merges the IDs that can only be one player (same role and agent,
-	// non-overlapping in time) and trims the result to the roster before it is
-	// handed on.
+	// non-overlapping in time), keeps the players covering the most of the
+	// window, and trims the rest to the roster before handing it on.
 	DefaultMaxRoster = 10
 	// DefaultMinAlignScore is the lowest minimap alignment score Analyze
 	// accepts. A lower score fails the analysis instead of silently emitting
@@ -191,8 +192,7 @@ type RosterStats struct {
 	// attributed to the nearest kept same-role player.
 	RemappedObservations int `json:"remappedObservations"`
 	// DroppedObservations counts observations left with no kept same-role
-	// player close enough in space and time: these are the detections the
-	// bound removed.
+	// player close enough in space: these are the detections the bound removed.
 	DroppedObservations int `json:"droppedObservations"`
 }
 
@@ -229,7 +229,7 @@ type TrackingOptions struct {
 	// MaxIDs bounds the number of IDs the tracker issues over one analysis.
 	// Zero selects DefaultMaxIDs; negative values are an error. Once the
 	// budget is spent the tracker reuses retired IDs or assigns candidates to
-	// an existing same-role track, and drops (counting) what it cannot place.
+	// a nearby existing same-role track, and drops (counting) the rest.
 	MaxIDs int
 }
 
@@ -301,16 +301,16 @@ type Options struct {
 
 	// Tracking tunes association.
 	Tracking TrackingOptions
-	// MaxRoster bounds the active roster in the Analysis: the most-evidenced
-	// attack players and defense players are kept, at most half the bound each
-	// (an odd bound gives the extra slot to attack). IDs that can only be the
-	// same player are merged first: same role and agent, non-overlapping in
+	// MaxRoster bounds the active roster in the Analysis: the attack and defense
+	// players covering the most of the window are kept, at most half the bound
+	// each (an odd bound gives the extra slot to attack). IDs that can only be
+	// the same player are merged first: same role and agent, non-overlapping in
 	// time, with at most a short gap between them. The observations of players
 	// outside the bound are remapped onto the nearest kept player of the same
-	// role when it was close in space and time, and RosterStats reports what
-	// could not be placed. Zero selects DefaultMaxRoster (10). A negative value
-	// disables the bound, which is useful for debugging but lets a noisy
-	// detector overflow vodreplay's roster.
+	// role when it was close in space, and RosterStats reports what could not be
+	// placed. Zero selects DefaultMaxRoster (10). A negative value disables the
+	// bound, which is useful for debugging but lets a noisy detector overflow
+	// vodreplay's roster.
 	MaxRoster int
 
 	// align is a test seam for the one-shot alignment. Nil uses
@@ -337,9 +337,9 @@ type Options struct {
 // tracks with the same role and agent are one player, and observations of
 // players that do not fit the ten-player roster are remapped onto the nearest
 // kept player of the same role instead of being dropped wholesale.
-// The returned frames are trimmed to the most-evidenced attack and defense
-// players (Options.MaxRoster) so a long analysis cannot grow an unbounded roster
-// and one player cannot occupy two bundle slots.
+// The returned frames are trimmed to the attack and defense players covering the
+// most of the window (Options.MaxRoster) so a long analysis cannot grow an
+// unbounded roster and one player cannot occupy two bundle slots.
 // When ctx is cancelled the error wraps ctx.Err().
 func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if err := ctx.Err(); err != nil {

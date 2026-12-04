@@ -76,8 +76,7 @@ type Stats struct {
 	// OCRFailures is the number of frames whose timer and both score reads all
 	// failed. Frames where at least one field was read are not counted.
 	OCRFailures int
-	// DetectMisses is the number of frames in which the analysis tracked no
-	// player at all.
+	// DetectMisses is the number of frames in which the analysis tracked no player.
 	DetectMisses int
 }
 
@@ -92,8 +91,7 @@ type Result struct {
 	Warnings []string
 	// Stats are the run's counters.
 	Stats Stats
-	// EffectiveFPS is the rate the analysis sampled at: the extraction may
-	// lower Options.FPS to fit its frame budget.
+	// EffectiveFPS is the rate the analysis sampled at; the extraction may lower Options.FPS.
 	EffectiveFPS float64
 	// AlignScore is the minimap alignment NCC score the run adopted. It is the
 	// first thing to look at when the tracked positions look wrong.
@@ -106,6 +104,10 @@ type Result struct {
 	// SkippedWindows are the zero-based indices of windows whose minimap
 	// alignment failed. Their frames are absent; the other windows still ran.
 	SkippedWindows []int
+	// StoppedAtSec is where the analysis stopped on the VOD clock, in seconds.
+	StoppedAtSec float64
+	// StopReason is "score", "hud-missing" or "stalled"; empty means no stop.
+	StopReason string
 }
 
 // OCR reads one HUD rectangle. hudocr.Reader implements it; tests inject a
@@ -240,6 +242,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	warnings := &warningList{}
 	cfg.warnings = warnings
+	guard, err := rounds.NewGuard(rounds.StopOptions{VoteWindow: cfg.voteWindow})
+	if err != nil {
+		return nil, fmt.Errorf("vodpipeline: watch for the end of the game: %w", err)
+	}
 
 	windows, err := splitWindows(cfg.startSec, cfg.endSec, cfg.maxWindow)
 	if err != nil {
@@ -267,7 +273,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		reader = opened
 	}
 
-	sampler := newHUDSampler(reader, cfg.layout, cfg.maxConsecutive)
+	sampler := newHUDSampler(reader, cfg.layout, cfg.maxConsecutive, guard)
 	// A caller-injected Source has no extraction to choose the rate, so the
 	// normalized Options.FPS is the effective rate. The extraction path fills
 	// these in from its first window.
@@ -317,6 +323,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		parts = append(parts, windowAnalysis{window: window, analysis: analysis})
 		cfg.progress.report(StageWindow, window.index+1, len(windows))
+		if sampler.gameEnded() {
+			break
+		}
 	}
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("vodpipeline: all %d windows failed minimap alignment: %w", len(windows), alignErr)
@@ -336,17 +345,37 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	analysis := mergeWindowAnalyses(parts, cfg.startSec)
-	applyMergedRoster(analysis, deferRoster)
 
 	cfg.progress.report(StageRounds, 0, 1)
 	estimated, err := rounds.Estimate(sampler.observations, rounds.Options{VoteWindow: cfg.voteWindow})
 	if err != nil {
 		return nil, fmt.Errorf("vodpipeline: estimate rounds: %w", err)
 	}
+	var (
+		stoppedAt  float64
+		stopReason string
+	)
+	dataEndMs := sampler.lastObservationMs()
+	stop, stopped := rounds.EndOfGame(sampler.earlyStop(), estimated, rounds.StopOptions{VoteWindow: cfg.voteWindow})
+	if stopped {
+		analysis.Frames = framesThrough(analysis.Frames, stop.TMs)
+		if stop.Reason != rounds.StopReasonScore {
+			estimated, err = estimateToStop(sampler, stop, cfg.voteWindow)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if stopCuts(stop, dataEndMs, cfg.startSec, cfg.endSec) {
+			stoppedAt = stoppedAtSec(cfg.startSec, stop)
+			stopReason = stop.Reason
+			warnings.add("%s", stopWarning(stop, cfg.startSec))
+		}
+	}
 	if len(estimated) == 0 {
 		return nil, fmt.Errorf("%w: %d HUD observations over %d frames", ErrNoRounds, len(sampler.observations), len(analysis.Frames))
 	}
 	cfg.progress.report(StageRounds, 1, 1)
+	applyMergedRoster(analysis, deferRoster)
 
 	cfg.progress.report(StageWrite, 0, 1)
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{
@@ -378,6 +407,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		Players:        len(bundle.Players),
 		Windows:        len(windows),
 		SkippedWindows: skipped,
+		StoppedAtSec:   stoppedAt,
+		StopReason:     stopReason,
 		Stats: Stats{
 			FrameCount:   len(analysis.Frames),
 			OCRFailures:  sampler.failures,
@@ -575,7 +606,7 @@ type observingSource struct {
 // whose detection has not finished.
 func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.SourceFrame) error) error {
 	done := s.base
-	return s.inner.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
+	err := s.inner.Frames(ctx, func(frame vodanalyze.SourceFrame) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -587,12 +618,19 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 		}
 		done++
 		s.report.report(StageOCR, done, s.total)
+		if s.hud.gameEnded() {
+			return errGameEnd
+		}
 		if err := yield(frame); err != nil {
 			return err
 		}
 		s.report.report(StageDetect, done, s.total)
 		return nil
 	})
+	if errors.Is(err, errGameEnd) {
+		return nil
+	}
+	return err
 }
 
 // detectMisses counts the analyzed frames in which the tracker reported nobody.

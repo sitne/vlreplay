@@ -20,8 +20,7 @@
 // lowered to fit, and a failure leaves no partial output behind.
 //
 // The package only touches the network in EnsureTools, and only to install a
-// build whose SHA-256 matches a compiled-in pin. An empty pin fails closed: an
-// unverifiable tool is never downloaded.
+// build whose SHA-256 matches a compiled-in pin; an empty pin fails closed.
 package vod
 
 import (
@@ -40,12 +39,11 @@ import (
 // Limits and defaults for one extraction. They are constants so a caller
 // cannot spend a host's disk and a VOD host's bandwidth silently.
 const (
-	// MaxRangeSeconds caps one extraction window (75 minutes), enough to
-	// cover one VALORANT map with tech pauses and overtime.
+	// MaxRangeSeconds caps one extraction window (75 minutes): one map with
+	// tech pauses and overtime.
 	MaxRangeSeconds = 75 * 60
-	// MaxFrames caps the frames one extraction may produce (6000). A request
-	// above the budget is lowered to a whole rate rather than rejected,
-	// unless even MinFPS does not fit.
+	// MaxFrames caps the frames one extraction may produce (6000); a request
+	// above the budget is lowered to a whole rate unless MinFPS does not fit.
 	MaxFrames = 6000
 	// MaxOutputBytes caps the total size of the produced frames (2 GiB).
 	MaxOutputBytes int64 = 2 << 30
@@ -76,14 +74,13 @@ var (
 	// ErrToolNotFound reports that yt-dlp or ffmpeg was neither resolved by
 	// EnsureTools nor passed in.
 	ErrToolNotFound = errors.New("vod: external tool not found")
-	// ErrPinMissing reports that a tool has no compiled-in SHA-256 pin, so
-	// EnsureTools refuses to download it.
+	// ErrPinMissing reports that a tool has no compiled-in SHA-256 pin.
 	ErrPinMissing = errors.New("vod: tool SHA-256 pin is not configured")
 	// ErrChecksumMismatch reports that a downloaded or installed tool does not
 	// match its pinned hash.
 	ErrChecksumMismatch = errors.New("vod: SHA-256 mismatch")
-	// ErrNoFrames reports that ffmpeg exited successfully without producing a
-	// single frame (a range past the end of the VOD, for example).
+	// ErrNoFrames reports that ffmpeg produced no frame (a range past the end
+	// of the VOD, for example).
 	ErrNoFrames = errors.New("vod: no frames were produced")
 )
 
@@ -128,8 +125,15 @@ type Result struct {
 	// EffectiveFPS is the sampling rate the run actually used: FPS, lowered to
 	// a whole rate when the frame budget demanded it.
 	EffectiveFPS float64
-	// Warnings are recoverable notes: a lowered fps and a long download
-	// budget. The same notes reach ExtractOptions.Warn as the run starts.
+	// Encoder is the strategy that produced the frames, after any fallback.
+	Encoder Encoder
+	// ActualStartSec is where frame one sits on the VOD clock; a stream copy
+	// can only cut on a keyframe, so it can precede StartSec by up to a GOP.
+	ActualStartSec float64
+	// Elapsed is the wall time of the whole extraction, failed attempts included.
+	Elapsed time.Duration
+	// Warnings are recoverable notes: a lowered fps, a long download budget,
+	// an encoder fallback and a cut that landed early.
 	Warnings []string
 }
 
@@ -153,6 +157,9 @@ type ExtractOptions struct {
 	OutDir string
 	// Format selects JPEG (zero value) or PNG.
 	Format Format
+	// Encoder selects how the section is cut. Zero means VLREPLAY_VOD_ENCODER
+	// (auto when unset), which tries copy, nvenc, then cpu; a pin is tried alone.
+	Encoder Encoder
 	// Tools are the programs resolved by EnsureTools. ExtractFrames never
 	// guesses paths.
 	Tools Tools
@@ -161,21 +168,20 @@ type ExtractOptions struct {
 	// ToolStderr, when non-nil, receives the complete stderr of yt-dlp and
 	// ffmpeg, each introduced by a "--- <tool> stderr ---" header line. It is
 	// a diagnostics hook for callers that must show the child's own words when
-	// an extraction fails; the classified error still carries the tail it
-	// always did. Writes happen from the process-copy goroutines, so an
-	// implementation must be safe for concurrent use.
+	// an extraction fails. Writes happen from the process-copy goroutines, so
+	// an implementation must be safe for concurrent use.
 	ToolStderr io.Writer
-	// Warn, when non-nil, receives recoverable notes about the run before the
-	// tools start: a lowered fps and the long-extraction warning. It may be
-	// called more than once, on the goroutine that called ExtractFrames; a
-	// caller that keeps the notes must be safe for concurrent use.
+	// Warn, when non-nil, receives recoverable notes: a lowered fps and the
+	// long-extraction warning before the tools start, then each strategy
+	// fallback or rounded cut as it happens. It is called more than once, on
+	// the goroutine that called ExtractFrames; a caller that keeps the notes
+	// must be safe for concurrent use.
 	Warn func(string)
 
 	// Test seams. Production always uses execRunner and the default stage
 	// timeouts; tests drive the pipeline through a fake runner because CI has
 	// neither a VOD nor network access. downloadTimeout overrides the
-	// range-proportional budget downloadTimeoutFor computes from the download
-	// bytes and the keyframe re-encode, whichever is larger.
+	// range-proportional budget downloadTimeoutFor computes.
 	runner          runner
 	downloadTimeout time.Duration
 	convertTimeout  time.Duration
@@ -184,10 +190,8 @@ type ExtractOptions struct {
 // ExtractFrames downloads just the requested range with yt-dlp and samples it
 // into numbered frames with ffmpeg.
 //
-// On success the staging download is removed and the frames are left in
-// OutDir. On failure nothing is left behind: the staging directory and any
-// frames the run produced are removed, so a retry cannot mix with a partial
-// run.
+// On success the staging download is removed and the frames stay in OutDir. On
+// failure nothing is left behind, so a retry cannot mix with a partial run.
 func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -225,6 +229,10 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 	if opts.Tools.YTDLP == "" || opts.Tools.FFmpeg == "" {
 		return nil, fmt.Errorf("%w: resolve yt-dlp and ffmpeg with EnsureTools first (got yt-dlp=%q, ffmpeg=%q)",
 			ErrToolNotFound, opts.Tools.YTDLP, opts.Tools.FFmpeg)
+	}
+	encoder, err := resolveExtractionEncoder(opts.Encoder)
+	if err != nil {
+		return nil, err
 	}
 
 	// Say the slowdown while the operator is still waiting for the download
@@ -269,35 +277,32 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 	if run == nil {
 		run = execRunner{}
 	}
-	p := &pipeline{
+	base := pipeline{
 		run:             run,
 		tools:           opts.Tools,
 		progress:        opts.Progress,
 		toolStderr:      opts.ToolStderr,
+		warn:            opts.Warn,
 		outDir:          outDir,
 		tmpDir:          tmpDir,
 		start:           start,
 		end:             end,
 		fps:             fps,
 		format:          format,
+		actualStart:     start,
 		downloadTimeout: downloadTimeout,
 		convertTimeout:  stageTimeout(opts.convertTimeout, defaultConvertTimeout),
 	}
 
-	source, err := p.fetch(ctx, target)
+	result, err := runAttempts(ctx, base, target, encoder.attempts())
 	if err != nil {
 		return nil, err
 	}
-	files, total, err := p.convert(ctx, source)
-	if err != nil {
-		return nil, err
-	}
+	result.EffectiveFPS = fps
+	result.Warnings = append(warnings, result.Warnings...)
 
 	published = true
-	return &Result{
-		Dir: outDir, Files: files, Frames: len(files), Bytes: total,
-		EffectiveFPS: fps, Warnings: warnings,
-	}, nil
+	return result, nil
 }
 
 // validateVODURL accepts only http(s) YouTube/Twitch page URLs and returns the

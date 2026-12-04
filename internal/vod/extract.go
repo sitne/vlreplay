@@ -27,9 +27,9 @@ const (
 	maxDownloadTimeout = 150 * time.Minute
 
 	// longDownloadBudget is when an extraction is long enough to warn about
-	// before it starts: yt-dlp spends over an hour re-encoding the keyframes,
-	// and an operator who expected a short run must not mistake that for a
-	// hang.
+	// before it starts: a cpu cut spends over an hour re-encoding the
+	// keyframes, and an operator who expected a short run must not mistake
+	// that for a hang.
 	longDownloadBudget = 60 * time.Minute
 
 	// downloadBytesPerSecond is the measured yt-dlp throughput when a section
@@ -39,14 +39,11 @@ const (
 	// 1080p mp4 video plus m4a audio, about 4 Mbit/s.
 	sectionBytesPerSecond = 500 * 1000
 
-	// reencodeBudgetFactor and reencodeBudgetOverhead model the extra step
-	// --force-keyframes-at-cuts adds: yt-dlp re-encodes the whole section with
-	// libx264 so the cut lands on a keyframe. The measured progress is about
-	// 1.3 media seconds per wall second (0.77 wall seconds per media second);
-	// 1.6 is about twice that inverse, and the minute covers the handshake, the
-	// merge and the keyframe seek. A 20-minute section needs ~923s at the
-	// measured speed; the old byte-only model gave it 666.7s, which is why
-	// every long run died.
+	// reencodeBudgetFactor and reencodeBudgetOverhead model the extra step a
+	// cpu cut takes: yt-dlp re-encodes the whole section with libx264 so the
+	// cut lands on a keyframe. The measured progress is about 1.3 media seconds
+	// per wall second, so 1.6 is about twice the inverse and the minute covers
+	// the handshake, the merge and the keyframe seek.
 	reencodeBudgetFactor   = 1.6
 	reencodeBudgetOverhead = 60 * time.Second
 
@@ -57,8 +54,8 @@ const (
 	maxChildTail = 8 << 10
 
 	// downloadFormat prefers an mp4 video at most 1080p with mp4 audio, then
-	// any stream at most 1080p. The merged output is forced to mp4 so ffmpeg
-	// needs no extra demuxer.
+	// any stream at most 1080p; the merged output is mp4 so ffmpeg needs no
+	// extra demuxer.
 	downloadFormat = "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best[height<=1080]"
 
 	// sourceStem names the downloaded section inside the staging directory.
@@ -105,10 +102,11 @@ func DownloadBudgetWarning(startSec, endSec float64) string {
 	return longDownloadWarning(endSec-startSec, budget)
 }
 
-// longDownloadWarning formats the note for a budget over longDownloadBudget.
+// longDownloadWarning formats the note for a budget over longDownloadBudget. The
+// budget is the worst case, so the note names the slow branch.
 func longDownloadWarning(seconds float64, budget time.Duration) string {
 	return fmt.Sprintf(
-		"this %.0f-minute extraction is budgeted for up to %s of yt-dlp work; the keyframe re-encode is slow, so expect a long run",
+		"this %.0f-minute extraction is budgeted for up to %s of yt-dlp work; a cpu cut re-encodes the section, so expect a long run if the fast cuts are unavailable",
 		seconds/60, formatDownloadBudget(budget))
 }
 
@@ -125,20 +123,24 @@ func formatDownloadBudget(d time.Duration) string {
 // downloadPercentRe matches yt-dlp's --newline progress lines.
 var downloadPercentRe = regexp.MustCompile(`^\[download\]\s+(\d+(?:\.\d+)?)%`)
 
-// pipeline carries one extraction through its two stages.
+// pipeline carries one extraction through its two stages. Each attempt of an
+// auto run gets its own value, so a failed strategy cannot leak into the next.
 type pipeline struct {
 	run        runner
 	tools      Tools
 	progress   ProgressFunc
 	toolStderr io.Writer
+	warn       func(string)
 
-	outDir string
-	tmpDir string
-	start  float64
-	end    float64
-	fps    float64
-	format Format
-
+	outDir          string
+	tmpDir          string
+	start           float64
+	end             float64
+	fps             float64
+	format          Format
+	encoder         Encoder
+	actualStart     float64
+	warnings        []string
 	downloadTimeout time.Duration
 	convertTimeout  time.Duration
 }
@@ -208,12 +210,8 @@ func (p *pipeline) downloadArgs(target string) []string {
 		"-f", downloadFormat,
 		"--merge-output-format", "mp4",
 		"--download-sections", fmt.Sprintf("*%s-%s", formatSeconds(p.start), formatSeconds(p.end)),
-		// Without this yt-dlp cuts at the previous keyframe and the whole
-		// sampling window shifts by up to a GOP, so the range the operator
-		// asked for is not the range that is sampled. The price is a libx264
-		// re-encode of the section, which downloadTimeoutFor budgets for.
-		"--force-keyframes-at-cuts",
 	}
+	args = append(args, p.encoder.cutArgs()...)
 	// Let yt-dlp's own cut/merge use the same ffmpeg this pipeline resolves
 	// when that binary lives in a directory (a plain PATH name has none).
 	if dir := filepath.Dir(p.tools.FFmpeg); dir != "" && dir != "." {
@@ -236,7 +234,7 @@ func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64,
 	tail := newTailBuffer(maxChildTail)
 	reader, writer := io.Pipe()
 	scanned := make(chan struct{})
-	duration := p.end - p.start
+	duration := p.end - p.sampleStart()
 	go func() {
 		defer close(scanned)
 		scanLines(reader, func(line string) {
@@ -267,9 +265,11 @@ func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64,
 		return nil, 0, fmt.Errorf("%w: %.0f–%.0fs produced no frames%s", ErrNoFrames, p.start, p.end, tailSuffix(tail.String()))
 	}
 	// The pre-check above bounds the request; these bound what ffmpeg actually
-	// wrote (a filter or an ffmpeg version can still overshoot by a frame).
-	if len(files) > MaxFrames {
-		return nil, 0, fmt.Errorf("%w: ffmpeg wrote %d frames (limit %d)", ErrTooManyFrames, len(files), MaxFrames)
+	// wrote (a filter or an ffmpeg version can still overshoot by a frame). A
+	// copy is allowed the frames its pre-roll spans: the strategy cannot fail
+	// a budget it was never asked to respect.
+	if limit := MaxFrames + p.preRollFrames(); len(files) > limit {
+		return nil, 0, fmt.Errorf("%w: ffmpeg wrote %d frames (limit %d)", ErrTooManyFrames, len(files), limit)
 	}
 	if total > MaxOutputBytes {
 		return nil, 0, fmt.Errorf("%w: frames total %d bytes (limit %d)", ErrOutputTooLarge, total, MaxOutputBytes)
@@ -280,10 +280,12 @@ func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64,
 
 // convertArgs builds the ffmpeg command.
 //
-// The download is already trimmed to the section, so the sample clock starts at
-// zero. -ss 0 keeps that explicit and is the knob to change if a future yt-dlp
-// cut needs an offset; -t (not -to) bounds the output duration, whose semantics
-// do not depend on the ffmpeg version or on how -ss was applied.
+// The downloaded section starts at the file's first frame, which for a stream
+// copy is the keyframe before the requested start. The sampler therefore reads
+// the whole file: the extra leading frames sit on the VOD clock below the
+// requested start, and the caller's frame clock (see Result.ActualStartSec)
+// says where frame one really is. -t (not -to) bounds the output duration, whose
+// semantics do not depend on how the file was cut.
 //
 // -frames:v MaxFrames+1 is a hard ceiling: ffmpeg stops one frame past the
 // budget, so a runaway filter cannot fill the disk before the post-check.
@@ -294,12 +296,12 @@ func (p *pipeline) convertArgs(source string) []string {
 		"-loglevel", "error",
 		"-y",
 		"-ss", "0",
-		"-t", formatSeconds(p.end - p.start),
+		"-t", formatSeconds(p.sampleSpan()),
 		"-i", source,
 		"-an",
 		"-vf", "fps=" + formatFPS(p.fps),
 		"-start_number", "1",
-		"-frames:v", strconv.Itoa(MaxFrames + 1),
+		"-frames:v", strconv.Itoa(MaxFrames + 1 + p.preRollFrames()),
 		"-progress", "pipe:1",
 		"-nostats",
 	}

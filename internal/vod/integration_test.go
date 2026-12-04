@@ -49,12 +49,17 @@ func TestExtractFramesRealVOD(t *testing.T) {
 		FPS:      1,
 		OutDir:   t.TempDir(),
 		Tools:    tools,
+		Warn:     func(message string) { t.Logf("warning: %s", message) },
 		Progress: func(stage Stage, fraction float64) {
 			t.Logf("%s %.0f%%", stage, fraction*100)
 		},
 	})
 	if err != nil {
 		t.Fatalf("ExtractFrames(%s): %v", target, err)
+	}
+	t.Logf("encoder=%s actual-start=%.3fs elapsed=%s", res.Encoder, res.ActualStartSec, res.Elapsed)
+	if res.Encoder != EncoderCopy && res.Encoder != EncoderNVENC && res.Encoder != EncoderCPU {
+		t.Errorf("result encoder = %q, want a strategy auto can land on", res.Encoder)
 	}
 	if res.Frames < 1 || len(res.Files) != res.Frames {
 		t.Fatalf("expected frames, got %+v", res)

@@ -30,7 +30,6 @@ Read this before writing anything.
   backticks, image path/duplicate rules, and (when a replay is given) agents
   that did not play in that replay. Structural map/DEF/ATK/image-presence and
   per-round skill-ownership checks are not implemented — see
-  `references/parity-gaps.md`.
 - **Export is confined.** Images are read and outputs written only inside the
   scouting root (`<DataDir>/scouting`). Absolute paths, `..`, non-image
   extensions, symlink escapes and oversized files are rejected. MCP clients
@@ -259,4 +258,3 @@ Example (valid):
 - If registering in opencode v2: `opencode debug config` shows the server under
   `mcp.servers`.
 
-See `references/parity-gaps.md` for what is deliberately not ported yet.

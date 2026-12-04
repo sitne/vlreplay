@@ -56,4 +56,4 @@ changes.
 - `scouting_render` output is a schematic position plot, not a map render.
   Do not write "2D マップ画像" as if artwork were generated.
 - The linter is a focused subset; passing it does not prove full structural or
-  per-round skill-ownership correctness. See `parity-gaps.md`.
+  per-round skill-ownership correctness.

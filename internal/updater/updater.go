@@ -80,21 +80,27 @@ var startInstaller = func(path string) error {
 // dialog. It is deliberately never paired with /SILENT or /VERYSILENT: those
 // hide the Retry/Ignore/Cancel prompt, turning a visible failure into a silent
 // one.
-const setupCloseApplicationsFlag = "/CLOSEAPPLICATIONS"
+const (
+	setupVerySilentFlag        = "/VERYSILENT"
+	setupSuppressMsgBoxesFlag  = "/SUPPRESSMSGBOXES"
+	setupNoRestartFlag         = "/NORESTART"
+	setupSkipPromptFlag        = "/SP-"
+	setupCloseApplicationsFlag = "/CLOSEAPPLICATIONS"
+	setupRelaunchFlag          = "/RELAUNCH=1"
+	setupLogFlag               = "/LOG"
+)
 
-// setupLogFlag turns on the setup's log. The bare form is deliberate: it writes
-// a dated "Setup Log YYYY-MM-DD #NN.txt" directly into the user's %TEMP%
-// directory, so no path (which would contain a space on any account whose
-// profile name does) goes on the command line. The fixed-path form (/LOG=...)
-// also aborts Setup when the file cannot be created, which would turn a
-// diagnosability aid into a failed update.
-const setupLogFlag = "/LOG"
-
-// installerCommand builds the setup process. The environment is scrubbed of
-// every GitHub token variable so the downloaded installer and its children
-// cannot read the updater's credentials.
 func installerCommand(path string) *exec.Cmd {
-	cmd := exec.Command(path, setupCloseApplicationsFlag, setupLogFlag)
+	cmd := exec.Command(
+		path,
+		setupVerySilentFlag,
+		setupSuppressMsgBoxesFlag,
+		setupNoRestartFlag,
+		setupSkipPromptFlag,
+		setupCloseApplicationsFlag,
+		setupRelaunchFlag,
+		setupLogFlag,
+	)
 	cmd.Env = scrubTokenEnv(os.Environ())
 	procutil.HideWindow(cmd)
 	return cmd

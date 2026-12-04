@@ -50,7 +50,7 @@ func (a *App) libraryView(c *ui.Context) {
 				label := a.updateButtonLabel()
 				if ui.PrimaryButton(c.Key("app-update"), label).
 					Disabled(a.update.downloading).
-					Tooltip("最新版のインストーラーをダウンロードして起動").Clicked() {
+					Tooltip("最新版をダウンロードして自動で再起動・更新").Clicked() {
 					a.installAppUpdate()
 					c.Invalidate()
 				}

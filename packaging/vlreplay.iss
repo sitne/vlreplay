@@ -92,6 +92,7 @@ Root: HKA; Subkey: "Software\Classes\vlreplay.VRFFile\shell\open\command"; Value
 ; silent install alone.
 [Run]
 Filename: "{app}\vlreplay.exe"; Description: "{cm:LaunchProgram,vlreplay}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\vlreplay.exe"; Flags: nowait runasoriginaluser; Check: ShouldRelaunchAfterSilentUpdate
 
 [Code]
 const
@@ -191,6 +192,11 @@ begin
     if (Previous <> '') and (Previous <> VrfProgID) then
       VrfWrite(RootIsHKLM, Previous);
   VrfCleanupBackup;
+end;
+
+function ShouldRelaunchAfterSilentUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

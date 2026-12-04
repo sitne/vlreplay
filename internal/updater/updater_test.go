@@ -571,22 +571,24 @@ func TestInstallerCommandClosesRunningApp(t *testing.T) {
 	if len(cmd.Args) == 0 {
 		t.Fatal("installerCommand built no command line")
 	}
-	hasClose, hasLog := false, false
+	want := map[string]bool{
+		setupVerySilentFlag:        false,
+		setupSuppressMsgBoxesFlag:  false,
+		setupNoRestartFlag:         false,
+		setupSkipPromptFlag:        false,
+		setupCloseApplicationsFlag: false,
+		setupRelaunchFlag:          false,
+		setupLogFlag:               false,
+	}
 	for _, arg := range cmd.Args[1:] {
-		switch {
-		case arg == setupCloseApplicationsFlag:
-			hasClose = true
-		case arg == setupLogFlag:
-			hasLog = true
-		case strings.EqualFold(arg, "/SILENT"), strings.EqualFold(arg, "/VERYSILENT"), strings.EqualFold(arg, "/SUPPRESSMSGBOXES"):
-			t.Fatalf("installer is launched silently (%q): a failed close would be invisible", arg)
+		if _, ok := want[arg]; ok {
+			want[arg] = true
 		}
 	}
-	if !hasClose {
-		t.Fatalf("installer args %q do not ask for %s", cmd.Args[1:], setupCloseApplicationsFlag)
-	}
-	if !hasLog {
-		t.Fatalf("installer args %q do not ask for %s", cmd.Args[1:], setupLogFlag)
+	for flag, seen := range want {
+		if !seen {
+			t.Fatalf("installer args %q missing %s", cmd.Args[1:], flag)
+		}
 	}
 }
 

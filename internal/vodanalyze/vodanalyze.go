@@ -2,9 +2,8 @@
 // player positions.
 //
 // The package is the first step of the VOD pipeline: it extracts frames with
-// internal/vod, aligns the minimap once with internal/minimap, detects player
-// markers with a minimap.Detector, and keeps a short track ID per agent. It
-// deliberately stops before HUD OCR, round segmentation, and ReplayDocument
+// internal/vod, aligns the minimap, and tracks a short ID per detected agent.
+// It deliberately stops before HUD OCR, round segmentation, and ReplayDocument
 // conversion.
 //
 // The two expensive/networked pieces are interfaces:
@@ -15,14 +14,13 @@
 //   - minimap.Detector finds markers in one frame. The default is
 //     minimap.ClassicalDetector, built from the caller's assets.
 //
-// Alignment happens once, on the first frame that aligns. A broadcast keeps the
+// Alignment happens once, on the first frame that aligns: a broadcast keeps the
 // minimap slot fixed, and minimap.ClassicalDetector is built for one Transform,
-// so re-aligning every frame would produce ROIs that disagree with the
-// detector's precomputed ring and map mask. Leading frames whose alignment
-// fails or scores below Options.MinAlignScore are skipped instead of failing the
-// analysis: the start of a VLR.gg clip is the broadcast's fly-through and has no
-// HUD yet. The adopted transform is recorded on the Analysis so later stages can
-// reproduce the pixel-to-map conversion.
+// so re-aligning would produce ROIs that disagree with its ring and map mask.
+// Leading frames whose alignment fails or scores below Options.MinAlignScore are
+// skipped instead of failing the analysis: a VLR.gg clip starts on the
+// broadcast's fly-through with no HUD. The adopted transform is recorded on the
+// Analysis so later stages can reproduce the pixel-to-map conversion.
 package vodanalyze
 
 import (
@@ -176,6 +174,9 @@ type Analysis struct {
 	// Warnings reports recoverable analysis anomalies: roster observations the
 	// bound could not place, and impossible agent labels it had to reassign.
 	Warnings []string `json:"warnings,omitempty"`
+	// Profiles is the per-template score evidence the label repair needs when
+	// a caller merges analyses. It is not part of the document.
+	Profiles AgentProfiles `json:"-"`
 }
 
 // RosterStats is the roster bound's report: how many track IDs the analysis
@@ -468,6 +469,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	backfillAgentLabels(analysis.Frames)
 	var rosterStats RosterStats
 	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+	analysis.Profiles = AgentProfiles(tracker.profiles)
 	rebalanceWarnings, _ := rebalanceAgentLabels(analysis.Frames, tracker.profiles)
 	analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
 	if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {

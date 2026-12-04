@@ -66,17 +66,18 @@ type windowTrackCluster struct {
 	members    []windowTrackID
 }
 
-// unifyWindowTracks renames merged window frames to one track ID per player.
-// merged must hold the parts concatenated in order by mergeWindowAnalyses; the
-// caller passes parts separately because the window a frame came from is not
+// unifyWindowTracks renames merged window frames to one track ID per player and
+// returns the rename so a caller can carry per-track evidence across it. merged
+// must hold the parts concatenated in order by mergeWindowAnalyses; the caller
+// passes parts separately because the window a frame came from is not
 // recoverable from the merged timeline alone.
-func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rangeStart float64) {
+func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rangeStart float64) map[windowTrackID]string {
 	if merged == nil || len(parts) < 2 {
-		return
+		return nil
 	}
 	tracks := collectWindowTracks(parts, rangeStart)
 	if len(tracks) == 0 {
-		return
+		return nil
 	}
 	clusters := clusterWindowTracks(tracks, windowTrackGate(parts))
 	remap := windowTrackRepresentatives(clusters)
@@ -85,7 +86,7 @@ func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rang
 	for _, part := range parts {
 		for range part.analysis.Frames {
 			if frameIndex >= len(merged.Frames) {
-				return
+				return remap
 			}
 			agents := merged.Frames[frameIndex].Agents
 			if len(agents) > 0 {
@@ -101,6 +102,7 @@ func unifyWindowTracks(parts []windowAnalysis, merged *vodanalyze.Analysis, rang
 			frameIndex++
 		}
 	}
+	return remap
 }
 
 // collectWindowTracks folds every window's frames back into one summary per
@@ -289,23 +291,4 @@ func windowTrackGate(parts []windowAnalysis) float64 {
 		}
 	}
 	return vodanalyze.TrackGate(fps)
-}
-
-// applyMergedRoster bounds the merged windows once. A per-window bound keeps ten
-// representatives in every window, and a player whose representative differs
-// between windows is handed to vodreplay as two players, which is what overflowed
-// the ten-slot bundle.
-func applyMergedRoster(analysis *vodanalyze.Analysis, deferRoster bool) {
-	if !deferRoster || analysis == nil || len(analysis.Frames) == 0 {
-		return
-	}
-	frames, stats := vodanalyze.TrimRoster(analysis.Frames, vodanalyze.DefaultMaxRoster, analysis.FPS)
-	analysis.Frames = frames
-	if stats.RemappedObservations == 0 && stats.DroppedObservations == 0 {
-		return
-	}
-	analysis.RosterStats = &stats
-	analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
-		"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept same-role player; dropped %d observations with no kept player within the remap gate",
-		stats.KeptPlayers, stats.TrackIDs, stats.RemappedObservations, stats.DroppedObservations))
 }

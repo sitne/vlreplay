@@ -251,12 +251,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Defer the roster bound to one pass over every window, not one per window.
-	deferRoster := len(windows) > 1
-	windowMaxRoster := vodanalyze.DefaultMaxRoster
-	if deferRoster {
-		windowMaxRoster = -1
-	}
 	provider, cleanup, err := cfg.openFrameProvider(ctx)
 	if err != nil {
 		return nil, err
@@ -304,7 +298,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			maxWindowFPS = fps
 		}
 		base := estimateFrameTotal(cfg.startSec, window.startSec, effectiveFPS)
-		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps, windowMaxRoster)
+		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps)
 		release()
 		if analyzeErr != nil {
 			if errors.Is(analyzeErr, vodanalyze.ErrAlignment) {
@@ -375,7 +369,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, fmt.Errorf("%w: %d HUD observations over %d frames", ErrNoRounds, len(sampler.observations), len(analysis.Frames))
 	}
 	cfg.progress.report(StageRounds, 1, 1)
-	applyMergedRoster(analysis, deferRoster)
+	finalizeMergedRoster(analysis, len(parts) > 1)
 
 	cfg.progress.report(StageWrite, 0, 1)
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{

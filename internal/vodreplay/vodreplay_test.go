@@ -696,7 +696,9 @@ func TestBuildBreaksAnAgentVoteTieByScore(t *testing.T) {
 
 // TestBuildWarnsOnDuplicateAgentNames pins the duplicate contract: two players on
 // the same side carrying one agent label is a detector error, not a build error.
-// The bundle is still written and loadable, and the anomaly is reported.
+// The bundle is still written and loadable, the anomaly is reported, and the
+// duplicates are marked in their display names instead of being silently
+// presented as different agents.
 func TestBuildWarnsOnDuplicateAgentNames(t *testing.T) {
 	dir := t.TempDir()
 	mapAsset := testMapAsset(t)
@@ -726,10 +728,29 @@ func TestBuildWarnsOnDuplicateAgentNames(t *testing.T) {
 	if !hasWarning(bundle.Warnings, `3 defender players labelled "chamber"`) {
 		t.Errorf("Build warnings = %v, want the duplicate-agent warning", bundle.Warnings)
 	}
+	if !hasWarning(bundle.Warnings, `"chamber (2)", "chamber (3)"`) {
+		t.Errorf("Build warnings = %v, want the ambiguity display names", bundle.Warnings)
+	}
+	// The duplicates stay separate players and are not renamed to another
+	// agent: only the display name carries the ambiguity.
+	wantNames := []string{"chamber", "chamber (2)", "chamber (3)"}
+	for i, want := range wantNames {
+		if got := bundle.Players[i].AgentName; got != want {
+			t.Errorf("player %d agentName = %q, want %q", i, got, want)
+		}
+		if got := bundle.Players[i].DeveloperName; got != "chamber" {
+			t.Errorf("player %d developerName = %q, want the canonical chamber", i, got)
+		}
+	}
 	// The warning does not make the bundle unreadable.
 	loaded, _ := loadBundle(t, dir, testMetadata())
 	if len(loaded.Players) != 3 {
 		t.Fatalf("loaded players = %d, want 3", len(loaded.Players))
+	}
+	for i, want := range wantNames {
+		if got := loaded.Players[i].AgentName; got != want {
+			t.Errorf("loaded player %d agentName = %q, want %q", i, got, want)
+		}
 	}
 }
 
@@ -759,5 +780,12 @@ func TestBuildAllowsTheSameAgentOnBothSides(t *testing.T) {
 	}
 	if hasWarning(bundle.Warnings, "players labelled") {
 		t.Errorf("Build warned about the same agent on both sides: %v", bundle.Warnings)
+	}
+	// The same agent on opposite sides is legitimate and does not get the
+	// ambiguity suffix: the display names stay plain.
+	for i := range bundle.Players {
+		if got := bundle.Players[i].AgentName; got != "chamber" {
+			t.Errorf("player %d agentName = %q, want the plain chamber", i, got)
+		}
 	}
 }

@@ -15,6 +15,12 @@ package vodanalyze
 // agent are the same player. Two tracks whose frame spans overlap cannot be one
 // player and stay separate, and a track without an agent name carries no
 // identity at all, so it is never merged.
+//
+// Merging is not enough on its own: a noisy analysis can produce more players
+// than the ten a bundle holds, and deleting the extras removes real positions
+// from the frames. The trim therefore remaps those observations onto the nearest
+// kept player of the same role when the player was close in space and time, and
+// reports what could not be placed in RosterStats.
 
 import (
 	"math"
@@ -46,6 +52,11 @@ type rosterTrack struct {
 	first  int
 	last   int
 	order  int
+	// roleVotes and agentVotes are the labels the tracker reported for the ID
+	// over its lifetime. The roster uses the majority, not the first frame,
+	// because the tracker's identity vote can correct a misread first label.
+	roleVotes  map[string]int
+	agentVotes map[string]int
 }
 
 // rosterPlayer is one player after the merge: a cluster of track IDs that the
@@ -61,21 +72,27 @@ type rosterPlayer struct {
 	members []string
 }
 
-// trimRoster merges the track IDs that can only be the same player and keeps the
-// most-evidenced attack and defense players. IDs that are not kept are removed
-// from every frame; kept IDs are renamed to their merged player's representative
-// ID, so the analysis never hands vodreplay two slots for one player.
+// trimRoster merges the track IDs that can only be the same player, keeps the
+// most-evidenced attack and defense players, and remaps the observations of the
+// players that are not kept onto the nearest kept player of the same role.
+//
+// The remap is what keeps a label-confused marker in the analysis: an ID that
+// the tracker split or the detector only sometimes named still carries real
+// positions, and dropping them wholesale is how a ten-player round shrank to
+// five positions per frame. An observation is remapped only when the kept
+// player was seen close enough in space and time; everything else is dropped
+// and counted in the returned RosterStats.
 //
 // Evidence is the number of frames a player was observed, then its summed
 // score, then creation order, so the selection is deterministic and favours
 // players that are actually active instead of ones that flashed once.
-func trimRoster(frames []Frame, maxRoster int, fps float64) []Frame {
+func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStats) {
 	if maxRoster <= 0 || len(frames) == 0 {
-		return frames
+		return frames, RosterStats{}
 	}
 	tracks := collectRosterTracks(frames)
 	if len(tracks) == 0 {
-		return frames
+		return frames, RosterStats{}
 	}
 	players := mergeRosterTracks(tracks, rosterMergeGapFrames(fps))
 	kept := selectRosterPlayers(players, maxRoster)
@@ -87,20 +104,13 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) []Frame {
 			playerOf[id] = player
 		}
 	}
-	rename := len(playerOf) != len(tracks)
-	if !rename {
-		for _, tr := range tracks {
-			if playerOf[tr.id].rep != tr.id {
-				rename = true
-				break
-			}
-		}
-	}
-	if !rename {
-		return frames
-	}
+	droppedIDs := len(tracks) - len(playerOf)
 
+	// First pass: keep the selected players' observations, rename merged IDs to
+	// their representative, and record where each kept player was seen so the
+	// remap pass can find it in time as well as space.
 	out := make([]Frame, len(frames))
+	history := make(map[string][]rosterPoint, len(kept))
 	for i, frame := range frames {
 		agents := make([]TrackedAgent, 0, len(frame.Agents))
 		emitted := make(map[string]bool, len(frame.Agents))
@@ -115,10 +125,149 @@ func trimRoster(frames []Frame, maxRoster int, fps float64) []Frame {
 			emitted[player.rep] = true
 			agent.ID = player.rep
 			agents = append(agents, agent)
+			history[player.rep] = append(history[player.rep], rosterPoint{
+				frame: i, x: agent.X, y: agent.Y, agent: agent.Agent,
+			})
 		}
 		out[i] = Frame{TMs: frame.TMs, Agents: agents}
 	}
-	return out
+	if droppedIDs == 0 {
+		return out, RosterStats{}
+	}
+
+	// Second pass: attribute an unselected ID's observations to the nearest
+	// kept same-role player, inside the tracker's gate in space and the merge
+	// window in time. Only observations with no such player are dropped.
+	gate := rosterRemapGate(fps)
+	gap := rosterMergeGapFrames(fps)
+	stats := RosterStats{TrackIDs: len(tracks), KeptPlayers: len(kept)}
+	for i, frame := range frames {
+		emitted := make(map[string]int, len(out[i].Agents))
+		for idx, agent := range out[i].Agents {
+			emitted[agent.ID] = idx
+		}
+		for _, agent := range frame.Agents {
+			if _, keep := playerOf[strings.TrimSpace(agent.ID)]; keep {
+				continue
+			}
+			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate, gap)
+			if !ok {
+				stats.DroppedObservations++
+				continue
+			}
+			stats.RemappedObservations++
+			if idx, seen := emitted[player.rep]; seen {
+				// The player already has a position this frame: keep the more
+				// confident detection instead of emitting the ID twice.
+				if agent.Score > out[i].Agents[idx].Score {
+					out[i].Agents[idx].X = agent.X
+					out[i].Agents[idx].Y = agent.Y
+					out[i].Agents[idx].Score = agent.Score
+				}
+				continue
+			}
+			out[i].Agents = append(out[i].Agents, TrackedAgent{
+				ID:    player.rep,
+				Agent: point.agent,
+				Role:  player.role,
+				X:     agent.X,
+				Y:     agent.Y,
+				Score: agent.Score,
+			})
+			emitted[player.rep] = len(out[i].Agents) - 1
+		}
+	}
+	return out, stats
+}
+
+// rosterPoint is one kept player's observed position in one frame. It is the
+// reference the remap pass compares an unselected observation against, so the
+// attribution can survive a frame in which the kept player was not detected.
+type rosterPoint struct {
+	frame int
+	x, y  float64
+	agent string
+}
+
+// rosterRemapGate returns the spatial attribution radius in normalised minimap
+// coordinates. It mirrors the tracker's gate: the default fraction at the 2 fps
+// reference rate, widened by 2/fps when the analysis samples less often.
+func rosterRemapGate(fps float64) float64 {
+	return DefaultMaxDistanceFraction * (gateReferenceFPS / normalizeFPS(fps))
+}
+
+// nearestRosterPlayer finds the kept player of the observation's role with a
+// position close enough in space and time. Ties go to the spatially nearest
+// player, then the nearest in time, then the earlier-created player, so the
+// result never depends on map iteration order.
+func nearestRosterPlayer(
+	kept []*rosterPlayer,
+	history map[string][]rosterPoint,
+	frame int,
+	agent TrackedAgent,
+	gate float64,
+	gap int,
+) (*rosterPlayer, rosterPoint, bool) {
+	var (
+		best      *rosterPlayer
+		bestPoint rosterPoint
+		bestDist  = math.Inf(1)
+		bestGap   = gap + 1
+	)
+	for _, player := range kept {
+		if player.role != agent.Role {
+			continue
+		}
+		point, ok := nearestRosterPoint(history[player.rep], frame, gap)
+		if !ok {
+			continue
+		}
+		dist := math.Hypot(agent.X-point.x, agent.Y-point.y)
+		if dist > gate {
+			continue
+		}
+		at := absInt(point.frame - frame)
+		switch {
+		case best == nil:
+		case dist < bestDist:
+		case dist == bestDist && at < bestGap:
+		case dist == bestDist && at == bestGap && player.order < best.order:
+		default:
+			continue
+		}
+		best, bestPoint, bestDist, bestGap = player, point, dist, at
+	}
+	return best, bestPoint, best != nil
+}
+
+// nearestRosterPoint returns the recorded position nearest in time to frame,
+// when it is no more than gap frames away.
+func nearestRosterPoint(points []rosterPoint, frame, gap int) (rosterPoint, bool) {
+	i := sort.Search(len(points), func(i int) bool { return points[i].frame >= frame })
+	best := -1
+	for _, idx := range [...]int{i - 1, i} {
+		if idx < 0 || idx >= len(points) {
+			continue
+		}
+		if absInt(points[idx].frame-frame) > gap {
+			continue
+		}
+		if best < 0 || absInt(points[idx].frame-frame) < absInt(points[best].frame-frame) {
+			best = idx
+		}
+	}
+	if best < 0 {
+		return rosterPoint{}, false
+	}
+	return points[best], true
+}
+
+// absInt is the absolute value of an int.
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // rosterMergeGapFrames converts rosterMergeGapSeconds into frames. The merge
@@ -146,14 +295,22 @@ func collectRosterTracks(frames []Frame) []*rosterTrack {
 			tr, ok := byID[id]
 			if !ok {
 				tr = &rosterTrack{
-					id:    id,
-					role:  agent.Role,
-					agent: agent.Agent,
-					first: fi,
-					order: len(tracks),
+					id:         id,
+					first:      fi,
+					order:      len(tracks),
+					roleVotes:  make(map[string]int, 2),
+					agentVotes: make(map[string]int, 2),
 				}
 				byID[id] = tr
 				tracks = append(tracks, tr)
+			}
+			if agent.Role != "" {
+				tr.roleVotes[agent.Role]++
+				tr.role = majorityLabel(tr.roleVotes, tr.role)
+			}
+			if slug := strings.TrimSpace(agent.Agent); slug != "" {
+				tr.agentVotes[slug]++
+				tr.agent = majorityLabel(tr.agentVotes, tr.agent)
 			}
 			tr.frames++
 			tr.score += agent.Score

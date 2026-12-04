@@ -170,6 +170,30 @@ type Analysis struct {
 	// Transform is the minimap slot the pixels were mapped with.
 	Transform Transform `json:"transform"`
 	Frames    []Frame   `json:"frames"`
+	// RosterStats reports what the roster bound did, when it changed the
+	// frames. It is nil when the bound kept every observed player in place.
+	RosterStats *RosterStats `json:"rosterStats,omitempty"`
+	// Warnings reports recoverable analysis anomalies. The only current source
+	// is the roster bound dropping observations it could not attribute to a
+	// kept player.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// RosterStats is the roster bound's report: how many track IDs the analysis
+// produced, how many players the bound kept, and what happened to the
+// observations of the IDs that were not kept.
+type RosterStats struct {
+	// TrackIDs is the number of distinct track IDs before the bound.
+	TrackIDs int `json:"trackIds"`
+	// KeptPlayers is the number of players the bound kept.
+	KeptPlayers int `json:"keptPlayers"`
+	// RemappedObservations counts observations of unselected IDs that were
+	// attributed to the nearest kept same-role player.
+	RemappedObservations int `json:"remappedObservations"`
+	// DroppedObservations counts observations left with no kept same-role
+	// player close enough in space and time: these are the detections the
+	// bound removed.
+	DroppedObservations int `json:"droppedObservations"`
 }
 
 // SourceFrame is one decoded frame supplied by a FrameSource.
@@ -279,10 +303,12 @@ type Options struct {
 	Tracking TrackingOptions
 	// MaxRoster bounds the active roster in the Analysis: the most-evidenced
 	// attack players and defense players are kept, at most half the bound each
-	// (an odd bound gives the extra slot to attack), and the rest are dropped
-	// from every frame. IDs that can only be the same player are merged first:
-	// same role and agent, non-overlapping in time, with at most a short gap
-	// between them. Zero selects DefaultMaxRoster (10). A negative value
+	// (an odd bound gives the extra slot to attack). IDs that can only be the
+	// same player are merged first: same role and agent, non-overlapping in
+	// time, with at most a short gap between them. The observations of players
+	// outside the bound are remapped onto the nearest kept player of the same
+	// role when it was close in space and time, and RosterStats reports what
+	// could not be placed. Zero selects DefaultMaxRoster (10). A negative value
 	// disables the bound, which is useful for debugging but lets a noisy
 	// detector overflow vodreplay's roster.
 	MaxRoster int
@@ -302,14 +328,18 @@ type Options struct {
 // reaches DefaultAcceptAlignScore starts the analysis, and otherwise the
 // best-scoring frame of the window is adopted. Only a window in which no frame
 // aligns is an error: the analysis does not silently emit empty frames. Tracks
-// are matched to the previous frames by nearest neighbour within the same
-// Agent+Role, with the gate proportional to transform.Size and to the frame
-// interval (2/Options.FPS). A candidate that misses the gate but still has a
-// live same-agent track within twice the gate keeps that track instead of
-// issuing a new ID, so a sparse sample cannot split one player.
-// The returned frames are merged and trimmed to the most-evidenced attack and
-// defense players (Options.MaxRoster) so a long analysis cannot grow an
-// unbounded roster and one player cannot occupy two bundle slots.
+// are matched to the previous frames by proximity: the distance gate is the only
+// hard condition, and agent or role disagreements only add a penalty, so a
+// marker that one template misreads or whose ring is read as the other team
+// continues its track instead of starting a new ID. A track's agent and role are
+// the majority of the labels it was observed with, so a single misread frame
+// cannot rename a player. Tracks are then merged into players: non-overlapping
+// tracks with the same role and agent are one player, and observations of
+// players that do not fit the ten-player roster are remapped onto the nearest
+// kept player of the same role instead of being dropped wholesale.
+// The returned frames are trimmed to the most-evidenced attack and defense
+// players (Options.MaxRoster) so a long analysis cannot grow an unbounded roster
+// and one player cannot occupy two bundle slots.
 // When ctx is cancelled the error wraps ctx.Err().
 func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if err := ctx.Err(); err != nil {
@@ -431,7 +461,15 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if len(analysis.Frames) == 0 {
 		return nil, ErrNoFrames
 	}
-	analysis.Frames = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+	var rosterStats RosterStats
+	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+	if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
+		analysis.RosterStats = &rosterStats
+		analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
+			"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept same-role player; dropped %d observations with no kept player within the remap gate",
+			rosterStats.KeptPlayers, rosterStats.TrackIDs,
+			rosterStats.RemappedObservations, rosterStats.DroppedObservations))
+	}
 	return analysis, nil
 }
 

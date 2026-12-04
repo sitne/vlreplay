@@ -260,9 +260,10 @@ type agentVote struct {
 // kept. Each track now gets the label it carries in most of its frames, and the
 // summed detector score only breaks a tie, so a single confident misread cannot
 // rename a player. A roster in which two players of one side still carry the
-// same agent is reported as a warning: a VALORANT team picks an agent at most
-// once, so the duplication is a detector error even though the positions are
-// real.
+// same agent is reported as a warning and the duplicates are marked in their
+// display names ("Chamber (2)"): a VALORANT team picks an agent at most once, so
+// the duplication is a detector error even though the positions are real, and
+// the suffix shows the ambiguity instead of inventing a different agent.
 func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList) ([]replay.Player, [][]trackPoint) {
 	slotOf := make(map[string]int)
 	players := make([]replay.Player, 0, 10)
@@ -310,10 +311,10 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 
 	for i := range players {
 		players[i].DeveloperName = mostVotedAgent(votes[i])
-	}
-	warnDuplicateAgents(players, warnings)
-	for i := range players {
 		resolvePlayerAgent(&players[i], meta)
+	}
+	disambiguateDuplicateAgents(players, warnings)
+	for i := range players {
 		sort.SliceStable(tracks[i], func(a, b int) bool { return tracks[i][a].tMs < tracks[i][b].tMs })
 	}
 	return players, tracks
@@ -346,31 +347,52 @@ func mostVotedAgent(votes map[string]*agentVote) string {
 	return best
 }
 
-// warnDuplicateAgents reports players of the same side that carry the same
-// agent label. One team picks each agent at most once, so at least one of the
-// labels is wrong; the bundle is still written because its positions are real.
-func warnDuplicateAgents(players []replay.Player, warnings *warningList) {
-	counts := make(map[string]int, len(players))
-	for i := range players {
-		slug := strings.TrimSpace(players[i].DeveloperName)
-		if slug == "" {
-			continue
-		}
-		counts[duplicateAgentKey(players[i].StartTeam, slug)]++
+// disambiguateDuplicateAgents reports players of the same side that carry the
+// same agent label and marks the duplicates in their display names. One team
+// picks each agent at most once, so at least one of the labels is wrong; the
+// bundle is still written because its positions are real, and the players stay
+// separate. The " (2)" suffix makes the ambiguity visible instead of presenting
+// the second player as a different agent, while the first player keeps the plain
+// most-voted name.
+func disambiguateDuplicateAgents(players []replay.Player, warnings *warningList) {
+	type group struct {
+		indices []int
+		label   string
 	}
-	reported := make(map[string]bool, len(counts))
+	groups := make(map[string]*group, len(players))
+	order := make([]string, 0, len(players))
 	for i := range players {
-		slug := strings.TrimSpace(players[i].DeveloperName)
-		if slug == "" {
+		label := strings.TrimSpace(players[i].DeveloperName)
+		if label == "" {
 			continue
 		}
-		key := duplicateAgentKey(players[i].StartTeam, slug)
-		if counts[key] < 2 || reported[key] {
+		key := duplicateAgentKey(players[i].StartTeam, strings.ToLower(label))
+		g, ok := groups[key]
+		if !ok {
+			g = &group{label: label}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.indices = append(g.indices, i)
+	}
+	for _, key := range order {
+		g := groups[key]
+		if len(g.indices) < 2 {
 			continue
 		}
-		reported[key] = true
-		warnings.add("the roster has %d %s players labelled %q: the detector cannot tell them apart",
-			counts[key], sideLabel(players[i].StartTeam), slug)
+		marked := make([]string, 0, len(g.indices)-1)
+		for n, idx := range g.indices[1:] {
+			player := &players[idx]
+			suffix := fmt.Sprintf(" (%d)", n+2)
+			if player.AgentName != "" {
+				player.AgentName += suffix
+			} else {
+				player.DeveloperName += suffix
+			}
+			marked = append(marked, fmt.Sprintf("%q", strings.TrimSpace(player.AgentName)))
+		}
+		warnings.add("the roster has %d %s players labelled %q: the detector cannot tell them apart; the duplicates are displayed as %s",
+			len(g.indices), sideLabel(players[g.indices[0]].StartTeam), g.label, strings.Join(marked, ", "))
 	}
 }
 

@@ -311,6 +311,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	cfg.progress.report(StageWrite, 1, 1)
 
 	warnings.addAll(sampler.warnings)
+	warnings.addAll(analysis.Warnings)
 	if missing := roundsWithoutResult(estimated); missing > 0 {
 		warnings.add("%d of %d rounds have no observed result; their winner and score are the last confirmed values", missing, len(estimated))
 	}

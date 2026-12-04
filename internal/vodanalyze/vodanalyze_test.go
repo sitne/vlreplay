@@ -708,7 +708,7 @@ func TestTrackerEmitsCreationOrder(t *testing.T) {
 
 // TestTrackerReusesRetiredIDs pins the first ID-budget rule: a candidate that
 // matches nothing must reuse a retired ID of the same role instead of issuing
-// a new one, while a different role still gets its own ID.
+// a new one, while a different role that is not near the track gets its own ID.
 func TestTrackerReusesRetiredIDs(t *testing.T) {
 	transform := minimap.Transform{Size: 400}
 	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
@@ -740,13 +740,24 @@ func TestTrackerReusesRetiredIDs(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "a1" {
 		t.Fatalf("same-role candidate IDs = %+v, want a1", got)
 	}
-	// A different role is a different player and must not reuse the ID.
+	// A different role on the same marker continues the live track: role is a
+	// penalty in the association cost, not a hard identity condition. The
+	// track's reported role stays the majority label, so the flip is visible
+	// only as evidence, not as a new player.
 	got = tr.update(9, detectOne("omen", "def", 320, 300), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("role-flipped candidate IDs = %+v, want the continued a1", got)
+	}
+	if got[0].Role != minimap.RoleAttack {
+		t.Fatalf("role-flipped track role = %q, want the majority %q", got[0].Role, minimap.RoleAttack)
+	}
+	// A different role far from the track is a different player.
+	got = tr.update(10, detectOne("sova", "def", 50, 50), transform)
 	if len(got) != 1 || got[0].ID == "a1" {
-		t.Fatalf("different-role candidate IDs = %+v, want a new ID", got)
+		t.Fatalf("far different-role candidate IDs = %+v, want a new ID", got)
 	}
 	if tr.nextID != 2 {
-		t.Fatalf("issued IDs = %d, want 2 after the new role", tr.nextID)
+		t.Fatalf("issued IDs = %d, want 2 after the far candidate", tr.nextID)
 	}
 }
 
@@ -854,7 +865,7 @@ func TestTrimRosterKeepsTheMostEvidencedIDs(t *testing.T) {
 		frame.Agents = append(frame.Agents, agent(fmt.Sprintf("def%d", i), minimap.RoleDefense))
 	}
 	frames := []Frame{frame, frame}
-	trimmed := trimRoster(frames, DefaultMaxRoster, 2)
+	trimmed, _ := trimRoster(frames, DefaultMaxRoster, 2)
 	perRole := map[string]int{}
 	for _, a := range trimmed[0].Agents {
 		perRole[a.Role]++
@@ -865,11 +876,13 @@ func TestTrimRosterKeepsTheMostEvidencedIDs(t *testing.T) {
 
 	// Three attack IDs observed for 1, 3 and 2 frames; a bound of four (two
 	// per role) keeps the two longer-lived IDs. Each ID names a different agent
-	// so the roster merge cannot treat them as one player.
-	short := Frame{TMs: 0, Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett", Score: 0.5}}}
-	long := Frame{TMs: 1, Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "omen", Score: 0.5}}}
-	medium := Frame{TMs: 2, Agents: []TrackedAgent{{ID: "a3", Role: minimap.RoleAttack, Agent: "sova", Score: 0.5}}}
-	trimmed = trimRoster([]Frame{short, long, medium, long, medium, long}, 4, 2)
+	// so the roster merge cannot treat them as one player, and the dropped ID
+	// is far from both kept players so its observation is dropped rather than
+	// remapped.
+	short := Frame{TMs: 0, Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett", X: 0.9, Y: 0.9, Score: 0.5}}}
+	long := Frame{TMs: 1, Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "omen", X: 0.1, Y: 0.1, Score: 0.5}}}
+	medium := Frame{TMs: 2, Agents: []TrackedAgent{{ID: "a3", Role: minimap.RoleAttack, Agent: "sova", X: 0.1, Y: 0.2, Score: 0.5}}}
+	trimmed, stats := trimRoster([]Frame{short, long, medium, long, medium, long}, 4, 2)
 	kept := map[string]bool{}
 	for _, frame := range trimmed {
 		for _, a := range frame.Agents {
@@ -881,6 +894,9 @@ func TestTrimRosterKeepsTheMostEvidencedIDs(t *testing.T) {
 	}
 	if len(trimmed[0].Agents) != 0 {
 		t.Fatalf("dropped a1 still emitted: %+v", trimmed[0].Agents)
+	}
+	if stats.DroppedObservations != 1 || stats.RemappedObservations != 0 {
+		t.Fatalf("stats = %+v, want one dropped observation and no remap", stats)
 	}
 }
 
@@ -1008,12 +1024,12 @@ func TestTrackerGateFollowsTheFrameInterval(t *testing.T) {
 	}
 }
 
-// TestTrackerReacquiresTheSameAgentInsteadOfSplitting pins the split
+// TestTrackerReacquiresTheSameAgentAndKeepsTheMajorityLabel pins the split
 // suppression: a candidate that misses the gate but still has a live track of
-// the same role and agent within the reacquire radius keeps that ID. The same
-// jump with a different agent must still create an ID, and a jump beyond the
-// reacquire radius must not merge two distant markers.
-func TestTrackerReacquiresTheSameAgentInsteadOfSplitting(t *testing.T) {
+// the same role and agent within the reacquire radius keeps that ID. A label
+// flip on the same marker also continues the track, and a jump beyond the
+// reacquire radius still starts a new ID.
+func TestTrackerReacquiresTheSameAgentAndKeepsTheMajorityLabel(t *testing.T) {
 	transform := minimap.Transform{Size: 400}
 	// 2 fps, size 400, fraction 0.05: gate 20 px, reacquire radius 40 px.
 	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
@@ -1026,17 +1042,52 @@ func TestTrackerReacquiresTheSameAgentInsteadOfSplitting(t *testing.T) {
 	if tr.nextID != 1 {
 		t.Fatalf("issued IDs = %d after a same-agent step, want 1", tr.nextID)
 	}
-	// A different agent at the same distance is a different player.
-	if got := tr.update(2, detectOne("omen", minimap.RoleAttack, 132, 100), transform); len(got) != 1 || got[0].ID == "a1" {
-		t.Fatalf("different-agent step IDs = %+v, want a new ID", got)
+	// A different agent on the same marker continues the track; the reported
+	// label stays the majority, so one flipped frame does not rename the player.
+	got := tr.update(2, detectOne("omen", minimap.RoleAttack, 132, 100), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("agent-flipped step IDs = %+v, want a1", got)
 	}
-	// 100 px from the nearest same-agent track is outside the reacquire radius:
-	// the marker did not merely step, it appeared somewhere else.
+	if got[0].Agent != "jett" {
+		t.Fatalf("agent-flipped track agent = %q, want the majority jett", got[0].Agent)
+	}
+	// A jump 100 px from the nearest same-agent track is outside the reacquire
+	// radius: the marker did not merely step, it appeared somewhere else.
 	if got := tr.update(3, detectOne("jett", minimap.RoleAttack, 300, 300), transform); len(got) != 1 || got[0].ID == "a1" {
 		t.Fatalf("far jump IDs = %+v, want a new ID", got)
 	}
-	if tr.nextID != 3 {
-		t.Fatalf("issued IDs = %d, want 3 (jett, omen, far jett)", tr.nextID)
+	if tr.nextID != 2 {
+		t.Fatalf("issued IDs = %d, want 2 (the far jump)", tr.nextID)
+	}
+}
+
+// TestTrackerKeepsOneIDThroughLabelFlips pins the majority update: agent and
+// role flips on a nearby marker stay on the same track, the first flip keeps
+// the old labels on a tie, and the second flip makes the new labels the
+// majority without ever issuing a second ID.
+func TestTrackerKeepsOneIDThroughLabelFlips(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+
+	tr.update(0, detectOne("jett", minimap.RoleAttack, 100, 100), transform)
+
+	got := tr.update(1, detectOne("omen", minimap.RoleDefense, 104, 100), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("first label flip IDs = %+v, want a1", got)
+	}
+	if got[0].Agent != "jett" || got[0].Role != minimap.RoleAttack {
+		t.Fatalf("first label flip = %+v, want the tied majority jett/atk", got[0])
+	}
+
+	got = tr.update(2, detectOne("omen", minimap.RoleDefense, 108, 100), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("second label flip IDs = %+v, want a1", got)
+	}
+	if got[0].Agent != "omen" || got[0].Role != minimap.RoleDefense {
+		t.Fatalf("second label flip = %+v, want the new majority omen/def", got[0])
+	}
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d, want the single a1", tr.nextID)
 	}
 }
 
@@ -1057,7 +1108,7 @@ func TestTrimRosterMergesSplitTracksOfTheSamePlayer(t *testing.T) {
 		}}}
 	}
 
-	merged := trimRoster(frames, DefaultMaxRoster, 2)
+	merged, _ := trimRoster(frames, DefaultMaxRoster, 2)
 	for i, frame := range merged {
 		if len(frame.Agents) != 1 || frame.Agents[0].ID != "a1" {
 			t.Fatalf("frame %d agents = %+v, want the merged a1", i, frame.Agents)
@@ -1078,7 +1129,7 @@ func TestTrimRosterMergesSplitTracksOfTheSamePlayer(t *testing.T) {
 		})
 	}
 	kept := map[string]bool{}
-	for _, frame := range trimRoster(frames, DefaultMaxRoster, 2) {
+	for _, frame := range mustTrimRoster(t, frames) {
 		for _, agent := range frame.Agents {
 			kept[agent.ID] = true
 		}
@@ -1112,13 +1163,22 @@ func TestTrimRosterMergeGapFollowsTheClock(t *testing.T) {
 // trimmedIDs runs trimRoster and returns the distinct IDs it kept.
 func trimmedIDs(t *testing.T, frames []Frame, fps float64) map[string]bool {
 	t.Helper()
+	trimmed, _ := trimRoster(frames, DefaultMaxRoster, fps)
 	ids := make(map[string]bool)
-	for _, frame := range trimRoster(frames, DefaultMaxRoster, fps) {
+	for _, frame := range trimmed {
 		for _, agent := range frame.Agents {
 			ids[agent.ID] = true
 		}
 	}
 	return ids
+}
+
+// mustTrimRoster runs trimRoster at the default analysis rate for tests that
+// only inspect the returned frames.
+func mustTrimRoster(t *testing.T, frames []Frame) []Frame {
+	t.Helper()
+	trimmed, _ := trimRoster(frames, DefaultMaxRoster, 2)
+	return trimmed
 }
 
 // TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates builds the real
@@ -1152,7 +1212,7 @@ func TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates(t *testing.T) {
 	add(0, "raze-noise", minimap.RoleAttack, "raze")
 	add(0, "cypher-noise", minimap.RoleDefense, "cypher")
 
-	trimmed := trimRoster(positions, DefaultMaxRoster, 2)
+	trimmed, _ := trimRoster(positions, DefaultMaxRoster, 2)
 	kept := make(map[string]string, DefaultMaxRoster)
 	for _, frame := range trimmed {
 		if len(frame.Agents) > DefaultMaxRoster {
@@ -1198,6 +1258,114 @@ func TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates(t *testing.T) {
 		if first[agent.Agent] != agent.ID {
 			t.Errorf("agent %q changed ID across the split: %q then %q", agent.Agent, first[agent.Agent], agent.ID)
 		}
+	}
+}
+
+// TestTrimRosterRemapsDroppedObservations pins the remap rule: an ID that the
+// roster bound does not keep is not deleted wholesale. Its observations are
+// attributed to the nearest kept player of the same role when that player was
+// close in space and time, so the frames keep the detection instead of losing
+// a slot; observations with no such player are dropped and counted.
+func TestTrimRosterRemapsDroppedObservations(t *testing.T) {
+	const frameCount = 6
+	frames := make([]Frame, frameCount)
+	add := func(frame int, id, agent string, x, y float64) {
+		frames[frame].Agents = append(frames[frame].Agents, TrackedAgent{
+			ID: id, Role: minimap.RoleAttack, Agent: agent, X: x, Y: y, Score: 0.9,
+		})
+	}
+	// Four stable attack players that the bound keeps.
+	for frame := 0; frame < frameCount; frame++ {
+		for i := 0; i < 4; i++ {
+			add(frame, fmt.Sprintf("a%d", i+2), fmt.Sprintf("agent%d", i+2),
+				0.1*float64(i+1), 0.1*float64(i+1))
+		}
+	}
+	// a1 is the fifth kept attack player. It is detected from frame 2 on at
+	// the position a6 carries in the frames before that.
+	for frame := 2; frame < frameCount; frame++ {
+		add(frame, "a1", "agent1", 0.5, 0.5)
+	}
+	// a6 is the dropped split of the same player: same role, same place,
+	// complementary frames.
+	for frame := 0; frame < 3; frame++ {
+		add(frame, "a6", "agent6", 0.52, 0.5)
+	}
+	// a7 flashes once far from every kept player and cannot be remapped.
+	add(3, "a7", "agent7", 0.95, 0.95)
+
+	before := len(frames[0].Agents)
+	trimmed, stats := trimRoster(frames, DefaultMaxRoster, 2)
+	if got := len(trimmed[0].Agents); got != before {
+		t.Fatalf("frame 0 has %d agents after trim, want the %d detections kept", got, before)
+	}
+	for _, frame := range []int{0, 1} {
+		found := false
+		for _, agent := range trimmed[frame].Agents {
+			if agent.ID == "a1" {
+				found = true
+				if math.Abs(agent.X-0.52) > 1e-9 || math.Abs(agent.Y-0.5) > 1e-9 {
+					t.Fatalf("frame %d remapped a1 = (%.3f, %.3f), want the dropped detection's (0.52, 0.5)",
+						frame, agent.X, agent.Y)
+				}
+			}
+			if agent.ID == "a6" || agent.ID == "a7" {
+				t.Fatalf("frame %d still emits the unselected ID %q", frame, agent.ID)
+			}
+		}
+		if !found {
+			t.Fatalf("frame %d lost the detection: %+v", frame, trimmed[frame].Agents)
+		}
+	}
+	want := RosterStats{TrackIDs: 7, KeptPlayers: 5, RemappedObservations: 3, DroppedObservations: 1}
+	if stats != want {
+		t.Fatalf("stats = %+v, want %+v", stats, want)
+	}
+}
+
+// TestAnalyzeReportsTheRosterRemap is the end-to-end half of the remap: Analyze
+// attaches the RosterStats and a warning when the bound remapped or dropped
+// observations, so a caller can see the detection loss the bound caused.
+func TestAnalyzeReportsTheRosterRemap(t *testing.T) {
+	const frameCount = 10
+	frames := make([]SourceFrame, frameCount)
+	detections := make([][]minimap.Candidate, frameCount)
+	for i := range frames {
+		frames[i] = SourceFrame{TMs: int64(i) * 500, Image: testFrame(8, 8)}
+		cands := make([]minimap.Candidate, 0, 6)
+		for j := 0; j < 4; j++ {
+			cands = append(cands, minimap.Candidate{
+				Agent: fmt.Sprintf("agent%d", j+2), Role: minimap.RoleAttack,
+				PX: 120 + 40*float64(j), PY: 100, AgentScore: 0.9,
+			})
+		}
+		if i >= 2 {
+			cands = append(cands, minimap.Candidate{
+				Agent: "jett", Role: minimap.RoleAttack, PX: 300, PY: 250, AgentScore: 0.9,
+			})
+		}
+		if i < 3 {
+			cands = append(cands, minimap.Candidate{
+				Agent: "agent6", Role: minimap.RoleAttack, PX: 306, PY: 250, AgentScore: 0.9,
+			})
+		}
+		detections[i] = cands
+	}
+	analysis, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{frames: detections},
+	))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if analysis.RosterStats == nil {
+		t.Fatal("RosterStats is nil, want the remap report")
+	}
+	if analysis.RosterStats.RemappedObservations == 0 {
+		t.Fatalf("RosterStats = %+v, want remapped observations", *analysis.RosterStats)
+	}
+	if !strings.Contains(strings.Join(analysis.Warnings, "\n"), "the roster bound kept") {
+		t.Fatalf("Warnings = %v, want the roster-bound report", analysis.Warnings)
 	}
 }
 

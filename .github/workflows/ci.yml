@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install ffmpeg, CJK fonts and the native UI text backend
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk libpango-1.0-0 libpangocairo-1.0-0 libcairo2
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l main.go cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check Web UI JavaScript syntax
+        run: |
+          node --check internal/web/static/app.js
+          node --check tools/webui-check.mjs
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Test core packages with race detector
+        run: >
+          go test -race -count=1
+          .
+          ./internal/assets/...
+          ./internal/config/...
+          ./internal/hudocr/...
+          ./internal/ingest/...
+          ./internal/infer/...
+          ./internal/library/...
+          ./internal/procutil/...
+          ./internal/replay/...
+          ./internal/rounds/...
+          ./internal/service/...
+          ./internal/session/...
+          ./internal/share/...
+          ./internal/titles/...
+          ./internal/updater/...
+          ./internal/videoexport/...
+          ./internal/vod/...
+          ./internal/vodanalyze/...
+          ./internal/vodpipeline/...
+          ./internal/vodreplay/...
+          ./internal/vrf/...
+          ./internal/scouting/...
+          ./internal/mcp/...
+          ./internal/minimap/...
+          ./internal/web/...
+          ./internal/webcanvas/...
+
+      - name: Test native UI with race detector
+        run: go test -race -count=1 ./internal/nativeui/...
+
+      - name: Check embedded WASM and wasm_exec.js are up to date
+        run: |
+          go generate ./internal/web
+          if ! git diff --exit-code -- internal/web/static; then
+            echo "::error::internal/web/static is stale: run 'go generate ./internal/web' and commit the result."
+            exit 1
+          fi
+
+      - name: Build Go WASM web viewer
+        run: GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o /tmp/vlreplay.wasm ./cmd/wasm
+
+  # The product ships Windows-only and the native UI's layout depends on the
+  # platform's font metrics, so the layout/shell/library tests also run there.
+  # The corpus-dependent tests build a synthetic vlrr replay in a temp directory
+  # (internal/nativeui/synthetic_test.go), so they execute instead of silently
+  # skipping when the sibling v2t/vlrr workspaces are absent.
+  nativeui-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test native UI layout, shell, library and rename
+        shell: pwsh
+        run: >
+          go test -count=1 -run
+          'TestReplayLayoutAtSmallWindows|TestReplayTopBarKeepsMapHeightAtMinimumWindow|TestLibraryToolbarAtSmallWindows|TestShell|TestMainWindowOptions|TestLibraryViewShowsTheList|TestReplayTopBarInlineRename'
+          ./internal/nativeui/...
+
+      - name: Test inference and HUD OCR without network
+        shell: pwsh
+        run: go test -count=1 ./internal/infer/... ./internal/hudocr/...
+
+      - name: Build Go WASM web viewer
+        shell: pwsh
+        run: |
+          $env:GOOS = 'js'
+          $env:GOARCH = 'wasm'
+          go build -ldflags="-s -w" -o "$env:RUNNER_TEMP\vlreplay.wasm" ./cmd/wasm

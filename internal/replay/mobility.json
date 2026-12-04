@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "baseSpeedCmPerSec": {
+    "knifeRun": 673,
+    "rifleRun": 540,
+    "walk": 376,
+    "crouch": 270
+  },
+  "trackerMarginCm": 220,
+  "agents": {
+    "omen": {
+      "abilities": [
+        { "id": "shrouded-step", "slot": "Ability1", "maxRangeCm": 1500, "castMs": 1000, "requiresCharge": true },
+        { "id": "from-the-shadows", "slot": "Ultimate", "global": true, "castMs": 2500, "requiresUlt": true }
+      ]
+    },
+    "chamber": {
+      "abilities": [
+        { "id": "rendezvous", "slot": "Grenade", "maxRangeCm": 2600, "castMs": 300, "requiresCharge": true }
+      ]
+    },
+    "yoru": {
+      "abilities": [
+        { "id": "gatecrash", "slot": "Grenade", "maxRangeCm": 6000, "castMs": 500, "requiresCharge": true },
+        { "id": "dimensional-drift", "slot": "Ultimate", "maxSpeedCmPerSec": 840, "requiresUlt": true }
+      ]
+    },
+    "jett": {
+      "abilities": [
+        { "id": "tailwind", "slot": "Grenade", "maxRangeCm": 1150, "castMs": 400, "requiresCharge": true },
+        { "id": "updraft", "slot": "Ability2", "maxRangeCm": 600, "castMs": 350, "requiresCharge": true }
+      ]
+    },
+    "neon": {
+      "abilities": [
+        { "id": "high-gear", "slot": "Grenade", "maxSpeedCmPerSec": 911 }
+      ]
+    },
+    "raze": {
+      "abilities": [
+        { "id": "blast-pack", "slot": "Ability1", "maxRangeCm": 1600, "castMs": 600, "requiresCharge": true }
+      ]
+    },
+    "waylay": {
+      "abilities": [
+        { "id": "lightspeed", "slot": "Grenade", "maxRangeCm": 1400, "castMs": 450, "requiresCharge": true },
+        { "id": "refract", "slot": "Ability2", "maxRangeCm": 3500, "castMs": 350, "requiresCharge": true }
+      ]
+    }
+  },
+  "mapLinks": {
+    "bind": [
+      { "name": "A Short -> B Short TP", "fromCm": [7650, -3200], "toCm": [3100, 4950], "toleranceCm": 450 },
+      { "name": "B Long -> A Lobby TP", "fromCm": [5850, 7450], "toCm": [-1200, -1850], "toleranceCm": 450 }
+    ]
+  }
+}

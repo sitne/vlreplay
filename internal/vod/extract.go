@@ -1,0 +1,377 @@
+package vod
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// minDownloadTimeout and maxDownloadTimeout bound yt-dlp for one section.
+	// A section still downloading after the cap is not going to finish in a
+	// session, while the floor still covers the handshake, the keyframe cut and
+	// the merge of a short section. The cap covers the 75-minute range limit at
+	// the measured keyframe re-encode speed with margin.
+	minDownloadTimeout = 10 * time.Minute
+	maxDownloadTimeout = 90 * time.Minute
+
+	// downloadBytesPerSecond is the measured yt-dlp throughput when a section
+	// is fetched from a VOD host (about 0.9 MB/s on the development machine).
+	downloadBytesPerSecond = 900 * 1000
+	// sectionBytesPerSecond is the assumed size of one second of the section:
+	// 1080p mp4 video plus m4a audio, about 4 Mbit/s.
+	sectionBytesPerSecond = 500 * 1000
+
+	// reencodeBudgetFactor and reencodeBudgetOverhead model the extra step
+	// --force-keyframes-at-cuts adds: yt-dlp re-encodes the whole section with
+	// libx264 so the cut lands on a keyframe. The measured progress was 1.25
+	// media seconds per wall second (0.8 wall seconds per media second); 1.6 is
+	// twice that inverse, and the minute covers the handshake, the merge and the
+	// keyframe seek. A 20-minute section needs ~960s at the measured speed; the
+	// old byte-only model gave it 666.7s, which is why every long run died.
+	reencodeBudgetFactor   = 1.6
+	reencodeBudgetOverhead = 60 * time.Second
+
+	// defaultConvertTimeout bounds ffmpeg for one section.
+	defaultConvertTimeout = 10 * time.Minute
+
+	// maxChildTail bounds the child output kept for error messages.
+	maxChildTail = 8 << 10
+
+	// downloadFormat prefers an mp4 video at most 1080p with mp4 audio, then
+	// any stream at most 1080p. The merged output is forced to mp4 so ffmpeg
+	// needs no extra demuxer.
+	downloadFormat = "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best[height<=1080]"
+
+	// sourceStem names the downloaded section inside the staging directory.
+	sourceStem = "source"
+)
+
+// downloadTimeoutFor budgets yt-dlp for one section from its length. Two costs
+// are modelled and the larger wins: the bytes on the wire (a section of N
+// seconds holds N × sectionBytesPerSecond, fetched at downloadBytesPerSecond)
+// and the libx264 re-encode --force-keyframes-at-cuts adds (N ×
+// reencodeBudgetFactor + reencodeBudgetOverhead). The result is clamped to
+// [minDownloadTimeout, maxDownloadTimeout]. A fixed ten-minute budget cut long
+// maps off mid-download; a byte-only budget cut them off mid-re-encode, because
+// the re-encode is slower than the wire and was not modelled at all.
+func downloadTimeoutFor(startSec, endSec float64) time.Duration {
+	seconds := endSec - startSec
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return minDownloadTimeout
+	}
+	downloadSeconds := seconds * float64(sectionBytesPerSecond) / float64(downloadBytesPerSecond)
+	encodeSeconds := seconds*reencodeBudgetFactor + reencodeBudgetOverhead.Seconds()
+	estimated := math.Max(downloadSeconds, encodeSeconds)
+	switch {
+	case estimated <= minDownloadTimeout.Seconds():
+		return minDownloadTimeout
+	case estimated >= maxDownloadTimeout.Seconds():
+		return maxDownloadTimeout
+	}
+	// A timeout needs no sub-second precision; rounding keeps the number the
+	// operator sees in the failure message and the tests exact.
+	return time.Duration(math.Round(estimated * float64(time.Second)))
+}
+
+// downloadPercentRe matches yt-dlp's --newline progress lines.
+var downloadPercentRe = regexp.MustCompile(`^\[download\]\s+(\d+(?:\.\d+)?)%`)
+
+// pipeline carries one extraction through its two stages.
+type pipeline struct {
+	run        runner
+	tools      Tools
+	progress   ProgressFunc
+	toolStderr io.Writer
+
+	outDir string
+	tmpDir string
+	start  float64
+	end    float64
+	fps    float64
+	format Format
+
+	downloadTimeout time.Duration
+	convertTimeout  time.Duration
+}
+
+// stageTimeout returns d, or fallback when d is unset.
+func stageTimeout(d, fallback time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return fallback
+}
+
+// fetch downloads just the requested section with yt-dlp and returns the local
+// media file in the staging directory.
+func (p *pipeline) fetch(ctx context.Context, target string) (string, error) {
+	dctx, cancel := context.WithTimeout(ctx, p.downloadTimeout)
+	defer cancel()
+
+	tail := newTailBuffer(maxChildTail)
+	reader, writer := io.Pipe()
+	scanned := make(chan struct{})
+	go func() {
+		defer close(scanned)
+		scanLines(reader, func(line string) {
+			_, _ = tail.Write([]byte(line + "\n"))
+			if m := downloadPercentRe.FindStringSubmatch(line); m != nil {
+				if pct, err := strconv.ParseFloat(m[1], 64); err == nil {
+					reportProgress(p.progress, StageDownload, pct/100)
+				}
+			}
+		})
+	}()
+
+	// yt-dlp prints progress to stdout and warnings to stderr; both feed the
+	// same tail so an error message keeps whichever explained the failure. The
+	// diagnostics writer also gets stderr, but never stdout, so a log that
+	// says "stderr" contains only stderr.
+	stderr := io.Writer(writer)
+	if p.toolStderr != nil {
+		fmt.Fprintln(p.toolStderr, "--- yt-dlp stderr ---")
+		stderr = io.MultiWriter(writer, p.toolStderr)
+	}
+	err := p.run.Run(dctx, p.tools.YTDLP, p.downloadArgs(target), writer, stderr)
+	_ = writer.Close()
+	<-scanned
+	if err != nil {
+		return "", commandError("yt-dlp", err, ctx.Err(), dctx.Err(), p.downloadTimeout, tail.String())
+	}
+
+	source, err := findSource(p.tmpDir)
+	if err != nil {
+		return "", fmt.Errorf("vod: yt-dlp left no media behind: %w%s", err, tailSuffix(tail.String()))
+	}
+	reportProgress(p.progress, StageDownload, 1)
+	return source, nil
+}
+
+// downloadArgs builds the yt-dlp command. yt-dlp fetches the section itself
+// instead of handing ffmpeg a direct link: the CDN URLs from `-g` need headers
+// yt-dlp knows about and expire quickly, and a section download keeps the whole
+// pipeline to one network client.
+func (p *pipeline) downloadArgs(target string) []string {
+	args := []string{
+		"--no-playlist",
+		"--newline",
+		"--no-part",
+		"-f", downloadFormat,
+		"--merge-output-format", "mp4",
+		"--download-sections", fmt.Sprintf("*%s-%s", formatSeconds(p.start), formatSeconds(p.end)),
+		// Without this yt-dlp cuts at the previous keyframe and the whole
+		// sampling window shifts by up to a GOP, so the range the operator
+		// asked for is not the range that is sampled. The price is a libx264
+		// re-encode of the section, which downloadTimeoutFor budgets for.
+		"--force-keyframes-at-cuts",
+	}
+	// Let yt-dlp's own cut/merge use the same ffmpeg this pipeline resolves
+	// when that binary lives in a directory (a plain PATH name has none).
+	if dir := filepath.Dir(p.tools.FFmpeg); dir != "" && dir != "." {
+		args = append(args, "--ffmpeg-location", dir)
+	}
+	args = append(args,
+		"-o", filepath.Join(p.tmpDir, sourceStem+".%(ext)s"),
+		// The URL comes from match metadata; "--" keeps a value that starts
+		// with "-" from being parsed as an option.
+		"--", target,
+	)
+	return args
+}
+
+// convert samples the downloaded section into numbered frames.
+func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64, error) {
+	cctx, cancel := context.WithTimeout(ctx, p.convertTimeout)
+	defer cancel()
+
+	tail := newTailBuffer(maxChildTail)
+	reader, writer := io.Pipe()
+	scanned := make(chan struct{})
+	duration := p.end - p.start
+	go func() {
+		defer close(scanned)
+		scanLines(reader, func(line string) {
+			if us, ok := progressMicroseconds(line); ok && duration > 0 {
+				reportProgress(p.progress, StageConvert, float64(us)/1e6/duration)
+			}
+		})
+	}()
+
+	reportProgress(p.progress, StageConvert, 0)
+	stderr := io.Writer(tail)
+	if p.toolStderr != nil {
+		fmt.Fprintln(p.toolStderr, "--- ffmpeg stderr ---")
+		stderr = io.MultiWriter(tail, p.toolStderr)
+	}
+	err := p.run.Run(cctx, p.tools.FFmpeg, p.convertArgs(source), writer, stderr)
+	_ = writer.Close()
+	<-scanned
+	if err != nil {
+		return nil, 0, commandError("ffmpeg", err, ctx.Err(), cctx.Err(), p.convertTimeout, tail.String())
+	}
+
+	files, total, err := collectFrames(p.outDir, p.format)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(files) == 0 {
+		return nil, 0, fmt.Errorf("%w: %.0f–%.0fs produced no frames%s", ErrNoFrames, p.start, p.end, tailSuffix(tail.String()))
+	}
+	// The pre-check above bounds the request; these bound what ffmpeg actually
+	// wrote (a filter or an ffmpeg version can still overshoot by a frame).
+	if len(files) > MaxFrames {
+		return nil, 0, fmt.Errorf("%w: ffmpeg wrote %d frames (limit %d)", ErrTooManyFrames, len(files), MaxFrames)
+	}
+	if total > MaxOutputBytes {
+		return nil, 0, fmt.Errorf("%w: frames total %d bytes (limit %d)", ErrOutputTooLarge, total, MaxOutputBytes)
+	}
+	reportProgress(p.progress, StageConvert, 1)
+	return files, total, nil
+}
+
+// convertArgs builds the ffmpeg command.
+//
+// The download is already trimmed to the section, so the sample clock starts at
+// zero. -ss 0 keeps that explicit and is the knob to change if a future yt-dlp
+// cut needs an offset; -t (not -to) bounds the output duration, whose semantics
+// do not depend on the ffmpeg version or on how -ss was applied.
+//
+// -frames:v MaxFrames+1 is a hard ceiling: ffmpeg stops one frame past the
+// budget, so a runaway filter cannot fill the disk before the post-check.
+func (p *pipeline) convertArgs(source string) []string {
+	args := []string{
+		"-hide_banner",
+		"-nostdin",
+		"-loglevel", "error",
+		"-y",
+		"-ss", "0",
+		"-t", formatSeconds(p.end - p.start),
+		"-i", source,
+		"-an",
+		"-vf", "fps=" + formatFPS(p.fps),
+		"-start_number", "1",
+		"-frames:v", strconv.Itoa(MaxFrames + 1),
+		"-progress", "pipe:1",
+		"-nostats",
+	}
+	if p.format == FormatJPEG {
+		args = append(args, "-q:v", "2")
+	}
+	return append(args, filepath.Join(p.outDir, framePattern(p.format)))
+}
+
+// findSource picks the media file yt-dlp left in dir. -o fixes the stem, so
+// only the extension depends on the chosen streams.
+func findSource(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	best := ""
+	var bestSize int64
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), sourceStem+".") || strings.HasSuffix(entry.Name(), ".part") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.Size() > bestSize {
+			best = filepath.Join(dir, entry.Name())
+			bestSize = info.Size()
+		}
+	}
+	if best == "" {
+		return "", errors.New("no " + sourceStem + ".* file in the staging directory")
+	}
+	return best, nil
+}
+
+// collectFrames lists the frames in dir in playback order plus their total
+// size.
+func collectFrames(dir string, format Format) ([]string, int64, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("vod: read output directory: %w", err)
+	}
+	var files []string
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() || !isFrameName(entry.Name(), format) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, 0, fmt.Errorf("vod: stat frame %s: %w", entry.Name(), err)
+		}
+		files = append(files, filepath.Join(dir, entry.Name()))
+		total += info.Size()
+	}
+	// Zero padded names sort in playback order.
+	sort.Strings(files)
+	return files, total, nil
+}
+
+// commandError classifies a runner failure: cancellation and the stage timeout
+// keep their own cause (so callers can test errors.Is), and a real failure
+// carries the tail of the child's output.
+func commandError(tool string, runErr, parentErr, stageErr error, timeout time.Duration, tail string) error {
+	switch {
+	case parentErr != nil:
+		return fmt.Errorf("vod: %s cancelled: %w", tool, parentErr)
+	case errors.Is(stageErr, context.DeadlineExceeded):
+		return fmt.Errorf("vod: %s did not finish within %s: %w", tool, timeout, stageErr)
+	}
+	if tail != "" {
+		return fmt.Errorf("vod: %s failed: %s: %w", tool, tail, runErr)
+	}
+	return fmt.Errorf("vod: %s failed: %w", tool, runErr)
+}
+
+// progressMicroseconds reads one ffmpeg -progress line. ffmpeg reports
+// out_time_us (and, for historical reasons, out_time_ms) in microseconds.
+func progressMicroseconds(line string) (int64, bool) {
+	line = strings.TrimSpace(line)
+	for _, key := range []string{"out_time_us=", "out_time_ms="} {
+		value, ok := strings.CutPrefix(line, key)
+		if !ok {
+			continue
+		}
+		us, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil || us < 0 {
+			return 0, false
+		}
+		return us, true
+	}
+	return 0, false
+}
+
+// formatSeconds renders a position for --download-sections and -t, both of
+// which accept decimal seconds.
+func formatSeconds(sec float64) string {
+	return strconv.FormatFloat(sec, 'f', 3, 64)
+}
+
+// formatFPS renders the sampling rate for the fps filter.
+func formatFPS(fps float64) string {
+	return strconv.FormatFloat(fps, 'f', -1, 64)
+}
+
+// tailSuffix formats a child output tail for an error message.
+func tailSuffix(tail string) string {
+	if tail == "" {
+		return ""
+	}
+	return " (" + tail + ")"
+}

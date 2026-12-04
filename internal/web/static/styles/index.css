@@ -1,0 +1,218 @@
+/* =========================================================================
+ * vlreplay — design tokens + the base layer shared by the Web viewer
+ * -------------------------------------------------------------------------
+ * This file is deliberately small: it is the token source and the base reset,
+ * nothing else. The live component layer is styles/web.css.
+ *
+ * Palette rules (single source of truth: internal/theme/warroom.go, pinned by
+ * internal/web/theme_sync_test.go):
+ *
+ *   • TEAL + RED are *team* colours only. --role-def / --role-atk paint side
+ *     names, scores, DEF/ATK labels, player-card underlines and score cards.
+ *     They must never be reused for buttons, links, badges or drawing ink.
+ *
+ *   • WAR ROOM (near-black blue-grey surfaces + amber #f5b642 brand accent +
+ *     light ice #f2f7fb strong/focus cue) is shared verbatim with the Native UI
+ *     and WASM canvas renderer. Surfaces stay dark so the minimap/HUD keep
+ *     their contrast.
+ *
+ *   • The drawing palette is the native toolbar's (internal/nativeui/drawing.go):
+ *     #facc15 黄 / #38bdf8 シアン / #ff4655 赤 / #f8fafc 白, default #facc15.
+ *     The draw tokens are semantically separate from --role-atk even where the
+ *     hex matches, so "team red" can never leak into a control.
+ *
+ *   • SOURCE badges are their own hue family and never team colours, with the
+ *     native library.go colours:
+ *       VRF (vlrr source)   → sky      (--src-vlrr,   #7dd3fc)
+ *       VOD (v2t source)    → violet   (--src-v2t,    #c4b5fd)
+ *       imported            → amber    (--src-imported, #fcd34d)
+ *
+ *   • Status (--state-*) is reserved for job/IO feedback: ok / warn / danger /
+ *     info.  Do not use it for team or brand colouring.
+ *
+ *   • Typography is one rem scale, 12 / 14 / 16 / 20 / 24 px at a 16 px root
+ *     (W-08/W-09): 16 px prose, 14 px chrome, 12 px floor for tabular/numeric
+ *     HUD text and badges; nothing visible is smaller than 12 px.
+ *
+ *   • Control boundaries use --border-ui, measured at >=3:1 against every
+ *     surface it is drawn on (text tokens are >=4.5:1); --border-subtle and
+ *     --border-card are panel hairlines only and never a control's affordance.
+ * ========================================================================= */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- type scale (rem; 16px root) ------------------------------------- */
+  --fs-12: 0.75rem;
+  --fs-14: 0.875rem;
+  --fs-16: 1rem;
+  --fs-20: 1.25rem;
+  --fs-24: 1.5rem;
+  --font-ui: 'Segoe UI', 'Yu Gothic UI', system-ui, -apple-system, sans-serif;
+
+  /* ---- surfaces (War Room, synced with internal/theme/warroom.go) ------ */
+  --bg-deep: #07090c;
+  --bg-panel: #0e131a;
+  --bg-card: #131b24;
+  --bg-elevated: #111821;
+  --bg-hover: #18222d;
+  --surface-control: #17202b;
+  --surface-player: rgba(14, 19, 26, 0.9);
+  --surface-player-dead: rgba(14, 19, 26, 0.48);
+  --surface-inset: rgba(14, 19, 26, 0.92);
+  --surface-backdrop: rgba(5, 7, 10, 0.82);
+
+  /* War Room ambient highlights (kept under legacy var names for compatibility) */
+  --gradient-astral: linear-gradient(135deg, #f5b642 0%, #f2f7fb 100%);
+  --astral-glow-strong: rgba(245, 182, 66, 0.16);
+  --astral-glow-soft: rgba(242, 247, 251, 0.08);
+
+  /* ---- borders --------------------------------------------------------- */
+  /* Control boundary: >=3:1 against --bg-card, --bg-panel, --bg-deep,
+     --surface-control, and --bg-hover (W-09). */
+  --border-ui: #5f7186;
+  --border-ui-strong: #7b8fa6;
+  /* Panel hairlines / dividers only, never the sole affordance of a control. */
+  --border-subtle: rgba(139, 152, 168, 0.16);
+  --border-card: rgba(139, 152, 168, 0.22);
+  --border-strong: rgba(139, 152, 168, 0.34);
+
+  /* ---- type colour (all >=4.5:1 on the surfaces above) ------------------ */
+  --text-main: #eef3f7;
+  --text-muted: #8b98a8;
+  --text-faint: #8492a3;
+
+  /* ---- team roles (ONLY team sides / names / score / DEF-ATK) ---------- */
+  --role-def: #1de9b6;
+  --role-def-text: #5eead4;
+  --role-def-soft: rgba(29, 233, 182, 0.14);
+  --role-atk: #ff4655;
+  --role-atk-text: #fda4af;
+  --role-atk-soft: rgba(255, 70, 85, 0.14);
+  /* legacy aliases kept for existing inline styles in other files */
+  --def-color: var(--role-def);
+  --def-bg: var(--role-def-soft);
+  --atk-color: var(--role-atk);
+  --atk-bg: var(--role-atk-soft);
+
+  /* ---- interactive accent (buttons, focus, links, thumbs, timecodes) --- */
+  --accent: #f5b642;
+  --accent-strong: #f2f7fb;
+  --accent-soft: rgba(245, 182, 66, 0.18);
+  --accent-glow: rgba(245, 182, 66, 0.42);
+  --accent-contrast: #1a1205;
+  --focus-ring: #f2f7fb;
+  --accent-gold: #f5b642;
+
+  /* ---- drawing palette (native parity, internal/nativeui/drawing.go) ---- */
+  --draw-yellow: #facc15;
+  --draw-cyan: #38bdf8;
+  --draw-red: #ff4655;
+  --draw-white: #f8fafc;
+  /* The pan tool's selection halo / erase hover, as the native renderer paints
+     them (colorSelection and the spike red). */
+  --draw-selection: #38bdf8;
+  --draw-erase: #ef4444;
+
+  /* ---- replay source badges (native library.go colours) ---------------- */
+  --src-vlrr: #7dd3fc;
+  --src-vlrr-soft: rgba(125, 211, 252, 0.16);
+  --src-vlrr-border: rgba(125, 211, 252, 0.42);
+  --src-v2t: #c4b5fd;
+  --src-v2t-soft: rgba(196, 181, 253, 0.16);
+  --src-v2t-border: rgba(196, 181, 253, 0.42);
+  --src-imported: #fcd34d;
+  --src-imported-soft: rgba(252, 211, 77, 0.16);
+  --src-imported-border: rgba(252, 211, 77, 0.42);
+
+  /* ---- state ----------------------------------------------------------- */
+  --state-ok: #34d399;
+  --state-ok-soft: rgba(52, 211, 153, 0.16);
+  --state-warn: #fbbf24;
+  --state-warn-soft: rgba(251, 191, 36, 0.16);
+  --state-danger: #f87171;
+  --state-danger-soft: rgba(248, 113, 113, 0.16);
+  --state-info: #7dd3fc;
+  --state-info-soft: rgba(125, 211, 252, 0.16);
+
+  /* ---- data bars (kept out of role/accent so bars stay readable) ------- */
+  --bar-hp: #f8fafc;
+  --bar-shield: #60a5fa;
+  --bar-overheal: #d946ef;
+
+  /* ---- geometry -------------------------------------------------------- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --shadow-panel: 0 24px 64px rgba(0, 0, 0, 0.65);
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --touch-min: 40px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-deep);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: var(--fs-16);
+  line-height: 1.4;
+  user-select: text;
+}
+
+/* Safe-area insets are applied once, on #root only (never on html/body),
+   so the notch / home-indicator padding is not multiplied by the cascade. */
+#root {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+button,
+select,
+canvas,
+.no-select {
+  font-family: inherit;
+  user-select: none;
+}
+
+input,
+textarea {
+  font-family: inherit;
+  user-select: text;
+}
+
+button:focus-visible,
+select:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---- accessibility utilities ------------------------------------------- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

@@ -1,0 +1,326 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.2), which must equal 'v' + VERSION. Leave empty to update the rolling 'latest' release."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+# Never cancel a publish half-way: the old cancel-in-progress could leave a
+# release with a mix of old and new assets. A newer run queues instead.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Release gates. CI (ci.yml) is the per-push gate; the release workflow runs
+  # the same essential checks itself because a release must never ship a tree
+  # that was not tested, even when it is started by a tag or by hand. This also
+  # covers ./internal/updater, which the CI package list omits, and checks that
+  # the tag equals the committed VERSION.
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l main.go cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go build
+        run: go build ./...
+
+      - name: Unit tests (version single source, updater, config)
+        run: go test -count=1 ./internal/updater/... ./internal/config/... .
+
+      - name: Assert tag equals VERSION
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "VERSION '$version' is not MAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [ "$REF_NAME" != "v$version" ]; then
+              echo "Tag '$REF_NAME' does not match VERSION 'v$version'"
+              exit 1
+            fi
+          fi
+          if [ -n "$INPUT_TAG" ]; then
+            if [ "$INPUT_TAG" != "v$version" ]; then
+              echo "Input tag '$INPUT_TAG' does not match VERSION 'v$version'"
+              exit 1
+            fi
+          fi
+
+  release-windows:
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve release target
+        id: ver
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          # VERSION is the single source of truth for the version (docs/release.md).
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "VERSION '$version' is not MAJOR.MINOR.PATCH"
+          }
+          $shortSha = $env:GIT_SHA.Substring(0, 7)
+          if ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+            if ($tag -ne "v$version") { throw "Release tag '$tag' does not match VERSION 'v$version'" }
+            $cleanVer = $version
+            $isRolling = "false"
+            $assetPrefix = "vlreplay-$tag-windows-amd64"
+          } elseif ($env:INPUT_TAG -ne "") {
+            $tag = $env:INPUT_TAG
+            if ($tag -ne "v$version") { throw "Release tag '$tag' does not match VERSION 'v$version'" }
+            $cleanVer = $version
+            $isRolling = "false"
+            $assetPrefix = "vlreplay-$tag-windows-amd64"
+          } else {
+            $tag = "latest"
+            $cleanVer = "0.0.0-$shortSha"
+            $isRolling = "true"
+            $assetPrefix = "vlreplay-windows-amd64"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "installer_version=$cleanVer" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "rolling=$isRolling" >> $env:GITHUB_OUTPUT
+          "prefix=$assetPrefix" >> $env:GITHUB_OUTPUT
+          "sha=$shortSha" >> $env:GITHUB_OUTPUT
+
+      - name: Build Windows app, pre-bake VALORANT assets & build Inno Setup installer
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_CERT_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_PFX_BASE64 }}
+          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.ver.outputs.version }}"
+          $cleanVer = "${{ steps.ver.outputs.installer_version }}"
+
+          # 0. The committed Go WASM viewer must match cmd/wasm; otherwise the
+          #    release would ship a stale engine under a fresh exe.
+          go generate ./internal/web
+          if ($LASTEXITCODE -ne 0) { throw "go generate ./internal/web failed with exit code $LASTEXITCODE" }
+          git diff --exit-code -- internal/web/static
+          if ($LASTEXITCODE -ne 0) { throw "internal/web/static is stale; run 'go generate ./internal/web' and commit the result" }
+
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+
+          function Sign-VlreplayFile([string]$Path) {
+            if (-not $env:WINDOWS_SIGN_CERT_PFX_BASE64) { return }
+            $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+            if (-not $signtool) {
+              $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -Last 1 -ExpandProperty FullName
+            }
+            if (-not $signtool) { throw "signtool.exe not found; cannot sign the release" }
+            $pfx = Join-Path $env:RUNNER_TEMP "vlreplay-signing.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_PFX_BASE64))
+            & $signtool sign /fd SHA256 /f $pfx /p "$env:WINDOWS_SIGN_CERT_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 $Path
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $Path (exit $LASTEXITCODE)" }
+            & $signtool verify /pa /all $Path
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $Path (exit $LASTEXITCODE)" }
+          }
+          if (-not $env:WINDOWS_SIGN_CERT_PFX_BASE64) {
+            Write-Warning "Unsigned release: the in-app updater refuses unsigned installers (fail-closed Authenticode check). Users must update from the release page until WINDOWS_SIGN_CERT_PFX_BASE64 / WINDOWS_SIGN_CERT_PASSWORD are configured."
+          }
+
+          # 1. Build vlreplay.exe through mygo so the PE carries FileVersion,
+          #    ProductName, the application icon and the DPI manifest. The
+          #    version comes from VERSION both through the embedded file and the
+          #    explicit -X override, so a mismatch cannot slip through.
+          $env:MYGO_LDFLAGS = "-X main.appVersionOverride=$cleanVer"
+          go tool mygo build -skip-installer -platform windows/amd64 -o dist-release/mygo
+          if ($LASTEXITCODE -ne 0) { throw "mygo build failed with exit code $LASTEXITCODE" }
+          $builtExe = Get-ChildItem "dist-release/mygo/windows-amd64/*.exe" | Select-Object -First 1
+          if (-not $builtExe) { throw "mygo build produced no executable" }
+          $vi = (Get-Item $builtExe.FullName).VersionInfo
+          if (-not $vi.FileVersion -or $vi.ProductName -ne "vlreplay") {
+            throw "release exe lacks PE resources (FileVersion='$($vi.FileVersion)', ProductName='$($vi.ProductName)')"
+          }
+          Write-Host "exe PE metadata: FileVersion=$($vi.FileVersion) ProductName=$($vi.ProductName) CompanyName=$($vi.CompanyName)"
+
+          # 2. Stage the installer payload.
+          $stageDir = "dist-release/stage"
+          New-Item -ItemType Directory -Force -Path "$stageDir/resources/assets/local" | Out-Null
+          Copy-Item $builtExe.FullName "$stageDir/vlreplay.exe"
+          Copy-Item "README.md" "$stageDir/README.md"
+          Copy-Item "packaging/THIRD-PARTY-NOTICES.md" "$stageDir/THIRD-PARTY-NOTICES.md"
+          if (Test-Path "resources/icon.png") {
+            Copy-Item "resources/icon.png" "$stageDir/resources/icon.png"
+          }
+          Sign-VlreplayFile "$stageDir/vlreplay.exe"
+
+          # 3. Bundle vrfkit.exe v0.7.0, verifying the archive against the
+          #    hash pinned in the repository rather than one fetched from the
+          #    same third-party release.
+          $vrfZip = "dist-release/vrfkit.zip"
+          Invoke-WebRequest -Uri "https://github.com/yakisoba0728/vrfkit/releases/download/v0.7.0/vrfkit-v0.7.0-windows-x64.zip" -OutFile $vrfZip
+          $pinnedHash = ((Get-Content "packaging/vrfkit.sha256" -Raw).Trim() -split "\s+")[0].ToLower()
+          $actualHash = (Get-FileHash -Algorithm SHA256 $vrfZip).Hash.ToLower()
+          if ($pinnedHash -ne $actualHash) { throw "vrfkit SHA256 mismatch: pinned $pinnedHash, got $actualHash" }
+          $vrfExtract = "dist-release/vrfkit-extract"
+          Expand-Archive -Path $vrfZip -DestinationPath $vrfExtract -Force
+          $vrfExe = Get-ChildItem -Path $vrfExtract -Filter "vrfkit.exe" -Recurse | Select-Object -First 1
+          if (-not $vrfExe) { throw "vrfkit.exe not found inside the vrfkit archive" }
+          Copy-Item $vrfExe.FullName "$stageDir/vrfkit.exe"
+          Remove-Item -Recurse -Force $vrfZip, $vrfExtract
+
+          # 4. Pre-bake VALORANT maps/agents/weapons JSON + PNGs for an instant
+          #    offline first launch. A failure here must fail the release: the
+          #    notes promise pre-baked assets.
+          go run . sync-assets --out "$stageDir/resources/assets/local"
+          if ($LASTEXITCODE -ne 0) { throw "sync-assets failed with exit code $LASTEXITCODE" }
+          $baked = @(Get-ChildItem "$stageDir/resources/assets/local" -Recurse -File)
+          if ($baked.Count -eq 0) { throw "sync-assets produced no assets; refusing to ship an installer without pre-baked data" }
+          Write-Host "pre-baked assets: $($baked.Count) files"
+
+          # 5. Build the Inno Setup installer (vlreplay-setup-<ver>-amd64.exe).
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            # Pin the compiler version instead of taking whatever choco serves
+            # today; the script is written for Inno Setup 6.
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed with exit code $LASTEXITCODE" }
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          & $iscc "/DAppVersion=$cleanVer" "/DStageDir=$(Resolve-Path $stageDir)" "/DOutputDir=$(Resolve-Path dist-release)" "packaging/vlreplay.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setupPath = "dist-release/vlreplay-setup-$cleanVer-amd64.exe"
+          if (-not (Test-Path $setupPath)) { throw "installer not produced at $setupPath" }
+          Sign-VlreplayFile $setupPath
+
+          # 6. Portable ZIP with the same payload.
+          $prefix = "${{ steps.ver.outputs.prefix }}"
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "dist-release/$prefix.zip" -Force
+          Remove-Item -Recurse -Force $stageDir
+
+          # 7. SHA-256 manifest for both assets (what users and the updater verify).
+          Get-ChildItem "dist-release/*" -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii "dist-release/SHA256SUMS.txt"
+          Get-Content "dist-release/SHA256SUMS.txt"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.ver.outputs.prefix }}
+          path: dist-release/*
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $cleanVer = "${{ steps.ver.outputs.installer_version }}"
+          $prefix = "${{ steps.ver.outputs.prefix }}"
+          $rolling = "${{ steps.ver.outputs.rolling }}"
+          $sha = "${{ steps.ver.outputs.sha }}"
+          $setupName = "vlreplay-setup-$cleanVer-amd64.exe"
+          $files = @(
+            "dist-release/$setupName",
+            "dist-release/$prefix.zip",
+            "dist-release/SHA256SUMS.txt"
+          )
+
+          $exists = $false
+          gh release view "$tag" --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($rolling -eq "true") {
+            $title = "vlreplay latest ($sha)"
+            $notes = @(
+              "Automated rolling build from ``main`` (``$sha``), version ``$cleanVer``.",
+              "",
+              "- **Recommended**: run ``$setupName`` (Windows installer with bundled ``vrfkit.exe``, pre-baked VALORANT map/agent/weapon assets, and an optional ``.vrf`` association).",
+              "- **Portable**: extract ``$prefix.zip`` anywhere and run ``vlreplay.exe``.",
+              "- **Verify**: the SHA-256 in ``SHA256SUMS.txt`` must match ``Get-FileHash -Algorithm SHA256`` of the downloaded file.",
+              "- Rolling builds are unversioned snapshots and are never offered by the in-app updater."
+            ) -join "`n"
+            if (-not $exists) {
+              gh release create "$tag" --target "${{ github.sha }}" --prerelease --title $title --notes $notes
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+            } else {
+              gh release edit "$tag" --target "${{ github.sha }}" --title $title --notes $notes
+              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+              # Delete assets from earlier rolling runs so SHA256SUMS.txt always
+              # covers exactly the files published in this prerelease.
+              $expected = @($setupName, "$prefix.zip", "SHA256SUMS.txt")
+              $current = @(gh release view "$tag" --json assets --jq '.assets[].name')
+              if ($LASTEXITCODE -ne 0) { throw "gh release view --json assets failed with exit code $LASTEXITCODE" }
+              foreach ($asset in $current) {
+                if ($expected -notcontains $asset) {
+                  gh release delete-asset "$tag" $asset --yes
+                  if ($LASTEXITCODE -ne 0) { throw "gh release delete-asset $asset failed with exit code $LASTEXITCODE" }
+                }
+              }
+            }
+            gh release upload "$tag" @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+          } else {
+            $title = "vlreplay $tag"
+            $notes = @(
+              "vlreplay ``$tag`` (Windows x64, version ``$cleanVer``).",
+              "",
+              "- **Installer (recommended)**: ``$setupName`` - includes ``vlreplay.exe`` with PE version/icon/manifest resources, ``vrfkit.exe``, pre-baked VALORANT map/agent/ability/weapon assets (instant offline launch), ``THIRD-PARTY-NOTICES.md`` and an optional ``.vrf`` double-click association (a previous ``.vrf`` handler is restored on uninstall).",
+              "- **Portable ZIP**: ``$prefix.zip`` - extract anywhere and run ``vlreplay.exe``.",
+              "- **Verify**: compare ``Get-FileHash <file> -Algorithm SHA256`` with ``SHA256SUMS.txt``; ``vlreplay.exe --version`` prints the build version.",
+              "- **Updates**: the in-app updater only runs Authenticode-signed installers (fail-closed). If this release is unsigned, update by running this installer manually."
+            ) -join "`n"
+            if (-not $exists) {
+              gh release create "$tag" @files --title $title --notes $notes
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+            } else {
+              gh release upload "$tag" @files --clobber
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            }
+          }

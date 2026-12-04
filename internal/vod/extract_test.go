@@ -1,0 +1,838 @@
+package vod
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The fake tools are never executed: the injected runner records the command
+// line and simulates the child's effects, so CI needs neither yt-dlp, ffmpeg,
+// nor network access.
+var fakeTools = Tools{
+	YTDLP:  filepath.Join("fake-tools", "yt-dlp"),
+	FFmpeg: filepath.Join("fake-tools", "ffmpeg"),
+}
+
+type fakeCall struct {
+	exe  string
+	args []string
+}
+
+type fakeRunner struct {
+	mu    sync.Mutex
+	calls []fakeCall
+	fn    func(ctx context.Context, call fakeCall, stdout, stderr io.Writer) error
+}
+
+func (f *fakeRunner) Run(ctx context.Context, exe string, args []string, stdout, stderr io.Writer) error {
+	call := fakeCall{exe: exe, args: append([]string(nil), args...)}
+	f.mu.Lock()
+	f.calls = append(f.calls, call)
+	f.mu.Unlock()
+	if f.fn != nil {
+		return f.fn(ctx, call, stdout, stderr)
+	}
+	return nil
+}
+
+func (f *fakeRunner) recorded() []fakeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeCall(nil), f.calls...)
+}
+
+// successRunner makes the fake yt-dlp leave a source file and the fake ffmpeg
+// write frames, so the pipeline runs end to end.
+func successRunner(t *testing.T, frames, frameSize int) *fakeRunner {
+	t.Helper()
+	return &fakeRunner{fn: func(_ context.Context, call fakeCall, stdout, _ io.Writer) error {
+		switch call.exe {
+		case fakeTools.YTDLP:
+			out := argValue(t, call.args, "-o")
+			src := strings.Replace(out, "%(ext)s", "mp4", 1)
+			if err := os.WriteFile(src, []byte("fake section bytes"), 0o644); err != nil {
+				t.Fatalf("write fake source: %v", err)
+			}
+			fmt.Fprintln(stdout, "[download]  50.0% of 10.00MiB at 1.00MiB/s ETA 00:05")
+			fmt.Fprintln(stdout, "[download] 100.0% of 10.00MiB in 00:05")
+		case fakeTools.FFmpeg:
+			writeFrames(t, call.args[len(call.args)-1], frames, frameSize)
+			fmt.Fprintln(stdout, "out_time_us=30000000")
+			fmt.Fprintln(stdout, "progress=end")
+		}
+		return nil
+	}}
+}
+
+func testOptions(outDir string) ExtractOptions {
+	return ExtractOptions{
+		URL:             "https://www.youtube.com/watch?v=abcdefghijk",
+		StartSec:        60,
+		EndSec:          120,
+		FPS:             2,
+		OutDir:          outDir,
+		Tools:           fakeTools,
+		downloadTimeout: 5 * time.Second,
+		convertTimeout:  5 * time.Second,
+	}
+}
+
+func argValue(t *testing.T, args []string, name string) string {
+	t.Helper()
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == name {
+			return args[i+1]
+		}
+	}
+	t.Fatalf("%s is missing from %v", name, args)
+	return ""
+}
+
+func hasArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
+}
+
+func writeFrames(t *testing.T, pattern string, n, size int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		path := strings.Replace(pattern, "%06d", fmt.Sprintf("%06d", i), 1)
+		if err := os.WriteFile(path, bytes.Repeat([]byte("x"), size), 0o644); err != nil {
+			t.Fatalf("write fake frame %s: %v", path, err)
+		}
+	}
+}
+
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func assertDirEmpty(t *testing.T, dir string) {
+	t.Helper()
+	if names := dirEntries(t, dir); len(names) != 0 {
+		t.Fatalf("expected %s to be empty, found %v", dir, names)
+	}
+}
+
+type progressEvent struct {
+	stage    Stage
+	fraction float64
+}
+
+type progressLog struct {
+	mu     sync.Mutex
+	events []progressEvent
+}
+
+func (p *progressLog) fn(stage Stage, fraction float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.events = append(p.events, progressEvent{stage: stage, fraction: fraction})
+}
+
+func (p *progressLog) snapshot() []progressEvent {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]progressEvent(nil), p.events...)
+}
+
+func TestExtractFramesBuildsTheCommands(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	run := successRunner(t, 3, 10)
+	opts.runner = run
+	var progress progressLog
+	opts.Progress = progress.fn
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+
+	calls := run.recorded()
+	if len(calls) != 2 {
+		t.Fatalf("expected yt-dlp then ffmpeg, got %d calls: %+v", len(calls), calls)
+	}
+	down, enc := calls[0], calls[1]
+	if down.exe != fakeTools.YTDLP || enc.exe != fakeTools.FFmpeg {
+		t.Fatalf("unexpected tool order: %q then %q", down.exe, enc.exe)
+	}
+
+	// yt-dlp: only the requested section, at most 1080p mp4, cut exactly.
+	if got := argValue(t, down.args, "--download-sections"); got != "*60.000-120.000" {
+		t.Errorf("--download-sections = %q, want *60.000-120.000", got)
+	}
+	if got := argValue(t, down.args, "-f"); !strings.Contains(got, "height<=1080") || !strings.Contains(got, "mp4") {
+		t.Errorf("-f = %q, want an mp4 <=1080p selector", got)
+	}
+	if got := argValue(t, down.args, "--ffmpeg-location"); got != filepath.Dir(fakeTools.FFmpeg) {
+		t.Errorf("--ffmpeg-location = %q, want %q", got, filepath.Dir(fakeTools.FFmpeg))
+	}
+	if !hasArg(down.args, "--no-playlist") || !hasArg(down.args, "--no-part") ||
+		!hasArg(down.args, "--force-keyframes-at-cuts") || !hasArg(down.args, "--newline") {
+		t.Errorf("yt-dlp is missing required flags: %v", down.args)
+	}
+	if n := len(down.args); n < 2 || down.args[n-2] != "--" || down.args[n-1] != opts.URL {
+		t.Errorf("the URL must be last and preceded by --: %v", down.args)
+	}
+	output := argValue(t, down.args, "-o")
+	if filepath.Base(output) != "source.%(ext)s" {
+		t.Errorf("-o = %q, want a source.%%(ext)s pattern", output)
+	}
+	staging := filepath.Dir(output)
+	if !strings.HasPrefix(filepath.Base(staging), ".vod-download-") {
+		t.Errorf("download staging %q is not a .vod-download-* directory", staging)
+	}
+	if filepath.Dir(staging) != outDir {
+		t.Errorf("staging %q is not inside the output directory %q", staging, outDir)
+	}
+
+	// ffmpeg: sample the trimmed section at fps, bounded by the frame budget.
+	if got := argValue(t, enc.args, "-ss"); got != "0" {
+		t.Errorf("-ss = %q, want 0", got)
+	}
+	if got := argValue(t, enc.args, "-t"); got != "60.000" {
+		t.Errorf("-t = %q, want 60.000", got)
+	}
+	if got := argValue(t, enc.args, "-vf"); got != "fps=2" {
+		t.Errorf("-vf = %q, want fps=2", got)
+	}
+	if got := argValue(t, enc.args, "-frames:v"); got != "6001" {
+		t.Errorf("-frames:v = %q, want 6001 (the budget plus one)", got)
+	}
+	if got := argValue(t, enc.args, "-start_number"); got != "1" {
+		t.Errorf("-start_number = %q, want 1", got)
+	}
+	if !hasArg(enc.args, "-an") || !hasArg(enc.args, "-y") {
+		t.Errorf("ffmpeg is missing -an/-y: %v", enc.args)
+	}
+	if got := enc.args[len(enc.args)-1]; got != filepath.Join(outDir, "frame_%06d.jpg") {
+		t.Errorf("output pattern = %q, want %q", got, filepath.Join(outDir, "frame_%06d.jpg"))
+	}
+
+	// The result counts exactly what is on disk, in order.
+	if res.Dir != outDir || res.Frames != 3 || res.Bytes != 30 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if len(res.Files) != 3 || filepath.Base(res.Files[0]) != "frame_000001.jpg" {
+		t.Fatalf("unexpected frames: %v", res.Files)
+	}
+
+	// Staging is gone and only frames remain.
+	for _, name := range dirEntries(t, outDir) {
+		if strings.HasPrefix(name, ".vod-download-") {
+			t.Errorf("staging directory %q survived a successful run", name)
+		}
+	}
+
+	// Progress runs download then convert, ends at 1.0, and reports the
+	// download percentage the child printed.
+	events := progress.snapshot()
+	if len(events) == 0 {
+		t.Fatal("no progress reports")
+	}
+	if events[0].stage != StageDownload {
+		t.Errorf("first progress stage = %q, want %q", events[0].stage, StageDownload)
+	}
+	sawHalf := false
+	for _, ev := range events {
+		if ev.stage == StageDownload && math.Abs(ev.fraction-0.5) < 1e-9 {
+			sawHalf = true
+		}
+		if ev.fraction < 0 || ev.fraction > 1 {
+			t.Errorf("progress %v is outside [0,1]", ev)
+		}
+	}
+	if !sawHalf {
+		t.Errorf("no 50%% download report: %v", events)
+	}
+	if last := events[len(events)-1]; last.stage != StageConvert || last.fraction != 1 {
+		t.Errorf("last progress = %v, want convert at 1", last)
+	}
+}
+
+func TestExtractFramesClampsFPS(t *testing.T) {
+	cases := []struct {
+		name string
+		fps  float64
+		want string
+	}{
+		{"unset", 0, "fps=1"},
+		{"negative", -3, "fps=1"},
+		{"nan", math.NaN(), "fps=1"},
+		{"below minimum", 0.4, "fps=1"},
+		{"fractional", 2.5, "fps=2.5"},
+		{"above maximum", 99, "fps=5"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOptions(t.TempDir())
+			opts.FPS = tc.fps
+			run := successRunner(t, 1, 1)
+			opts.runner = run
+			if _, err := ExtractFrames(context.Background(), opts); err != nil {
+				t.Fatalf("ExtractFrames: %v", err)
+			}
+			calls := run.recorded()
+			if got := argValue(t, calls[1].args, "-vf"); got != tc.want {
+				t.Errorf("fps %v produced %q, want %q", tc.fps, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtractFramesFormatsPNG(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.Format = FormatPNG
+	run := successRunner(t, 1, 4)
+	opts.runner = run
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	calls := run.recorded()
+	if got := calls[1].args[len(calls[1].args)-1]; got != filepath.Join(outDir, "frame_%06d.png") {
+		t.Errorf("output pattern = %q, want frame_%%06d.png", got)
+	}
+	if hasArg(calls[1].args, "-q:v") {
+		t.Errorf("-q:v is a JPEG option and must not be passed for PNG: %v", calls[1].args)
+	}
+	if res.Frames != 1 || filepath.Ext(res.Files[0]) != ".png" {
+		t.Errorf("unexpected result: %+v", res)
+	}
+}
+
+func TestExtractFramesRejectsUnknownFormat(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.Format = "webp"
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+	if _, err := ExtractFrames(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "unsupported frame format") {
+		t.Fatalf("unknown format must be rejected, got %v", err)
+	}
+	if len(run.recorded()) != 0 {
+		t.Fatal("no tool may run for an invalid request")
+	}
+}
+
+func TestExtractFramesAcceptsOneMapRange(t *testing.T) {
+	// One VALORANT map runs 45–60 minutes once tech pauses and overtime are
+	// counted, and the cap itself must be usable rather than only "one second
+	// short of it". 1 fps keeps both inside MaxFrames (4500 at most).
+	for _, seconds := range []float64{60 * 60, MaxRangeSeconds} {
+		t.Run(fmt.Sprintf("%.0fs", seconds), func(t *testing.T) {
+			opts := testOptions(t.TempDir())
+			opts.StartSec, opts.EndSec, opts.FPS = 0, seconds, 1
+			opts.runner = successRunner(t, 1, 1)
+			if _, err := ExtractFrames(context.Background(), opts); err != nil {
+				t.Fatalf("a %.0f second range must be accepted: %v", seconds, err)
+			}
+		})
+	}
+}
+
+func TestExtractFramesRejectsOverlongRange(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "out")
+	opts := testOptions(outDir)
+	opts.StartSec, opts.EndSec = 0, MaxRangeSeconds+1
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrRangeTooLong) {
+		t.Fatalf("error = %v, want ErrRangeTooLong", err)
+	}
+	if !strings.Contains(err.Error(), "75 minutes") {
+		t.Errorf("the error must name the new cap: %v", err)
+	}
+	if len(run.recorded()) != 0 {
+		t.Fatal("no tool may run for an overlong range")
+	}
+	if _, statErr := os.Stat(outDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("the output directory must not be created for a rejected request")
+	}
+}
+
+// TestDownloadTimeoutForCoversDownloadAndReencode pins the section budget. Two
+// costs are compared and the larger wins: the bytes on the wire (~0.56s per
+// media second at the measured 0.9 MB/s) and the keyframe re-encode
+// --force-keyframes-at-cuts triggers (~0.8s per media second at the measured
+// 1.25x, budgeted as 1.6x plus a minute).
+func TestDownloadTimeoutForCoversDownloadAndReencode(t *testing.T) {
+	cases := []struct {
+		name       string
+		start, end float64
+		want       time.Duration
+	}{
+		{"short section", 0, 60, minDownloadTimeout},
+		{"ten minutes", 0, 600, 17 * time.Minute},
+		{"twenty minutes", 0, 1200, 33 * time.Minute},
+		{"the 75 minute cap", 0, MaxRangeSeconds, maxDownloadTimeout},
+		{"past the cap is clamped", 0, 3 * MaxRangeSeconds, maxDownloadTimeout},
+		{"empty range", 0, 0, minDownloadTimeout},
+		{"non-finite range", math.NaN(), 10, minDownloadTimeout},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := downloadTimeoutFor(tc.start, tc.end); got != tc.want {
+				t.Fatalf("downloadTimeoutFor(%v, %v) = %s, want %s", tc.start, tc.end, got, tc.want)
+			}
+		})
+	}
+	// The measured re-encode advances 1.25 media seconds per wall second, so
+	// every supported section length must get at least that wall time. The
+	// byte model alone missed it: 1200s got 666.7s and the run was killed.
+	for _, seconds := range []float64{600, 1200, MaxRangeSeconds} {
+		got := downloadTimeoutFor(0, seconds)
+		required := time.Duration(seconds / 1.25 * float64(time.Second))
+		if got < required {
+			t.Errorf("downloadTimeoutFor(0, %.0f) = %s, below the %.0fs the measured re-encode needs",
+				seconds, got, required.Seconds())
+		}
+	}
+	if downloadTimeoutFor(0, 30*60) <= downloadTimeoutFor(0, 10*60) {
+		t.Error("the download budget must grow with the range")
+	}
+}
+
+// TestExtractFramesBudgetsTheDownloadByRangeLength checks the wiring: a run
+// without an explicit timeout hands yt-dlp the range-proportional budget.
+func TestExtractFramesBudgetsTheDownloadByRangeLength(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.StartSec, opts.EndSec, opts.FPS = 0, 60*60, 1
+	opts.downloadTimeout = 0
+
+	success := successRunner(t, 1, 1)
+	var budget time.Duration
+	opts.runner = &fakeRunner{fn: func(ctx context.Context, call fakeCall, stdout, stderr io.Writer) error {
+		if call.exe == fakeTools.YTDLP {
+			if deadline, ok := ctx.Deadline(); ok {
+				budget = time.Until(deadline)
+			}
+		}
+		return success.fn(ctx, call, stdout, stderr)
+	}}
+
+	if _, err := ExtractFrames(context.Background(), opts); err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	want := downloadTimeoutFor(opts.StartSec, opts.EndSec)
+	if budget < want-5*time.Second || budget > want+5*time.Second {
+		t.Fatalf("yt-dlp budget = %s, want %s for a one-hour range", budget, want)
+	}
+}
+
+func TestExtractFramesRejectsTooManyFrames(t *testing.T) {
+	// 75 minutes at 5 fps is 22500 frames: the range fits, the frame budget
+	// does not.
+	opts := testOptions(t.TempDir())
+	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxRangeSeconds, MaxFPS
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrTooManyFrames) {
+		t.Fatalf("error = %v, want ErrTooManyFrames", err)
+	}
+	if want := fmt.Sprint(MaxRangeSeconds * MaxFPS); !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "6000") {
+		t.Errorf("the error must name the requested and the allowed frame counts: %v", err)
+	}
+	if len(run.recorded()) != 0 {
+		t.Fatal("no tool may run when the frame budget is already exceeded")
+	}
+
+	// Exactly the budget is allowed.
+	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxFrames/MaxFPS, MaxFPS
+	opts.runner = successRunner(t, 1, 1)
+	if _, err := ExtractFrames(context.Background(), opts); err != nil {
+		t.Fatalf("exactly %d frames must be allowed: %v", MaxFrames, err)
+	}
+}
+
+func TestExtractFramesRejectsInvalidRange(t *testing.T) {
+	cases := []struct {
+		name       string
+		start, end float64
+	}{
+		{"negative start", -1, 10},
+		{"empty", 10, 10},
+		{"reversed", 20, 10},
+		{"nan", math.NaN(), 10},
+		{"infinite", 0, math.Inf(1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOptions(t.TempDir())
+			opts.StartSec, opts.EndSec = tc.start, tc.end
+			run := successRunner(t, 1, 1)
+			opts.runner = run
+			_, err := ExtractFrames(context.Background(), opts)
+			if !errors.Is(err, ErrInvalidRange) {
+				t.Fatalf("error = %v, want ErrInvalidRange", err)
+			}
+			if len(run.recorded()) != 0 {
+				t.Fatal("no tool may run for an invalid range")
+			}
+		})
+	}
+}
+
+func TestValidateVODURL(t *testing.T) {
+	accepted := []string{
+		"https://www.youtube.com/watch?v=abcdefghijk&t=60",
+		"https://youtu.be/abcdefghijk?t=120",
+		"https://m.youtube.com/watch?v=abcdefghijk",
+		"http://twitch.tv/videos/123456789",
+		"https://www.twitch.tv/videos/123456789?t=1h2m3s",
+		"https://clips.twitch.tv/SomeClipSlug",
+	}
+	for _, raw := range accepted {
+		if _, err := validateVODURL(raw); err != nil {
+			t.Errorf("validateVODURL(%q) = %v, want accepted", raw, err)
+		}
+	}
+
+	rejected := []string{
+		"",
+		"   ",
+		"file:///C:/Windows/win.ini",
+		"ftp://youtube.com/watch?v=abcdefghijk",
+		"https://evil.example/watch?v=abcdefghijk",
+		// A suffix match must not accept a look-alike host.
+		"https://youtube.com.evil.example/watch?v=abcdefghijk",
+		"https://user:password@youtube.com/watch?v=abcdefghijk",
+	}
+	for _, raw := range rejected {
+		if _, err := validateVODURL(raw); !errors.Is(err, ErrInvalidURL) {
+			t.Errorf("validateVODURL(%q) = %v, want ErrInvalidURL", raw, err)
+		}
+	}
+}
+
+func TestExtractFramesRejectsForeignURLs(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.URL = "file:///C:/Windows/win.ini"
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrInvalidURL) {
+		t.Fatalf("error = %v, want ErrInvalidURL", err)
+	}
+	if len(run.recorded()) != 0 {
+		t.Fatal("no tool may run for a foreign URL")
+	}
+}
+
+func TestExtractFramesRequiresToolsAndOutDir(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.Tools = Tools{}
+	run := successRunner(t, 1, 1)
+	opts.runner = run
+	if _, err := ExtractFrames(context.Background(), opts); !errors.Is(err, ErrToolNotFound) {
+		t.Fatalf("error = %v, want ErrToolNotFound", err)
+	}
+
+	opts = testOptions("  ")
+	opts.runner = run
+	if _, err := ExtractFrames(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "output directory is empty") {
+		t.Fatalf("an empty output directory must be rejected, got %v", err)
+	}
+	if len(run.recorded()) != 0 {
+		t.Fatal("no tool may run without resolved tools or an output directory")
+	}
+}
+
+func TestExtractFramesCancelsAndCleansUp(t *testing.T) {
+	outDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	opts := testOptions(outDir)
+	run := &fakeRunner{fn: func(ctx context.Context, _ fakeCall, _, _ io.Writer) error {
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	opts.runner = run
+
+	res, err := ExtractFrames(ctx, opts)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if res != nil {
+		t.Fatalf("a cancelled extraction must not return a result: %+v", res)
+	}
+	if got := len(run.recorded()); got != 1 {
+		t.Errorf("expected only the download to start, got %d calls", got)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestExtractFramesTimesOut(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.downloadTimeout = 20 * time.Millisecond
+	opts.runner = &fakeRunner{fn: func(ctx context.Context, _ fakeCall, _, _ io.Writer) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "did not finish within") {
+		t.Errorf("the timeout error must name the stage limit: %v", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+// TestExtractFramesCapturesFullToolStderr proves ToolStderr is a diagnostics
+// tap on both children: it keeps every stderr line, with a tool header, and
+// never copies stdout progress into it.
+func TestExtractFramesCapturesFullToolStderr(t *testing.T) {
+	outDir := t.TempDir()
+	var diag bytes.Buffer
+	opts := testOptions(outDir)
+	opts.ToolStderr = &diag
+
+	var counter int
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, stdout, stderr io.Writer) error {
+		counter++
+		switch call.exe {
+		case fakeTools.YTDLP:
+			out := argValue(t, call.args, "-o")
+			if err := os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644); err != nil {
+				return err
+			}
+			fmt.Fprintln(stdout, "[download]  50.0% of 10.00MiB at 1.00MiB/s")
+			fmt.Fprintln(stderr, "yt-dlp warning one")
+			fmt.Fprintln(stderr, "yt-dlp warning two")
+		case fakeTools.FFmpeg:
+			writeFrames(t, call.args[len(call.args)-1], 2, 4)
+			fmt.Fprintln(stdout, "out_time_us=1000000")
+			fmt.Fprintln(stderr, "ffmpeg error one")
+		}
+		return nil
+	}}
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if res.Frames != 2 {
+		t.Fatalf("frames = %d, want 2", res.Frames)
+	}
+	if counter != 2 {
+		t.Fatalf("runner calls = %d, want 2", counter)
+	}
+	text := diag.String()
+	for _, want := range []string{
+		"--- yt-dlp stderr ---\nyt-dlp warning one\nyt-dlp warning two",
+		"--- ffmpeg stderr ---\nffmpeg error one",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("ToolStderr is missing %q\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "[download]") || strings.Contains(text, "out_time_us") {
+		t.Errorf("ToolStderr must not receive stdout progress:\n%s", text)
+	}
+}
+
+func TestExtractFramesCleansUpOnDownloadFailure(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.runner = &fakeRunner{fn: func(_ context.Context, _ fakeCall, _, stderr io.Writer) error {
+		fmt.Fprintln(stderr, "ERROR: [youtube] abcdefghijk: Video unavailable")
+		return errors.New("exit status 1")
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "yt-dlp failed") {
+		t.Fatalf("error = %v, want a yt-dlp failure", err)
+	}
+	if !strings.Contains(err.Error(), "Video unavailable") {
+		t.Errorf("the error must include the child's output: %v", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestExtractFramesCleansUpOnConvertFailure(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, stdout, stderr io.Writer) error {
+		if call.exe == fakeTools.YTDLP {
+			out := argValue(t, call.args, "-o")
+			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		// ffmpeg wrote two frames before it gave up.
+		writeFrames(t, call.args[len(call.args)-1], 2, 4)
+		fmt.Fprintln(stdout, "progress=end")
+		fmt.Fprintln(stderr, "Invalid data found when processing input")
+		return errors.New("exit status 1")
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "ffmpeg failed") {
+		t.Fatalf("error = %v, want an ffmpeg failure", err)
+	}
+	if !strings.Contains(err.Error(), "Invalid data found") {
+		t.Errorf("the error must include the child's output: %v", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestExtractFramesReportsNoFrames(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, _ io.Writer) error {
+		if call.exe == fakeTools.YTDLP {
+			out := argValue(t, call.args, "-o")
+			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		return nil // ffmpeg succeeds without writing a frame
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrNoFrames) {
+		t.Fatalf("error = %v, want ErrNoFrames", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestExtractFramesReplacesStaleFrames(t *testing.T) {
+	outDir := t.TempDir()
+	for _, name := range []string{"frame_000001.jpg", "frame_000009.jpg"} {
+		if err := os.WriteFile(filepath.Join(outDir, name), []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := testOptions(outDir)
+	opts.runner = successRunner(t, 3, 4)
+
+	res, err := ExtractFrames(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if res.Frames != 3 || res.Bytes != 12 {
+		t.Fatalf("stale frames leaked into the result: %+v", res)
+	}
+	for _, name := range dirEntries(t, outDir) {
+		if name == "frame_000009.jpg" {
+			t.Errorf("a leftover frame from an earlier run survived")
+		}
+	}
+}
+
+func TestExtractFramesEnforcesFrameLimit(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.StartSec, opts.EndSec, opts.FPS = 0, 1200, 1
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, _ io.Writer) error {
+		if call.exe == fakeTools.YTDLP {
+			out := argValue(t, call.args, "-o")
+			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		// More frames than the budget allows, as a runaway filter would.
+		writeFrames(t, call.args[len(call.args)-1], MaxFrames+1, 1)
+		return nil
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrTooManyFrames) {
+		t.Fatalf("error = %v, want ErrTooManyFrames", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestExtractFramesEnforcesByteLimit(t *testing.T) {
+	outDir := t.TempDir()
+	opts := testOptions(outDir)
+	opts.runner = &fakeRunner{fn: func(_ context.Context, call fakeCall, _, _ io.Writer) error {
+		if call.exe == fakeTools.YTDLP {
+			out := argValue(t, call.args, "-o")
+			return os.WriteFile(strings.Replace(out, "%(ext)s", "mp4", 1), []byte("bytes"), 0o644)
+		}
+		pattern := call.args[len(call.args)-1]
+		writeFrames(t, pattern, 1, 4)
+		// Extend the frame to just over the byte budget without writing 2 GiB.
+		return os.Truncate(strings.Replace(pattern, "%06d", "000001", 1), MaxOutputBytes+1)
+	}}
+
+	_, err := ExtractFrames(context.Background(), opts)
+	if !errors.Is(err, ErrOutputTooLarge) {
+		t.Fatalf("error = %v, want ErrOutputTooLarge", err)
+	}
+	assertDirEmpty(t, outDir)
+}
+
+func TestProgressMicroseconds(t *testing.T) {
+	cases := []struct {
+		line string
+		want int64
+		ok   bool
+	}{
+		{"out_time_us=1500000", 1500000, true},
+		{"out_time_ms=2500000", 2500000, true},
+		{" out_time_us=1000 ", 1000, true},
+		{"out_time_us=-1", 0, false},
+		{"progress=end", 0, false},
+		{"frame=12", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := progressMicroseconds(tc.line)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("progressMicroseconds(%q) = (%d, %v), want (%d, %v)", tc.line, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestFindSourcePrefersTheLargestFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, size := range map[string]int{"source.mp4": 3, "source.webm": 9, "source.mp4.part": 100, "other.mp4": 50} {
+		if err := os.WriteFile(filepath.Join(dir, name), bytes.Repeat([]byte("x"), size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := findSource(dir)
+	if err != nil {
+		t.Fatalf("findSource: %v", err)
+	}
+	if filepath.Base(got) != "source.webm" {
+		t.Fatalf("findSource = %q, want source.webm", got)
+	}
+
+	if _, err := findSource(t.TempDir()); err == nil {
+		t.Fatal("an empty staging directory must be an error")
+	}
+}

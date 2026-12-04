@@ -1,0 +1,31 @@
+# Build outputs
+build/
+.mygo/
+*.exe
+*.dll
+*.so
+*.dylib
+coverage/
+
+# Runtime assets staged next to packaged executables
+resources/assets/
+
+# Local caches & user data
+data/cache/
+*.sqlite3
+*.db
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local QA artifacts (screenshots, audit JSON)
+output/
+node_modules/
+.playwright-cli/
+.mutator/
+
+# Local-only scratch notes and QA logs
+docs/local/

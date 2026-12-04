@@ -1,0 +1,1251 @@
+package vodanalyze
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sitne/vlreplay/internal/minimap"
+)
+
+// testFrame returns a small non-uniform frame for tests that only need a
+// decodable image.
+func testFrame(w, h int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{
+				R: uint8((x*17 + y*31) % 256),
+				G: uint8((x*7 + y*13) % 256),
+				B: uint8((x*3 + y*11) % 256),
+				A: 255,
+			})
+		}
+	}
+	return img
+}
+
+type sliceSource struct {
+	frames []SourceFrame
+	err    error
+}
+
+func (s *sliceSource) Frames(ctx context.Context, yield func(SourceFrame) error) error {
+	for _, frame := range s.frames {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := yield(frame); err != nil {
+			return err
+		}
+	}
+	return s.err
+}
+
+type sequenceDetector struct {
+	frames [][]minimap.Candidate
+	calls  int
+	err    error
+}
+
+func (d *sequenceDetector) Detect(image.Image, image.Rectangle) ([]minimap.Candidate, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	if d.calls >= len(d.frames) {
+		d.calls++
+		return nil, nil
+	}
+	out := d.frames[d.calls]
+	d.calls++
+	return out, nil
+}
+
+func testOptions(source FrameSource, detector minimap.Detector) Options {
+	return Options{
+		Source:    source,
+		Detector:  detector,
+		Transform: minimap.Transform{X0: 100, Y0: 50, Size: 400, Score: 0.75},
+		MapName:   "ascent",
+		StartSec:  0,
+		EndSec:    10,
+		FPS:       2,
+		Tracking:  TrackingOptions{MaxAge: 3, MaxDistanceFraction: 0.05},
+	}
+}
+
+func detectOne(agent, role string, x, y float64) []minimap.Candidate {
+	return []minimap.Candidate{{
+		Agent:      agent,
+		Role:       role,
+		PX:         x,
+		PY:         y,
+		AgentScore: 0.9,
+		RingScore:  0.2,
+	}}
+}
+
+func TestAnalyzeKeepsIDsAlongKnownTrajectories(t *testing.T) {
+	frames := make([]SourceFrame, 6)
+	detections := make([][]minimap.Candidate, 6)
+	for i := range frames {
+		frames[i] = SourceFrame{TMs: int64(i) * 500, Image: testFrame(16, 16)}
+		detections[i] = []minimap.Candidate{
+			{Agent: "jett", Role: minimap.RoleAttack, PX: 100 + 10*float64(i), PY: 50, AgentScore: 0.9},
+			{Agent: "omen", Role: minimap.RoleDefense, PX: 300, PY: 300 - 5*float64(i), AgentScore: 0.8},
+		}
+	}
+	analysis, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{frames: detections},
+	))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if len(analysis.Frames) != len(frames) {
+		t.Fatalf("frames = %d, want %d", len(analysis.Frames), len(frames))
+	}
+	for i, frame := range analysis.Frames {
+		if len(frame.Agents) != 2 {
+			t.Fatalf("frame %d agents = %d, want 2", i, len(frame.Agents))
+		}
+		if frame.Agents[0].ID != "a1" || frame.Agents[1].ID != "a2" {
+			t.Fatalf("frame %d IDs = %q,%q, want a1,a2", i, frame.Agents[0].ID, frame.Agents[1].ID)
+		}
+		if frame.Agents[0].Agent != "jett" || frame.Agents[0].Role != minimap.RoleAttack {
+			t.Fatalf("frame %d first agent = %+v", i, frame.Agents[0])
+		}
+		if frame.Agents[1].Agent != "omen" || frame.Agents[1].Role != minimap.RoleDefense {
+			t.Fatalf("frame %d second agent = %+v", i, frame.Agents[1])
+		}
+	}
+	if got, want := analysis.Frames[5].Agents[0].X, 0.125; got != want {
+		t.Errorf("last jett x = %v, want %v", got, want)
+	}
+	if got, want := analysis.Frames[5].Agents[1].Y, 0.5625; got != want {
+		t.Errorf("last omen y = %v, want %v", got, want)
+	}
+	if got, want := analysis.Frames[0].Agents[0].X, 0.0; got != want {
+		t.Errorf("first jett x = %v, want %v", got, want)
+	}
+	if got, want := analysis.Frames[0].Agents[0].Score, 0.9; got != want {
+		t.Errorf("first jett score = %v, want %v", got, want)
+	}
+}
+
+func TestAnalyzeRetiresIDsAfterTheGap(t *testing.T) {
+	frames := make([]SourceFrame, 6)
+	detections := make([][]minimap.Candidate, 6)
+	for i := range frames {
+		frames[i] = SourceFrame{TMs: int64(i) * 500, Image: testFrame(8, 8)}
+	}
+	detections[0] = detectOne("jett", minimap.RoleAttack, 100, 100)
+	detections[1] = detectOne("jett", minimap.RoleAttack, 102, 100)
+	detections[5] = detectOne("jett", minimap.RoleAttack, 110, 100)
+
+	opts := testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{frames: detections},
+	)
+	// The roster merge would treat a1 and a2 as one player; this test is about
+	// the tracker's ID lifecycle, so turn the bound off.
+	opts.MaxRoster = -1
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got := analysis.Frames[1].Agents[0].ID; got != "a1" {
+		t.Fatalf("frame 1 ID = %q, want a1", got)
+	}
+	if len(analysis.Frames[3].Agents) != 0 {
+		t.Fatalf("frame 3 agents = %+v, want none", analysis.Frames[3].Agents)
+	}
+	if got := analysis.Frames[5].Agents[0].ID; got != "a2" {
+		t.Fatalf("frame 5 ID = %q, want a2 after a 4-frame gap", got)
+	}
+}
+
+func TestAnalyzeKeepsIDAcrossShortGap(t *testing.T) {
+	frames := []SourceFrame{
+		{TMs: 0, Image: testFrame(8, 8)},
+		{TMs: 500, Image: testFrame(8, 8)},
+		{TMs: 1000, Image: testFrame(8, 8)},
+	}
+	detections := [][]minimap.Candidate{
+		detectOne("jett", minimap.RoleAttack, 100, 100),
+		nil,
+		detectOne("jett", minimap.RoleAttack, 103, 100),
+	}
+	analysis, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{frames: detections},
+	))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got := analysis.Frames[2].Agents[0].ID; got != "a1" {
+		t.Fatalf("frame 2 ID = %q, want a1 across a one-frame gap", got)
+	}
+}
+
+func TestAnalyzeClampsFPS(t *testing.T) {
+	cases := []struct {
+		in   float64
+		want float64
+	}{
+		{0, 2},
+		{-3, 2},
+		{math.NaN(), 2},
+		{math.Inf(1), 2},
+		{0.4, 1},
+		{2.5, 2.5},
+		{99, 5},
+	}
+	for _, tc := range cases {
+		opts := testOptions(
+			&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}},
+			&sequenceDetector{frames: [][]minimap.Candidate{nil}},
+		)
+		opts.FPS = tc.in
+		analysis, err := Analyze(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("FPS %v: %v", tc.in, err)
+		}
+		if analysis.FPS != tc.want {
+			t.Errorf("FPS %v -> %v, want %v", tc.in, analysis.FPS, tc.want)
+		}
+	}
+}
+
+func TestAnalyzeValidatesOptions(t *testing.T) {
+	source := &sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}}
+	valid := testOptions(source, &sequenceDetector{frames: [][]minimap.Candidate{nil}})
+
+	tests := []struct {
+		name   string
+		mutate func(*Options)
+		want   error
+	}{
+		{"missing map", func(o *Options) { o.MapName = "  " }, ErrInvalidMap},
+		{"negative start", func(o *Options) { o.StartSec = -1 }, ErrInvalidRange},
+		{"empty range", func(o *Options) { o.EndSec = o.StartSec }, ErrInvalidRange},
+		{"non-finite end", func(o *Options) { o.EndSec = math.Inf(1) }, ErrInvalidRange},
+		{"range too long", func(o *Options) { o.EndSec = MaxRangeSeconds + 1 }, ErrRangeTooLong},
+		{"missing URL", func(o *Options) { o.Source = nil; o.URL = "" }, ErrMissingURL},
+		{"missing transform", func(o *Options) { o.Transform = minimap.Transform{} }, ErrMissingTransform},
+		{"negative max age", func(o *Options) { o.Tracking.MaxAge = -1 }, ErrInvalidTracking},
+		{"negative max IDs", func(o *Options) { o.Tracking.MaxIDs = -1 }, ErrInvalidTracking},
+		{"bad distance", func(o *Options) { o.Tracking.MaxDistanceFraction = 1.5 }, ErrInvalidTracking},
+		{"NaN distance", func(o *Options) { o.Tracking.MaxDistanceFraction = math.NaN() }, ErrInvalidTracking},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := valid
+			source := &sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}}
+			opts.Source = source
+			tc.mutate(&opts)
+			_, err := Analyze(context.Background(), opts)
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Analyze: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	opts := valid
+	opts.Source = &sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}}
+	opts.Pad = -1
+	if _, err := Analyze(context.Background(), opts); err == nil {
+		t.Fatal("negative pad succeeded")
+	}
+}
+
+func TestAnalyzeRequiresARealFrameSource(t *testing.T) {
+	opts := Options{
+		Source:    &sliceSource{},
+		Detector:  &sequenceDetector{},
+		Transform: minimap.Transform{Size: 400},
+		MapName:   "ascent",
+		StartSec:  0,
+		EndSec:    10,
+	}
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrNoFrames) {
+		t.Fatalf("err = %v, want ErrNoFrames", err)
+	}
+}
+
+func TestAnalyzeRejectsEmptyFrames(t *testing.T) {
+	opts := testOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: nil}}},
+		&sequenceDetector{frames: [][]minimap.Candidate{nil}},
+	)
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrEmptyFrame) {
+		t.Fatalf("nil image: err = %v, want ErrEmptyFrame", err)
+	}
+
+	opts = testOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: image.NewNRGBA(image.Rect(0, 0, 0, 0))}}},
+		&sequenceDetector{frames: [][]minimap.Candidate{nil}},
+	)
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrEmptyFrame) {
+		t.Fatalf("zero image: err = %v, want ErrEmptyFrame", err)
+	}
+}
+
+func TestAnalyzeKeepsFramesWithZeroDetections(t *testing.T) {
+	frames := []SourceFrame{
+		{TMs: 0, Image: testFrame(8, 8)},
+		{TMs: 500, Image: testFrame(8, 8)},
+	}
+	analysis, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{},
+	))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if len(analysis.Frames) != 2 {
+		t.Fatalf("frames = %d, want 2", len(analysis.Frames))
+	}
+	for i, frame := range analysis.Frames {
+		if frame.Agents == nil {
+			t.Fatalf("frame %d agents is nil, want an empty slice", i)
+		}
+		if len(frame.Agents) != 0 {
+			t.Fatalf("frame %d agents = %+v, want none", i, frame.Agents)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "zero.json")
+	if err := analysis.WriteJSON(path); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(raw), `"agents": []`) {
+		t.Fatalf("JSON does not encode empty agents as []: %s", raw)
+	}
+}
+
+func TestAnalyzeHonoursCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	opts := testOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}},
+		&sequenceDetector{},
+	)
+	if _, err := Analyze(ctx, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled: err = %v, want context.Canceled", err)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	source := &cancellingSource{cancel: cancel}
+	opts.Source = source
+	if _, err := Analyze(ctx, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mid-analysis: err = %v, want context.Canceled", err)
+	}
+}
+
+type cancellingSource struct {
+	cancel context.CancelFunc
+}
+
+func (s *cancellingSource) Frames(ctx context.Context, yield func(SourceFrame) error) error {
+	if err := yield(SourceFrame{TMs: 0, Image: testFrame(8, 8)}); err != nil {
+		return err
+	}
+	s.cancel()
+	return ctx.Err()
+}
+
+func TestAnalyzePropagatesSourceAndDetectorErrors(t *testing.T) {
+	sourceErr := errors.New("source exploded")
+	opts := testOptions(&sliceSource{err: sourceErr}, &sequenceDetector{})
+	opts.Source = &sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}, err: sourceErr}
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, sourceErr) {
+		t.Fatalf("source err = %v, want %v", err, sourceErr)
+	}
+
+	detectorErr := errors.New("detector exploded")
+	opts = testOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}},
+		&sequenceDetector{err: detectorErr},
+	)
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, detectorErr) {
+		t.Fatalf("detector err = %v, want %v", err, detectorErr)
+	}
+}
+
+// testAgentIcon returns a small, aperiodic icon. Aperiodicity keeps the
+// classical detector's NCC template from producing duplicate peaks.
+func testAgentIcon(pattern int) image.Image {
+	const size = 32
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	palette := []color.NRGBA{
+		{R: 30, G: 60, B: 200, A: 255},
+		{R: 210, G: 130, B: 20, A: 255},
+		{R: 50, G: 190, B: 120, A: 255},
+		{R: 180, G: 50, B: 180, A: 255},
+	}
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			h := uint32(pattern+1)*374761393 + uint32(x/4)*668265263 + uint32(y/4)*2147483647
+			h = (h ^ (h >> 13)) * 1274126177
+			h ^= h >> 16
+			img.SetNRGBA(x, y, palette[h%uint32(len(palette))])
+		}
+	}
+	return img
+}
+
+func defaultDetectorOptions(source FrameSource, align func(image.Image) (minimap.Transform, error)) Options {
+	return Options{
+		Source:        source,
+		MapName:       "ascent",
+		StartSec:      0,
+		EndSec:        10,
+		FPS:           2,
+		MapImage:      testFrame(32, 32),
+		AgentIcons:    map[string]image.Image{"jett": testAgentIcon(0)},
+		AttackAgents:  []string{"jett"},
+		MinAlignScore: 0.5,
+		align:         align,
+	}
+}
+
+func TestAnalyzeBuildsTheDefaultDetectorFromTheFirstFrame(t *testing.T) {
+	transform := minimap.Transform{X0: 20, Y0: 20, Size: 400, Score: 0.8}
+	opts := defaultDetectorOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(600, 600)}}},
+		func(image.Image) (minimap.Transform, error) { return transform, nil },
+	)
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got, want := analysis.Transform, (Transform{RotK: 0, X0: 20, Y0: 20, Size: 400, Score: 0.8}); got != want {
+		t.Fatalf("transform = %+v, want %+v", got, want)
+	}
+	if len(analysis.Frames) != 1 {
+		t.Fatalf("frames = %d, want 1", len(analysis.Frames))
+	}
+}
+
+func TestAnalyzeRejectsLowAlignmentScores(t *testing.T) {
+	opts := defaultDetectorOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(600, 600)}}},
+		func(image.Image) (minimap.Transform, error) {
+			return minimap.Transform{Size: 400, Score: 0.1}, nil
+		},
+	)
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrAlignment) {
+		t.Fatalf("err = %v, want ErrAlignment", err)
+	}
+}
+
+// alignmentSequence returns an align seam that reports the given scores in
+// order and repeats the last one. A negative score means the frame cannot be
+// aligned at all (the broadcast is still flying over the map).
+func alignmentSequence(scores ...float64) func(image.Image) (minimap.Transform, error) {
+	calls := 0
+	return func(image.Image) (minimap.Transform, error) {
+		index := calls
+		if index >= len(scores) {
+			index = len(scores) - 1
+		}
+		calls++
+		if scores[index] < 0 {
+			return minimap.Transform{}, errors.New("no minimap in this frame")
+		}
+		return minimap.Transform{X0: 20, Y0: 20, Size: 400, Score: scores[index]}, nil
+	}
+}
+
+// analysisFrames builds a source of n identical decodable frames.
+func analysisFrames(n int) *sliceSource {
+	frames := make([]SourceFrame, n)
+	for i := range frames {
+		frames[i] = SourceFrame{TMs: int64(i) * 500, Image: testFrame(600, 600)}
+	}
+	return &sliceSource{frames: frames}
+}
+
+// TestAnalyzeSkipsLeadingFramesThatFailToAlign pins the real-VOD case: a
+// VLR.gg ?t= clip starts during the broadcast's fly-through, so the first
+// frames have no minimap. Those frames are skipped and the analysis continues
+// with the first frame that aligns.
+func TestAnalyzeSkipsLeadingFramesThatFailToAlign(t *testing.T) {
+	opts := defaultDetectorOptions(analysisFrames(8), alignmentSequence(-1, -1, -1, 0.8))
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if len(analysis.Frames) != 5 {
+		t.Fatalf("frames = %d, want the 5 frames after the 3 skipped ones", len(analysis.Frames))
+	}
+	if got, want := analysis.Frames[0].TMs, int64(1500); got != want {
+		t.Errorf("first analyzed frame = %d ms, want %d ms (the 4th frame)", got, want)
+	}
+	if analysis.Transform.Size != 400 || analysis.Transform.Y0 != 20 {
+		t.Errorf("transform = %+v, want the adopted alignment", analysis.Transform)
+	}
+}
+
+// TestAnalyzeAdoptsTheBestAlignmentInTheSkippedWindow checks that a weak (but
+// accepted) alignment does not win just because it came first: the whole
+// leading window is searched and its highest score is used.
+func TestAnalyzeAdoptsTheBestAlignmentInTheSkippedWindow(t *testing.T) {
+	opts := defaultDetectorOptions(analysisFrames(6), alignmentSequence(0.33, 0.31, 0.40, 0.20, 0.20, 0.20))
+	opts.MinAlignScore = 0.30
+	opts.AlignSkipFrames = 3
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if got := analysis.Transform.Score; math.Abs(got-0.40) > 1e-9 {
+		t.Errorf("transform score = %v, want the best of the window (0.40)", got)
+	}
+	if len(analysis.Frames) != 3 {
+		t.Fatalf("frames = %d, want the 3 frames after the window", len(analysis.Frames))
+	}
+	if got, want := analysis.Frames[0].TMs, int64(1500); got != want {
+		t.Errorf("first analyzed frame = %d ms, want %d ms", got, want)
+	}
+}
+
+// TestAnalyzeFailsWhenNoLeadingFrameAligns is the other half of the retry
+// contract: when the whole window misses, the analysis still fails instead of
+// emitting frames it cannot place on the map.
+func TestAnalyzeFailsWhenNoLeadingFrameAligns(t *testing.T) {
+	opts := defaultDetectorOptions(analysisFrames(8), alignmentSequence(-1))
+	opts.AlignSkipFrames = 2
+	_, err := Analyze(context.Background(), opts)
+	if !errors.Is(err, ErrAlignment) {
+		t.Fatalf("err = %v, want ErrAlignment", err)
+	}
+	if !strings.Contains(err.Error(), "first 3") {
+		t.Errorf("err = %v, want it to report the 3 frames it tried", err)
+	}
+}
+
+// TestAnalyzeReportsAlignmentWhenTheSourceEndsInsideTheWindow checks that a
+// range shorter than the alignment window fails as an alignment failure, not
+// as an empty range: the two have different fixes.
+func TestAnalyzeReportsAlignmentWhenTheSourceEndsInsideTheWindow(t *testing.T) {
+	opts := defaultDetectorOptions(analysisFrames(3), alignmentSequence(-1))
+	_, err := Analyze(context.Background(), opts)
+	if !errors.Is(err, ErrAlignment) {
+		t.Fatalf("err = %v, want ErrAlignment", err)
+	}
+}
+
+// TestAnalyzeAlignSkipFramesCanBeDisabled keeps the strict mode available: a
+// negative AlignSkipFrames aligns on the first frame only.
+func TestAnalyzeAlignSkipFramesCanBeDisabled(t *testing.T) {
+	opts := defaultDetectorOptions(analysisFrames(4), alignmentSequence(-1, 0.8))
+	opts.AlignSkipFrames = -1
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrAlignment) {
+		t.Fatalf("err = %v, want ErrAlignment on the first frame", err)
+	}
+}
+
+func TestAnalyzeRejectsInvalidDefaultDetectorOptions(t *testing.T) {
+	source := &sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}}
+	opts := defaultDetectorOptions(source, func(image.Image) (minimap.Transform, error) {
+		return minimap.Transform{Size: 400, Score: 0.8}, nil
+	})
+	opts.AgentIcons = nil
+	opts.Store = nil
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrNoAgentIcons) {
+		t.Fatalf("missing icons: err = %v, want ErrNoAgentIcons", err)
+	}
+
+	opts = defaultDetectorOptions(source, func(image.Image) (minimap.Transform, error) {
+		return minimap.Transform{Size: 400, Score: 0.8}, nil
+	})
+	opts.AttackAgents = nil
+	opts.DefenseAgents = nil
+	if _, err := Analyze(context.Background(), opts); !errors.Is(err, ErrNoAgents) {
+		t.Fatalf("missing agents: err = %v, want ErrNoAgents", err)
+	}
+}
+
+func TestAnalysisJSONContract(t *testing.T) {
+	detector := &sequenceDetector{frames: [][]minimap.Candidate{
+		{{Agent: "jett", Role: "atk", PX: 140.123456, PY: 130.00004, AgentScore: 0.87654}},
+		{{Agent: "jett", Role: "atk", PX: 141.23456, PY: 130.00004, AgentScore: 0.87654}},
+	}}
+	opts := testOptions(
+		&sliceSource{frames: []SourceFrame{
+			{TMs: 0, Image: testFrame(8, 8)},
+			{TMs: 500, Image: testFrame(8, 8)},
+		}},
+		detector,
+	)
+	opts.Transform = minimap.Transform{X0: 100, Y0: 50, Size: 400, Score: 0.75}
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "nested", "analysis.json")
+	if err := analysis.WriteJSON(path); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	want := `{
+  "mapName": "ascent",
+  "fps": 2,
+  "transform": {
+    "rotK": 0,
+    "x0": 100,
+    "y0": 50,
+    "size": 400,
+    "score": 0.75
+  },
+  "frames": [
+    {
+      "tMs": 0,
+      "agents": [
+        {
+          "id": "a1",
+          "agent": "jett",
+          "role": "atk",
+          "x": 0.1003,
+          "y": 0.2,
+          "score": 0.8765
+        }
+      ]
+    },
+    {
+      "tMs": 500,
+      "agents": [
+        {
+          "id": "a1",
+          "agent": "jett",
+          "role": "atk",
+          "x": 0.1031,
+          "y": 0.2,
+          "score": 0.8765
+        }
+      ]
+    }
+  ]
+}
+`
+	if got := string(raw); got != want {
+		t.Fatalf("JSON mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+func TestWriteJSONReplacesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "analysis.json")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analysis := &Analysis{MapName: "ascent", FPS: 2, Frames: []Frame{}}
+	if err := analysis.WriteJSON(path); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "old") || !strings.Contains(string(raw), `"frames": []`) {
+		t.Fatalf("unexpected JSON: %s", raw)
+	}
+}
+
+func TestWriteJSONRejectsEmptyPaths(t *testing.T) {
+	var nilAnalysis *Analysis
+	if err := nilAnalysis.WriteJSON("x.json"); err == nil {
+		t.Fatal("nil analysis succeeded")
+	}
+	analysis := &Analysis{}
+	if err := analysis.WriteJSON(" "); err == nil {
+		t.Fatal("empty path succeeded")
+	}
+}
+
+func TestTrackerEmitsCreationOrder(t *testing.T) {
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+	transform := minimap.Transform{X0: 0, Y0: 0, Size: 400}
+	first := tr.update(0, []minimap.Candidate{
+		{Agent: "sova", Role: "def", PX: 300, PY: 300},
+		{Agent: "jett", Role: "atk", PX: 100, PY: 100},
+	}, transform)
+	second := tr.update(1, []minimap.Candidate{
+		{Agent: "jett", Role: "atk", PX: 101, PY: 100},
+		{Agent: "sova", Role: "def", PX: 299, PY: 300},
+	}, transform)
+	var got []string
+	for _, agent := range second {
+		got = append(got, agent.ID)
+	}
+	if !reflect.DeepEqual(got, []string{"a1", "a2"}) {
+		t.Fatalf("IDs = %v, want [a1 a2] in creation order", got)
+	}
+	if first[0].ID != "a1" || first[1].ID != "a2" {
+		t.Fatalf("first frame IDs = %q,%q", first[0].ID, first[1].ID)
+	}
+}
+
+// TestTrackerReusesRetiredIDs pins the first ID-budget rule: a candidate that
+// matches nothing must reuse a retired ID of the same role instead of issuing
+// a new one, while a different role still gets its own ID.
+func TestTrackerReusesRetiredIDs(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+
+	tr.update(0, detectOne("jett", "atk", 100, 100), transform)
+	for frame := 1; frame <= 3; frame++ {
+		if got := tr.update(frame, nil, transform); len(got) != 0 {
+			t.Fatalf("frame %d emitted %+v", frame, got)
+		}
+	}
+	// Frame 3 is the first missed frame beyond MaxAge: the track is retired at
+	// the end of this update and becomes reusable.
+	if len(tr.tracks) != 0 {
+		t.Fatalf("track was not retired after a %d-frame gap", tr.maxAge+1)
+	}
+	got := tr.update(4, detectOne("jett", "atk", 300, 300), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("reappeared marker IDs = %+v, want the retired a1", got)
+	}
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d, want 1 after reuse", tr.nextID)
+	}
+	// The same role with a different agent also reuses a retired ID: the role
+	// is what the association can trust.
+	for frame := 5; frame <= 7; frame++ {
+		tr.update(frame, nil, transform)
+	}
+	got = tr.update(8, detectOne("omen", "atk", 320, 300), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("same-role candidate IDs = %+v, want a1", got)
+	}
+	// A different role is a different player and must not reuse the ID.
+	got = tr.update(9, detectOne("omen", "def", 320, 300), transform)
+	if len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("different-role candidate IDs = %+v, want a new ID", got)
+	}
+	if tr.nextID != 2 {
+		t.Fatalf("issued IDs = %d, want 2 after the new role", tr.nextID)
+	}
+}
+
+// TestTrackerAssignsAtTheIDCap pins rules (b) and (c): once the ID budget is
+// spent, a same-role candidate is assigned to the most plausible existing ID,
+// and a candidate that has no same-role track is counted and dropped.
+func TestTrackerAssignsAtTheIDCap(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{MaxAge: 1, MaxDistanceFraction: 0.05, MaxIDs: 1}, 2)
+
+	tr.update(0, detectOne("jett", "atk", 100, 100), transform)
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d, want 1", tr.nextID)
+	}
+	// Frame 2 is beyond MaxAge, so the track cannot be matched by distance;
+	// the cap turns the far candidate into a reassignment of a1.
+	got := tr.update(2, detectOne("jett", "atk", 350, 350), transform)
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d, want the cap of 1", tr.nextID)
+	}
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("capped candidate IDs = %+v, want the existing a1", got)
+	}
+	if math.Abs(got[0].X-0.875) > 0.01 || math.Abs(got[0].Y-0.875) > 0.01 {
+		t.Fatalf("reassigned position = (%.3f, %.3f), want the candidate's (0.875, 0.875)", got[0].X, got[0].Y)
+	}
+	// No defense track exists and the budget is spent: the candidate is
+	// dropped and counted instead of growing the roster.
+	got = tr.update(3, detectOne("sova", "def", 200, 200), transform)
+	if len(got) != 0 {
+		t.Fatalf("unplaceable candidate emitted %+v, want none", got)
+	}
+	if tr.nextID != 1 || tr.dropped != 1 {
+		t.Fatalf("issued IDs = %d, dropped = %d, want 1 and 1", tr.nextID, tr.dropped)
+	}
+}
+
+// TestTrackerIDTotalStaysBounded runs a long noisy sequence with intermittent
+// detection gaps in which every frame's positions defeat the distance gate.
+// The ID budget must hold for the whole analysis, not just per frame.
+func TestTrackerIDTotalStaysBounded(t *testing.T) {
+	const maxIDs = 12
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05, MaxIDs: maxIDs}, 2)
+	transform := minimap.Transform{Size: 400}
+	agents := []struct{ agent, role string }{
+		{"jett", "atk"}, {"omen", "atk"}, {"sova", "atk"}, {"raze", "atk"}, {"neon", "atk"},
+		{"cypher", "def"}, {"sage", "def"}, {"killjoy", "def"}, {"viper", "def"}, {"breach", "def"},
+	}
+	seen := make(map[string]bool)
+	for frame := 0; frame < 400; frame++ {
+		// Drop every seventh frame and jump positions every eleventh frame so
+		// the tracker keeps needing IDs instead of matching the gate.
+		if frame%7 == 3 {
+			tr.update(frame, nil, transform)
+			continue
+		}
+		cands := make([]minimap.Candidate, 0, len(agents))
+		for i, a := range agents {
+			x := 50 + float64((frame*37+i*91)%300)
+			y := 50 + float64((frame*53+i*67)%300)
+			if frame%11 == 0 {
+				x = 50 + float64((frame*41+i*113)%300)
+				y = 50 + float64((frame*59+i*71)%300)
+			}
+			cands = append(cands, minimap.Candidate{
+				Agent:      a.agent,
+				Role:       a.role,
+				PX:         x,
+				PY:         y,
+				AgentScore: 0.9,
+				RingScore:  0.4,
+			})
+		}
+		got := tr.update(frame, cands, transform)
+		if len(got) > len(agents) {
+			t.Fatalf("frame %d emitted %d tracks for %d candidates", frame, len(got), len(agents))
+		}
+		for _, a := range got {
+			seen[a.ID] = true
+		}
+		if tr.nextID > maxIDs {
+			t.Fatalf("frame %d issued %d IDs, cap is %d", frame, tr.nextID, maxIDs)
+		}
+	}
+	if tr.nextID != maxIDs {
+		t.Fatalf("issued IDs = %d, want the sequence to reach the cap %d", tr.nextID, maxIDs)
+	}
+	if len(seen) > maxIDs {
+		t.Fatalf("emitted %d distinct IDs, cap is %d", len(seen), maxIDs)
+	}
+}
+
+// TestTrimRosterKeepsTheMostEvidencedIDs pins the selection rule: the bound
+// applies per role even when the total is already small, and IDs that were
+// active for more frames beat IDs that flashed once.
+func TestTrimRosterKeepsTheMostEvidencedIDs(t *testing.T) {
+	agent := func(id, role string) TrackedAgent {
+		return TrackedAgent{ID: id, Role: role, Agent: "jett", Score: 0.5}
+	}
+	var frame Frame
+	for i := 0; i < 6; i++ {
+		frame.Agents = append(frame.Agents, agent(fmt.Sprintf("atk%d", i), minimap.RoleAttack))
+	}
+	for i := 0; i < 4; i++ {
+		frame.Agents = append(frame.Agents, agent(fmt.Sprintf("def%d", i), minimap.RoleDefense))
+	}
+	frames := []Frame{frame, frame}
+	trimmed := trimRoster(frames, DefaultMaxRoster, 2)
+	perRole := map[string]int{}
+	for _, a := range trimmed[0].Agents {
+		perRole[a.Role]++
+	}
+	if perRole[minimap.RoleAttack] != 5 || perRole[minimap.RoleDefense] != 4 {
+		t.Fatalf("role split = %v, want 5 attack and 4 defense", perRole)
+	}
+
+	// Three attack IDs observed for 1, 3 and 2 frames; a bound of four (two
+	// per role) keeps the two longer-lived IDs. Each ID names a different agent
+	// so the roster merge cannot treat them as one player.
+	short := Frame{TMs: 0, Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett", Score: 0.5}}}
+	long := Frame{TMs: 1, Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "omen", Score: 0.5}}}
+	medium := Frame{TMs: 2, Agents: []TrackedAgent{{ID: "a3", Role: minimap.RoleAttack, Agent: "sova", Score: 0.5}}}
+	trimmed = trimRoster([]Frame{short, long, medium, long, medium, long}, 4, 2)
+	kept := map[string]bool{}
+	for _, frame := range trimmed {
+		for _, a := range frame.Agents {
+			kept[a.ID] = true
+		}
+	}
+	if !kept["a2"] || !kept["a3"] || kept["a1"] {
+		t.Fatalf("kept IDs = %v, want the two most-observed (a2, a3)", kept)
+	}
+	if len(trimmed[0].Agents) != 0 {
+		t.Fatalf("dropped a1 still emitted: %+v", trimmed[0].Agents)
+	}
+}
+
+// TestAnalyzeBoundsTheActiveRoster runs a long sequence in which the detector
+// reports twelve players per frame at ever-changing positions. Analyze must
+// keep five attack and five defense IDs overall, so vodreplay's bundle roster
+// cannot grow round by round.
+func TestAnalyzeBoundsTheActiveRoster(t *testing.T) {
+	const frameCount = 300
+	frames := make([]SourceFrame, frameCount)
+	detections := make([][]minimap.Candidate, frameCount)
+	for frame := range frames {
+		frames[frame] = SourceFrame{TMs: int64(frame) * 500, Image: testFrame(8, 8)}
+		cands := make([]minimap.Candidate, 0, 12)
+		for i := 0; i < 6; i++ {
+			cands = append(cands,
+				minimap.Candidate{
+					Agent: fmt.Sprintf("atk%d", i), Role: minimap.RoleAttack,
+					PX: 100 + float64((frame*37+i*61)%300), PY: 100 + float64((frame*53+i*29)%300),
+					AgentScore: 0.9, RingScore: 0.4,
+				},
+				minimap.Candidate{
+					Agent: fmt.Sprintf("def%d", i), Role: minimap.RoleDefense,
+					PX: 100 + float64((frame*43+i*71)%300), PY: 100 + float64((frame*59+i*37)%300),
+					AgentScore: 0.9, RingScore: 0.4,
+				},
+			)
+		}
+		detections[frame] = cands
+	}
+	analysis, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: frames},
+		&sequenceDetector{frames: detections},
+	))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	seen := make(map[string]string)
+	for frame, analyzed := range analysis.Frames {
+		if len(analyzed.Agents) > DefaultMaxRoster {
+			t.Fatalf("frame %d has %d active agents, want <= %d", frame, len(analyzed.Agents), DefaultMaxRoster)
+		}
+		perRole := map[string]int{}
+		for _, agent := range analyzed.Agents {
+			perRole[agent.Role]++
+			if role, ok := seen[agent.ID]; ok && role != agent.Role {
+				t.Fatalf("ID %q changed role from %q to %q", agent.ID, role, agent.Role)
+			}
+			seen[agent.ID] = agent.Role
+		}
+		if perRole[minimap.RoleAttack] > DefaultMaxRoster/2 || perRole[minimap.RoleDefense] > DefaultMaxRoster/2 {
+			t.Fatalf("frame %d role split = %v, want at most 5+5", frame, perRole)
+		}
+	}
+	if len(seen) > DefaultMaxRoster {
+		t.Fatalf("analysis contains %d distinct IDs, want <= %d", len(seen), DefaultMaxRoster)
+	}
+
+	// The bound is optional: a negative MaxRoster disables it.
+	opts := testOptions(
+		&sliceSource{frames: frames[:10]},
+		&sequenceDetector{frames: detections[:10]},
+	)
+	opts.MaxRoster = -1
+	unbounded, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze without the bound: %v", err)
+	}
+	if got := len(unbounded.Frames[0].Agents); got != 12 {
+		t.Fatalf("unbounded first frame has %d agents, want 12", got)
+	}
+}
+
+// TestAssociationGateScalesWithFPS pins the gate formula: the fraction is
+// calibrated at 2 fps, so the pixel gate grows by 2/fps when the analysis samples
+// less often. The production run sampled at 1 fps and the unscaled 21 px gate
+// (on a 413 px minimap) was below the ~40 px a player walks in one second.
+func TestAssociationGateScalesWithFPS(t *testing.T) {
+	cases := []struct {
+		fps  float64
+		want float64
+	}{
+		{fps: 1, want: 40}, // 0.05 * 400 * 2/1
+		{fps: 2, want: 20}, // the reference rate
+		{fps: 4, want: 10}, // 0.05 * 400 * 2/4
+	}
+	for _, tc := range cases {
+		tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, tc.fps)
+		if got := tr.gate(minimap.Transform{Size: 400}); math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("fps %v: gate = %v px, want %v", tc.fps, got, tc.want)
+		}
+	}
+	// An unset or unusable FPS falls back to DefaultFPS instead of zeroing the
+	// gate, which would drop every association.
+	for _, fps := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, fps)
+		if got := tr.gate(minimap.Transform{Size: 400}); got != 20 {
+			t.Errorf("fps %v: gate = %v px, want the DefaultFPS gate 20", fps, got)
+		}
+	}
+}
+
+// TestTrackerGateFollowsTheFrameInterval is the behavioural half of the gate
+// formula: the same 60 px step is one player at 1 fps (40 px gate plus the
+// 2x reacquire radius) but a new ID at 2 fps (20 px gate, 40 px reacquire
+// radius), because a 2 fps sample covers only half the time.
+func TestTrackerGateFollowsTheFrameInterval(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	positions := []float64{100, 160, 160, 160}
+
+	slow := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 1)
+	for frame, x := range positions {
+		slow.update(frame, detectOne("jett", minimap.RoleAttack, x, 100), transform)
+	}
+	if slow.nextID != 1 {
+		t.Fatalf("1 fps issued %d IDs for one 60 px step, want 1", slow.nextID)
+	}
+
+	fast := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+	for frame, x := range positions {
+		fast.update(frame, detectOne("jett", minimap.RoleAttack, x, 100), transform)
+	}
+	if fast.nextID != 2 {
+		t.Fatalf("2 fps issued %d IDs for the same step, want the split 2", fast.nextID)
+	}
+}
+
+// TestTrackerReacquiresTheSameAgentInsteadOfSplitting pins the split
+// suppression: a candidate that misses the gate but still has a live track of
+// the same role and agent within the reacquire radius keeps that ID. The same
+// jump with a different agent must still create an ID, and a jump beyond the
+// reacquire radius must not merge two distant markers.
+func TestTrackerReacquiresTheSameAgentInsteadOfSplitting(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	// 2 fps, size 400, fraction 0.05: gate 20 px, reacquire radius 40 px.
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+
+	tr.update(0, detectOne("jett", minimap.RoleAttack, 100, 100), transform)
+	// 32 px is outside the 20 px gate but inside the 40 px reacquire radius.
+	if got := tr.update(1, detectOne("jett", minimap.RoleAttack, 132, 100), transform); len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("same-agent step IDs = %+v, want a1", got)
+	}
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d after a same-agent step, want 1", tr.nextID)
+	}
+	// A different agent at the same distance is a different player.
+	if got := tr.update(2, detectOne("omen", minimap.RoleAttack, 132, 100), transform); len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("different-agent step IDs = %+v, want a new ID", got)
+	}
+	// 100 px from the nearest same-agent track is outside the reacquire radius:
+	// the marker did not merely step, it appeared somewhere else.
+	if got := tr.update(3, detectOne("jett", minimap.RoleAttack, 300, 300), transform); len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("far jump IDs = %+v, want a new ID", got)
+	}
+	if tr.nextID != 3 {
+		t.Fatalf("issued IDs = %d, want 3 (jett, omen, far jett)", tr.nextID)
+	}
+}
+
+// TestTrimRosterMergesSplitTracksOfTheSamePlayer pins the merge rule: two
+// non-overlapping tracks with the same role and agent are one player, and the
+// earlier ID represents both. An overlapping track cannot be that player and
+// keeps its own ID.
+func TestTrimRosterMergesSplitTracksOfTheSamePlayer(t *testing.T) {
+	frames := make([]Frame, 6)
+	for i := 0; i < 3; i++ {
+		frames[i] = Frame{TMs: int64(i) * 500, Agents: []TrackedAgent{{
+			ID: "a1", Role: minimap.RoleAttack, Agent: "jett", X: 0.1, Y: 0.1, Score: 0.8,
+		}}}
+	}
+	for i := 3; i < 6; i++ {
+		frames[i] = Frame{TMs: int64(i) * 500, Agents: []TrackedAgent{{
+			ID: "a2", Role: minimap.RoleAttack, Agent: "jett", X: 0.2, Y: 0.2, Score: 0.8,
+		}}}
+	}
+
+	merged := trimRoster(frames, DefaultMaxRoster, 2)
+	for i, frame := range merged {
+		if len(frame.Agents) != 1 || frame.Agents[0].ID != "a1" {
+			t.Fatalf("frame %d agents = %+v, want the merged a1", i, frame.Agents)
+		}
+	}
+	if got, want := merged[5].Agents[0].X, 0.2; got != want {
+		t.Errorf("merged position = %v, want the later track's %v", got, want)
+	}
+
+	// A second same-agent track that runs at the same time is a second player
+	// (the two IDs cannot be one marker in one frame), so it is not merged.
+	frames[3].Agents = append(frames[3].Agents, TrackedAgent{
+		ID: "a3", Role: minimap.RoleAttack, Agent: "jett", X: 0.3, Y: 0.3, Score: 0.8,
+	})
+	for i := 4; i < 6; i++ {
+		frames[i].Agents = append(frames[i].Agents, TrackedAgent{
+			ID: "a3", Role: minimap.RoleAttack, Agent: "jett", X: 0.3, Y: 0.3, Score: 0.8,
+		})
+	}
+	kept := map[string]bool{}
+	for _, frame := range trimRoster(frames, DefaultMaxRoster, 2) {
+		for _, agent := range frame.Agents {
+			kept[agent.ID] = true
+		}
+	}
+	if len(kept) != 2 || !kept["a1"] || !kept["a3"] {
+		t.Fatalf("kept IDs = %v, want the merged a1 and the overlapping a3", kept)
+	}
+}
+
+// TestTrimRosterMergeGapFollowsTheClock pins the gap threshold: a split track
+// rejoining within five seconds (ten frames at 2 fps) merges, one rejoining
+// later does not.
+func TestTrimRosterMergeGapFollowsTheClock(t *testing.T) {
+	makeFrames := func(lastFrame int) []Frame {
+		frames := make([]Frame, lastFrame+1)
+		frames[0] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
+		frames[1] = Frame{Agents: []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "jett"}}}
+		frames[lastFrame] = Frame{Agents: []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "jett"}}}
+		return frames
+	}
+	// a1 ends at frame 1; the gap to frame 12 is ten silent frames.
+	if got := trimmedIDs(t, makeFrames(12), 2); len(got) != 1 || !got["a1"] {
+		t.Fatalf("ten-frame gap IDs = %v, want the merged a1", got)
+	}
+	// One frame later the gap is eleven frames: past the threshold.
+	if got := trimmedIDs(t, makeFrames(13), 2); len(got) != 2 {
+		t.Fatalf("eleven-frame gap IDs = %v, want both a1 and a2", got)
+	}
+}
+
+// trimmedIDs runs trimRoster and returns the distinct IDs it kept.
+func trimmedIDs(t *testing.T, frames []Frame, fps float64) map[string]bool {
+	t.Helper()
+	ids := make(map[string]bool)
+	for _, frame := range trimRoster(frames, DefaultMaxRoster, fps) {
+		for _, agent := range frame.Agents {
+			ids[agent.ID] = true
+		}
+	}
+	return ids
+}
+
+// TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates builds the real
+// failure shape: every one of the ten players was split into two IDs and two
+// noisy single-frame players were tracked as well. The roster keeps five
+// attack and five defense players, each player appears under one ID, and the
+// merged ID is the same in the player's first and last frame.
+func TestTrimRosterSelectsFiveAttackFiveDefenseWithoutDuplicates(t *testing.T) {
+	const frames = 10
+	positions := make([]Frame, frames)
+	add := func(frame int, id, role, agent string) {
+		positions[frame].Agents = append(positions[frame].Agents, TrackedAgent{
+			ID: id, Role: role, Agent: agent, X: 0.1, Y: 0.1, Score: 0.9,
+		})
+	}
+	for i := 0; i < 5; i++ {
+		attackAgent := fmt.Sprintf("atkagent%d", i)
+		defenseAgent := fmt.Sprintf("defagent%d", i)
+		for frame := 0; frame < frames; frame++ {
+			// The detector splits each player at the half-way frame; the two
+			// IDs do not overlap.
+			suffix := "a"
+			if frame >= frames/2 {
+				suffix = "b"
+			}
+			add(frame, fmt.Sprintf("atk%d%s", i, suffix), minimap.RoleAttack, attackAgent)
+			add(frame, fmt.Sprintf("def%d%s", i, suffix), minimap.RoleDefense, defenseAgent)
+		}
+	}
+	// Noise: two more agents that flashed for one frame only.
+	add(0, "raze-noise", minimap.RoleAttack, "raze")
+	add(0, "cypher-noise", minimap.RoleDefense, "cypher")
+
+	trimmed := trimRoster(positions, DefaultMaxRoster, 2)
+	kept := make(map[string]string, DefaultMaxRoster)
+	for _, frame := range trimmed {
+		if len(frame.Agents) > DefaultMaxRoster {
+			t.Fatalf("trimmed frame has %d agents, want at most %d", len(frame.Agents), DefaultMaxRoster)
+		}
+		for _, agent := range frame.Agents {
+			if role, ok := kept[agent.ID]; ok && role != agent.Role {
+				t.Fatalf("ID %q changed role from %q to %q", agent.ID, role, agent.Role)
+			}
+			kept[agent.ID] = agent.Role
+		}
+	}
+	if len(kept) != DefaultMaxRoster {
+		t.Fatalf("kept %d IDs (%v), want %d", len(kept), kept, DefaultMaxRoster)
+	}
+	// Every frame carries the merged roster, so the first frame is
+	// representative of the role split and of each player's ID.
+	perRole := map[string]int{}
+	first := map[string]string{}
+	for _, agent := range trimmed[0].Agents {
+		perRole[agent.Role]++
+		first[agent.Agent] = agent.ID
+	}
+	if perRole[minimap.RoleAttack] != 5 || perRole[minimap.RoleDefense] != 5 {
+		t.Fatalf("first frame role split = %v, want 5 attack and 5 defense", perRole)
+	}
+	if _, ok := kept["raze-noise"]; ok {
+		t.Fatalf("one-frame noise survived the roster bound: %v", kept)
+	}
+	if _, ok := kept["cypher-noise"]; ok {
+		t.Fatalf("one-frame noise survived the roster bound: %v", kept)
+	}
+	// IDs are unique per player, and a split player keeps one ID across the
+	// split point.
+	seenAgents := map[string]bool{}
+	for _, agent := range trimmed[0].Agents {
+		if seenAgents[agent.Agent] {
+			t.Fatalf("agent %q appears twice in the roster", agent.Agent)
+		}
+		seenAgents[agent.Agent] = true
+	}
+	for _, agent := range trimmed[frames-1].Agents {
+		if first[agent.Agent] != agent.ID {
+			t.Errorf("agent %q changed ID across the split: %q then %q", agent.Agent, first[agent.Agent], agent.ID)
+		}
+	}
+}
+
+// TestAnalyzeMergesSplitIDsIntoOnePlayer is the end-to-end version of the merge:
+// a marker jumps further than the reacquire radius, gets a second ID from the
+// tracker, and Analyze reports it under the first ID in every frame.
+func TestAnalyzeMergesSplitIDsIntoOnePlayer(t *testing.T) {
+	frames := make([]SourceFrame, 6)
+	detections := make([][]minimap.Candidate, 6)
+	for i := range frames {
+		frames[i] = SourceFrame{TMs: int64(i) * 500, Image: testFrame(8, 8)}
+		x := 100.0
+		if i >= 3 {
+			x = 300
+		}
+		detections[i] = detectOne("jett", minimap.RoleAttack, x, 100)
+	}
+	newOptions := func() Options {
+		opts := testOptions(
+			&sliceSource{frames: frames},
+			&sequenceDetector{frames: detections},
+		)
+		opts.Tracking.MaxAge = 1
+		return opts
+	}
+
+	// Without the roster bound the tracker's split is visible: a1, then a2.
+	unbounded := newOptions()
+	unbounded.MaxRoster = -1
+	raw, err := Analyze(context.Background(), unbounded)
+	if err != nil {
+		t.Fatalf("Analyze without the bound: %v", err)
+	}
+	if got := raw.Frames[0].Agents[0].ID; got != "a1" {
+		t.Fatalf("first frame ID = %q, want a1", got)
+	}
+	if got := raw.Frames[5].Agents[0].ID; got != "a2" {
+		t.Fatalf("last frame ID = %q, want the split's a2", got)
+	}
+
+	// With the bound, the two non-overlapping same-agent tracks are one player.
+	analysis, err := Analyze(context.Background(), newOptions())
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	for i, frame := range analysis.Frames {
+		if len(frame.Agents) != 1 || frame.Agents[0].ID != "a1" {
+			t.Fatalf("frame %d agents = %+v, want the split merged into a1", i, frame.Agents)
+		}
+	}
+}

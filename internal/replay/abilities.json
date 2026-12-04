@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "smokes": {
+    "dark-cover":   { "radiusCm": 400, "durMs": 15000 },
+    "sky-smoke":    { "radiusCm": 450, "durMs": 19250 },
+    "poison-cloud": { "radiusCm": 450, "durMs": 15000 },
+    "nebula":       { "radiusCm": 475, "durMs": 14250 },
+    "ruse":         { "radiusCm": 450, "durMs": 14000 },
+    "cove":         { "radiusCm": 400, "durMs": 15000 },
+    "cyber-cage":   { "radiusCm": 350, "durMs": 7000 },
+    "smoke":        { "radiusCm": 410, "durMs": 14000 }
+  },
+  "walls": [
+    "toxic-screen", "barrier-orb", "blaze", "fast-lane", "high-tide", "cascade",
+    "cosmic-divide", "wall"
+  ],
+  "traps": [
+    "trademark", "trapwire", "alarmbot", "turret", "sonic-sensor", "barrier-mesh",
+    "shear", "lockdown"
+  ],
+  "recons": [
+    "haunt", "recon-bolt", "zero-point", "owl-drone", "trailblazer", "stealth-drone",
+    "spycam", "seeker", "nightfall", "neural-theft"
+  ],
+  "flashes": [
+    "prowler", "paranoia", "leer", "flashpoint", "blinding-light", "guiding-light",
+    "curveball", "dizzy", "arc-rose", "flash-drive", "blindside"
+  ],
+  "mollies": [
+    "seize", "snake-bite", "incendiary", "hot-hands", "paint-shells", "nanoswarm",
+    "frag-ment", "fragment", "mosh-pit", "aftershock", "gravnet", "razorvine",
+    "meddle", "shock-bolt", "relay-bolt", "fault-line", "boom-bot"
+  ]
+}

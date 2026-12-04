@@ -1,0 +1,695 @@
+// Package vodanalyze turns a range of a VOD into a tracked list of minimap
+// player positions.
+//
+// The package is the first step of the VOD pipeline: it extracts frames with
+// internal/vod, aligns the minimap once with internal/minimap, detects player
+// markers with a minimap.Detector, and keeps a short track ID per agent. It
+// deliberately stops before HUD OCR, round segmentation, and ReplayDocument
+// conversion.
+//
+// The two expensive/networked pieces are interfaces:
+//
+//   - FrameSource supplies decoded frames. The default implementation runs
+//     vod.EnsureTools and vod.ExtractFrames; tests can inject a synthetic
+//     source and never touch the network.
+//   - minimap.Detector finds markers in one frame. The default is
+//     minimap.ClassicalDetector, built from the caller's assets.
+//
+// Alignment happens once, on the first frame that aligns. A broadcast keeps the
+// minimap slot fixed, and minimap.ClassicalDetector is built for one Transform,
+// so re-aligning every frame would produce ROIs that disagree with the
+// detector's precomputed ring and map mask. Leading frames whose alignment
+// fails or scores below Options.MinAlignScore are skipped instead of failing the
+// analysis: the start of a VLR.gg clip is the broadcast's fly-through and has no
+// HUD yet. The adopted transform is recorded on the Analysis so later stages can
+// reproduce the pixel-to-map conversion.
+package vodanalyze
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"math"
+	"strings"
+
+	"github.com/sitne/vlreplay/internal/assets"
+	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/vod"
+)
+
+// Sampling and tracking defaults.
+const (
+	// MinFPS and MaxFPS bound the frame sampling rate accepted by Analyze.
+	MinFPS = vod.MinFPS
+	// MaxFPS is the upper sampling bound.
+	MaxFPS = vod.MaxFPS
+	// DefaultFPS is used when Options.FPS is zero, negative, or not finite.
+	DefaultFPS = 2.0
+	// MaxRangeSeconds caps one analyzed window. It matches the frame
+	// extractor's limit.
+	MaxRangeSeconds = vod.MaxRangeSeconds
+
+	// DefaultMaxAge is the number of frames a track survives without a
+	// detection before its ID is retired.
+	DefaultMaxAge = 5
+	// DefaultMaxDistanceFraction is the tracking gate as a fraction of the
+	// minimap edge, measured at the 2 fps reference rate. The gate is in frame
+	// pixels, so it scales with the minimap's rendered size (transform.Size)
+	// and, because a marker's displacement between samples grows with the
+	// interval, with the inverse of Options.FPS: at 1 fps the same fraction is
+	// twice as wide.
+	DefaultMaxDistanceFraction = 0.05
+	// DefaultMaxIDs bounds the number of track IDs one analysis may issue.
+	// Beyond it the tracker reuses retired IDs or assigns candidates to an
+	// existing track instead of creating one.
+	DefaultMaxIDs = 64
+	// DefaultMaxRoster is the number of tracked players Analyze keeps in its
+	// output: five attack and five defense markers, the VALORANT team size.
+	// A detector working on a noisy broadcast can identify more IDs over a
+	// long window; vodreplay allocates one bundle slot per ID, so the analysis
+	// merges the IDs that can only be one player (same role and agent,
+	// non-overlapping in time) and trims the result to the roster before it is
+	// handed on.
+	DefaultMaxRoster = 10
+	// DefaultMinAlignScore is the lowest minimap alignment score Analyze
+	// accepts. A lower score fails the analysis instead of silently emitting
+	// empty frames.
+	DefaultMinAlignScore = 0.30
+	// DefaultAlignSkipFrames is how many leading frames Analyze may skip while
+	// the minimap alignment keeps failing or scoring below MinAlignScore. A
+	// VLR.gg ?t= timestamp typically starts 20–30 s before the round and the
+	// broadcast is still flying over the map, so the first usable frame is
+	// rarely the first extracted one. At the default 2 fps, 60 frames is 30 s.
+	DefaultAlignSkipFrames = 60
+	// DefaultAcceptAlignScore is the alignment score that ends the leading-frame
+	// search immediately: a transform this good is unlikely to be improved on by
+	// a later frame. It matches v2t's minimap accept_score.
+	DefaultAcceptAlignScore = 0.42
+)
+
+// Errors callers can match with errors.Is.
+var (
+	// ErrInvalidMap reports a missing map name. The name is part of the output
+	// contract even when the caller injects its own detector.
+	ErrInvalidMap = errors.New("vodanalyze: map name is required")
+	// ErrInvalidRange reports a negative, empty, or non-finite range.
+	ErrInvalidRange = errors.New("vodanalyze: invalid time range")
+	// ErrRangeTooLong reports a range longer than MaxRangeSeconds.
+	ErrRangeTooLong = errors.New("vodanalyze: range is longer than 30 minutes")
+	// ErrMissingURL reports that the default frame source has no VOD URL.
+	ErrMissingURL = errors.New("vodanalyze: VOD URL is required when no FrameSource is supplied")
+	// ErrNoFrames reports that the frame source produced no frames at all.
+	ErrNoFrames = errors.New("vodanalyze: source produced no frames")
+	// ErrEmptyFrame reports a frame with a nil or zero-sized image.
+	ErrEmptyFrame = errors.New("vodanalyze: frame is empty")
+	// ErrNoMapImage reports that the default detector cannot align the
+	// minimap because no map texture was supplied.
+	ErrNoMapImage = errors.New("vodanalyze: map image is required to align the minimap")
+	// ErrNoAgentIcons reports that the default detector has no way to resolve
+	// agent icons.
+	ErrNoAgentIcons = errors.New("vodanalyze: agent icons or an asset store are required for the default detector")
+	// ErrNoAgents reports that the default detector was given no agents.
+	ErrNoAgents = errors.New("vodanalyze: at least one attack or defense agent is required for the default detector")
+	// ErrMissingTransform reports that an injected detector was not paired
+	// with the minimap transform its candidate pixels belong to.
+	ErrMissingTransform = errors.New("vodanalyze: a positive Transform is required when a Detector is injected")
+	// ErrAlignment reports a minimap alignment that failed or scored below
+	// Options.MinAlignScore.
+	ErrAlignment = errors.New("vodanalyze: minimap alignment failed")
+	// ErrInvalidTracking reports out-of-range TrackingOptions.
+	ErrInvalidTracking = errors.New("vodanalyze: invalid tracking options")
+)
+
+// Transform is the minimap slot an Analysis used, in frame pixels. It mirrors
+// minimap.Transform but keeps a stable JSON contract for consumers that do not
+// import the detector package.
+type Transform struct {
+	// RotK is the clockwise rotation in quarter turns (0..3).
+	RotK int `json:"rotK"`
+	// X0 and Y0 are the top-left of the minimap square in frame pixels.
+	X0 int `json:"x0"`
+	Y0 int `json:"y0"`
+	// Size is the minimap edge length in pixels.
+	Size int `json:"size"`
+	// Score is the alignment NCC score.
+	Score float64 `json:"score"`
+}
+
+// TrackedAgent is one detected and tracked player in one frame.
+type TrackedAgent struct {
+	// ID is the short track ID (a1, a2, ...). It survives frames without a
+	// detection for Tracking.MaxAge frames.
+	ID string `json:"id"`
+	// Agent is the detected agent slug, or "" when the detector could not
+	// match one.
+	Agent string `json:"agent"`
+	// Role is the marker ring role ("atk" or "def").
+	Role string `json:"role"`
+	// X and Y are the marker centre in normalised map coordinates (0..1),
+	// rounded to 4 decimal places.
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	// Score is the detector's agent NCC score, rounded to 4 decimal places.
+	Score float64 `json:"score"`
+}
+
+// Frame is one analyzed frame.
+type Frame struct {
+	// TMs is the frame time in milliseconds, relative to the start of the
+	// analyzed range.
+	TMs int64 `json:"tMs"`
+	// Agents are the tracks observed in this frame, ordered by track creation.
+	Agents []TrackedAgent `json:"agents"`
+}
+
+// Analysis is the JSON document Analyze produces.
+type Analysis struct {
+	MapName string  `json:"mapName"`
+	FPS     float64 `json:"fps"`
+	// Transform is the minimap slot the pixels were mapped with.
+	Transform Transform `json:"transform"`
+	Frames    []Frame   `json:"frames"`
+}
+
+// SourceFrame is one decoded frame supplied by a FrameSource.
+type SourceFrame struct {
+	// TMs is the frame time in milliseconds. The default source reports time
+	// relative to the start of the analyzed range.
+	TMs int64
+	// Image is the full decoded frame. It is only valid until the yield
+	// callback returns.
+	Image image.Image
+}
+
+// FrameSource supplies decoded frames in playback order.
+//
+// Frames calls yield once per frame. It must stop and return yield's error when
+// yield fails, and must return ctx.Err() when ctx is done. A source that yields
+// nothing makes Analyze return ErrNoFrames.
+type FrameSource interface {
+	Frames(ctx context.Context, yield func(SourceFrame) error) error
+}
+
+// TrackingOptions tunes nearest-neighbour association.
+type TrackingOptions struct {
+	// MaxAge is how many consecutive frames a track may miss before its ID is
+	// retired. Zero selects DefaultMaxAge; negative values are an error.
+	MaxAge int
+	// MaxDistanceFraction is the association gate as a fraction of the
+	// minimap edge at the 2 fps reference rate. The tracker scales it by
+	// 2/Options.FPS, so a 1 fps analysis accepts twice the pixel displacement
+	// between two samples. Zero selects DefaultMaxDistanceFraction; values
+	// outside (0, 1] are an error.
+	MaxDistanceFraction float64
+	// MaxIDs bounds the number of IDs the tracker issues over one analysis.
+	// Zero selects DefaultMaxIDs; negative values are an error. Once the
+	// budget is spent the tracker reuses retired IDs or assigns candidates to
+	// an existing same-role track, and drops (counting) what it cannot place.
+	MaxIDs int
+}
+
+// Options describes one analysis.
+type Options struct {
+	// URL is the VOD page URL. It is required when Source is nil and is
+	// validated by internal/vod (YouTube or Twitch http(s) only).
+	URL string
+	// StartSec and EndSec select the range. EndSec must be greater than
+	// StartSec and the window may not exceed MaxRangeSeconds.
+	StartSec float64
+	EndSec   float64
+	// FPS is the sampling rate, clamped to [MinFPS, MaxFPS]. Zero, negative,
+	// NaN and infinite values select DefaultFPS (2).
+	FPS float64
+	// DataDir is where internal/vod installs yt-dlp and ffmpeg on first use.
+	// It is only used by the default frame source.
+	DataDir string
+	// OutDir receives the extracted frames. Empty means a temporary directory
+	// that is removed when the source finishes; a caller-supplied directory is
+	// left in place.
+	OutDir string
+	// MapName is the map slug recorded in the Analysis (for example
+	// "ascent"). It also selects the map texture when Store is used.
+	MapName string
+
+	// Source replaces internal/vod. When set, no tool is resolved and no
+	// network access happens.
+	Source FrameSource
+	// Detector replaces the default ClassicalDetector. When set, Transform is
+	// required and alignment is skipped: the caller already knows the minimap
+	// slot the detector works in.
+	Detector minimap.Detector
+	// Transform is the minimap slot associated with Detector. It is ignored
+	// when Detector is nil (Analyze aligns the first frame instead).
+	Transform minimap.Transform
+	// Pad is the extra pixels around the minimap passed to an injected
+	// detector as its ROI. The default ClassicalDetector uses its own default
+	// padding instead.
+	Pad int
+
+	// Store resolves the map texture and agent icons for the default detector.
+	Store *assets.Store
+	// MapImage is the minimap texture, overriding Store. It is required for
+	// alignment when Detector is nil.
+	MapImage image.Image
+	// AgentIcons maps agent slug to a decoded portrait, overriding Store.
+	AgentIcons map[string]image.Image
+	// Background is the optional static background used by the classical
+	// detector's foreground gate.
+	Background image.Image
+	// AttackAgents and DefenseAgents list the agents whose markers the default
+	// detector looks for.
+	AttackAgents  []string
+	DefenseAgents []string
+
+	// AlignOptions scopes the one-shot minimap alignment.
+	AlignOptions minimap.AlignOptions
+	// MinAlignScore is the lowest accepted alignment score. Zero selects
+	// DefaultMinAlignScore.
+	MinAlignScore float64
+	// AlignSkipFrames is how many leading frames may be skipped while the
+	// minimap alignment fails or scores below MinAlignScore. The first frame
+	// that aligns at or above DefaultAcceptAlignScore starts the analysis
+	// immediately; otherwise the best-scoring frame of the skipped window is
+	// adopted. Zero selects DefaultAlignSkipFrames (60), and a negative value
+	// disables the skip so the first frame must align.
+	AlignSkipFrames int
+
+	// Tracking tunes association.
+	Tracking TrackingOptions
+	// MaxRoster bounds the active roster in the Analysis: the most-evidenced
+	// attack players and defense players are kept, at most half the bound each
+	// (an odd bound gives the extra slot to attack), and the rest are dropped
+	// from every frame. IDs that can only be the same player are merged first:
+	// same role and agent, non-overlapping in time, with at most a short gap
+	// between them. Zero selects DefaultMaxRoster (10). A negative value
+	// disables the bound, which is useful for debugging but lets a noisy
+	// detector overflow vodreplay's roster.
+	MaxRoster int
+
+	// align is a test seam for the one-shot alignment. Nil uses
+	// minimap.AlignMinimap with MapImage.
+	align func(frame image.Image) (minimap.Transform, error)
+}
+
+// Analyze extracts frames, detects and tracks minimap markers, and returns the
+// per-frame result.
+//
+// The minimap is aligned once, on the first frame that produces a usable
+// transform. Up to Options.AlignSkipFrames leading frames are skipped while the
+// alignment fails or scores below MinAlignScore, because the start of a VLR.gg
+// clip is usually the broadcast's fly-through with no HUD; the first frame that
+// reaches DefaultAcceptAlignScore starts the analysis, and otherwise the
+// best-scoring frame of the window is adopted. Only a window in which no frame
+// aligns is an error: the analysis does not silently emit empty frames. Tracks
+// are matched to the previous frames by nearest neighbour within the same
+// Agent+Role, with the gate proportional to transform.Size and to the frame
+// interval (2/Options.FPS). A candidate that misses the gate but still has a
+// live same-agent track within twice the gate keeps that track instead of
+// issuing a new ID, so a sparse sample cannot split one player.
+// The returned frames are merged and trimmed to the most-evidenced attack and
+// defense players (Options.MaxRoster) so a long analysis cannot grow an
+// unbounded roster and one player cannot occupy two bundle slots.
+// When ctx is cancelled the error wraps ctx.Err().
+func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg, err := prepare(opts)
+	if err != nil {
+		return nil, err
+	}
+	source := cfg.source
+	if source == nil {
+		source = &vodSource{
+			url:     strings.TrimSpace(opts.URL),
+			start:   cfg.start,
+			end:     cfg.end,
+			fps:     cfg.fps,
+			dataDir: opts.DataDir,
+			outDir:  opts.OutDir,
+		}
+	}
+
+	detector := cfg.detector
+	transform := cfg.transform
+	roi := image.Rectangle{}
+	if detector != nil {
+		roi = transform.ROI(cfg.pad)
+	}
+	tracker := newTracker(cfg.tracking, cfg.fps)
+
+	// Until the minimap slot is known every leading frame is only a candidate
+	// for alignment. Frames whose alignment fails or is too weak are skipped;
+	// the best frame of that window is adopted instead of failing the analysis.
+	searching := detector == nil
+	attempts := 0
+	var best minimap.Transform
+	var bestOK bool
+	// lastAlignErr and bestSeen explain a window that produced no transform.
+	var lastAlignErr error
+	bestSeen := math.Inf(-1)
+
+	analysis := &Analysis{
+		MapName: cfg.mapName,
+		FPS:     roundFPS(cfg.fps),
+		Frames:  []Frame{},
+	}
+	if detector != nil {
+		analysis.Transform = transformRecord(transform)
+	}
+
+	frameIndex := 0
+	err = source.Frames(ctx, func(frame SourceFrame) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if frame.Image == nil || frame.Image.Bounds().Empty() {
+			return fmt.Errorf("%w at %d ms", ErrEmptyFrame, frame.TMs)
+		}
+
+		if searching {
+			attempts++
+			aligned, alignErr := cfg.locate(frame.Image)
+			if alignErr != nil {
+				lastAlignErr = alignErr
+			} else {
+				aligned = aligned.Normalized()
+				if aligned.Size <= 0 || math.IsNaN(aligned.Score) || math.IsInf(aligned.Score, 0) {
+					lastAlignErr = fmt.Errorf("invalid transform %+v", aligned)
+				} else {
+					lastAlignErr = nil
+					if aligned.Score > bestSeen {
+						bestSeen = aligned.Score
+					}
+					if aligned.Score >= cfg.minAlign && (!bestOK || aligned.Score > best.Score) {
+						best, bestOK = aligned, true
+					}
+				}
+			}
+			switch {
+			case bestOK && best.Score >= cfg.acceptAlign:
+				// Good enough: start the analysis on this frame.
+			case attempts > cfg.alignSkip:
+				if !bestOK {
+					return cfg.alignFailure(attempts, lastAlignErr, bestSeen)
+				}
+			default:
+				// One of the skipped leading frames.
+				return nil
+			}
+			classical, err := cfg.newDetector(best)
+			if err != nil {
+				return err
+			}
+			detector = classical
+			transform = best
+			roi = classical.ROI()
+			analysis.Transform = transformRecord(best)
+			searching = false
+		}
+
+		candidates, err := detector.Detect(frame.Image, roi)
+		if err != nil {
+			return fmt.Errorf("vodanalyze: detect at %d ms: %w", frame.TMs, err)
+		}
+		analysis.Frames = append(analysis.Frames, Frame{
+			TMs:    frame.TMs,
+			Agents: tracker.update(frameIndex, candidates, transform),
+		})
+		frameIndex++
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if searching && attempts > 0 {
+		// The source ended inside the alignment window: report the alignment
+		// failure rather than blaming an empty range.
+		return nil, cfg.alignFailure(attempts, lastAlignErr, bestSeen)
+	}
+	if len(analysis.Frames) == 0 {
+		return nil, ErrNoFrames
+	}
+	analysis.Frames = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+	return analysis, nil
+}
+
+// alignFailure explains why the leading frames produced no usable transform.
+// The error still wraps ErrAlignment; the cause is the last hard failure, or a
+// description of the best score seen when every frame produced a transform that
+// was merely too weak.
+func (c *config) alignFailure(attempts int, lastErr error, bestSeen float64) error {
+	if lastErr != nil && math.IsInf(bestSeen, -1) {
+		return fmt.Errorf("%w: no frame of the first %d aligned: %w", ErrAlignment, attempts, lastErr)
+	}
+	if math.IsInf(bestSeen, -1) {
+		return fmt.Errorf("%w: no frame of the first %d aligned", ErrAlignment, attempts)
+	}
+	return fmt.Errorf("%w: no frame of the first %d scored at least %.4f (best %.4f)",
+		ErrAlignment, attempts, c.minAlign, bestSeen)
+}
+
+// config is Options after validation and defaulting.
+type config struct {
+	mapName string
+	fps     float64
+	start   float64
+	end     float64
+	pad     int
+
+	source    FrameSource
+	detector  minimap.Detector
+	transform minimap.Transform
+
+	mapImage    image.Image
+	agentIcons  map[string]image.Image
+	background  image.Image
+	attack      []string
+	defense     []string
+	minAlign    float64
+	alignSkip   int
+	acceptAlign float64
+	locate      func(image.Image) (minimap.Transform, error)
+	tracking    TrackingOptions
+	maxRoster   int
+}
+
+// prepare validates Options and resolves the default detector's inputs.
+func prepare(opts Options) (*config, error) {
+	mapName := strings.TrimSpace(opts.MapName)
+	if mapName == "" {
+		return nil, ErrInvalidMap
+	}
+	start, end, err := normalizeRange(opts.StartSec, opts.EndSec)
+	if err != nil {
+		return nil, err
+	}
+	fps := normalizeFPS(opts.FPS)
+	tracking, err := normalizeTracking(opts.Tracking)
+	if err != nil {
+		return nil, err
+	}
+	maxRoster := opts.MaxRoster
+	if maxRoster == 0 {
+		maxRoster = DefaultMaxRoster
+	}
+	if opts.Pad < 0 {
+		return nil, fmt.Errorf("vodanalyze: pad %d is negative", opts.Pad)
+	}
+	if opts.Source == nil && strings.TrimSpace(opts.URL) == "" {
+		return nil, ErrMissingURL
+	}
+
+	cfg := &config{
+		mapName:   mapName,
+		fps:       fps,
+		start:     start,
+		end:       end,
+		pad:       opts.Pad,
+		source:    opts.Source,
+		detector:  opts.Detector,
+		tracking:  tracking,
+		maxRoster: maxRoster,
+	}
+	if cfg.detector != nil {
+		transform := opts.Transform.Normalized()
+		if transform.Size <= 0 {
+			return nil, ErrMissingTransform
+		}
+		cfg.transform = transform
+		return cfg, nil
+	}
+
+	cfg.attack = uniqueAgents(opts.AttackAgents)
+	cfg.defense = uniqueAgents(opts.DefenseAgents)
+	if len(cfg.attack)+len(cfg.defense) == 0 {
+		return nil, ErrNoAgents
+	}
+	cfg.background = opts.Background
+	cfg.minAlign = opts.MinAlignScore
+	if math.IsNaN(cfg.minAlign) || math.IsInf(cfg.minAlign, 0) || cfg.minAlign <= 0 {
+		cfg.minAlign = DefaultMinAlignScore
+	}
+	cfg.alignSkip = opts.AlignSkipFrames
+	if cfg.alignSkip == 0 {
+		cfg.alignSkip = DefaultAlignSkipFrames
+	}
+	if cfg.alignSkip < 0 {
+		cfg.alignSkip = 0
+	}
+	cfg.acceptAlign = DefaultAcceptAlignScore
+	if cfg.minAlign > cfg.acceptAlign {
+		cfg.acceptAlign = cfg.minAlign
+	}
+
+	cfg.mapImage = opts.MapImage
+	if cfg.mapImage == nil && opts.Store != nil {
+		cfg.mapImage, err = minimap.LoadMapIcon(opts.Store, mapName)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNoMapImage, err)
+		}
+	}
+	cfg.agentIcons = opts.AgentIcons
+	if cfg.agentIcons == nil {
+		if opts.Store == nil {
+			return nil, ErrNoAgentIcons
+		}
+		cfg.agentIcons, err = minimap.LoadAgentIcons(opts.Store, append(append([]string{}, cfg.attack...), cfg.defense...))
+		if err != nil {
+			return nil, fmt.Errorf("vodanalyze: load agent icons: %w", err)
+		}
+	}
+	for _, slug := range append(append([]string{}, cfg.attack...), cfg.defense...) {
+		if cfg.agentIcons[slug] == nil {
+			return nil, fmt.Errorf("%w: %s", ErrNoAgentIcons, slug)
+		}
+	}
+
+	cfg.locate = opts.align
+	if cfg.locate == nil {
+		if cfg.mapImage == nil {
+			return nil, ErrNoMapImage
+		}
+		mapImage := cfg.mapImage
+		alignOptions := opts.AlignOptions
+		cfg.locate = func(frame image.Image) (minimap.Transform, error) {
+			return minimap.AlignMinimap(frame, mapImage, alignOptions)
+		}
+	}
+	return cfg, nil
+}
+
+// newDetector builds the default classical detector for the aligned transform.
+func (c *config) newDetector(transform minimap.Transform) (*minimap.ClassicalDetector, error) {
+	detector, err := minimap.NewClassicalDetector(minimap.ClassicalConfig{
+		Transform:     transform,
+		AgentIcons:    c.agentIcons,
+		AttackAgents:  c.attack,
+		DefenseAgents: c.defense,
+		Background:    c.background,
+		Map:           c.mapImage,
+		Pad:           c.pad,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("vodanalyze: build classical detector: %w", err)
+	}
+	return detector, nil
+}
+
+// normalizeRange validates the requested window.
+func normalizeRange(start, end float64) (float64, float64, error) {
+	if math.IsNaN(start) || math.IsNaN(end) || math.IsInf(start, 0) || math.IsInf(end, 0) {
+		return 0, 0, fmt.Errorf("%w: positions must be finite", ErrInvalidRange)
+	}
+	if start < 0 {
+		return 0, 0, fmt.Errorf("%w: start %.3f is negative", ErrInvalidRange, start)
+	}
+	if end <= start {
+		return 0, 0, fmt.Errorf("%w: end %.3f must be greater than start %.3f", ErrInvalidRange, end, start)
+	}
+	if end-start > MaxRangeSeconds {
+		return 0, 0, fmt.Errorf("%w: %.0fs requested (limit %ds)", ErrRangeTooLong, end-start, MaxRangeSeconds)
+	}
+	return start, end, nil
+}
+
+// normalizeFPS clamps the sampling rate into [MinFPS, MaxFPS].
+func normalizeFPS(fps float64) float64 {
+	if math.IsNaN(fps) || math.IsInf(fps, 0) || fps <= 0 {
+		return DefaultFPS
+	}
+	if fps < MinFPS {
+		return MinFPS
+	}
+	if fps > MaxFPS {
+		return MaxFPS
+	}
+	return fps
+}
+
+// normalizeTracking applies defaults and rejects impossible values.
+func normalizeTracking(opts TrackingOptions) (TrackingOptions, error) {
+	if opts.MaxAge == 0 {
+		opts.MaxAge = DefaultMaxAge
+	}
+	if opts.MaxAge < 0 {
+		return TrackingOptions{}, fmt.Errorf("%w: MaxAge %d is negative", ErrInvalidTracking, opts.MaxAge)
+	}
+	if opts.MaxIDs == 0 {
+		opts.MaxIDs = DefaultMaxIDs
+	}
+	if opts.MaxIDs < 0 {
+		return TrackingOptions{}, fmt.Errorf("%w: MaxIDs %d is negative", ErrInvalidTracking, opts.MaxIDs)
+	}
+	if math.IsNaN(opts.MaxDistanceFraction) || math.IsInf(opts.MaxDistanceFraction, 0) {
+		return TrackingOptions{}, fmt.Errorf("%w: MaxDistanceFraction must be finite", ErrInvalidTracking)
+	}
+	if opts.MaxDistanceFraction == 0 {
+		opts.MaxDistanceFraction = DefaultMaxDistanceFraction
+	}
+	if opts.MaxDistanceFraction < 0 || opts.MaxDistanceFraction > 1 {
+		return TrackingOptions{}, fmt.Errorf("%w: MaxDistanceFraction %.3f is outside (0, 1]",
+			ErrInvalidTracking, opts.MaxDistanceFraction)
+	}
+	return opts, nil
+}
+
+// isDefenseRole reports whether a candidate role names the defending side. The
+// classical detector reports "def"; accepted aliases keep the roster split
+// correct for a caller-supplied detector.
+func isDefenseRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "def", "defense", "defence", "defender":
+		return true
+	default:
+		return false
+	}
+}
+
+// uniqueAgents trims and de-duplicates agent slugs.
+func uniqueAgents(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, slug := range in {
+		slug = strings.TrimSpace(slug)
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		out = append(out, slug)
+	}
+	return out
+}
+
+// transformRecord converts the detector transform into the JSON contract.
+func transformRecord(t minimap.Transform) Transform {
+	t = t.Normalized()
+	return Transform{
+		RotK:  t.RotK,
+		X0:    t.X0,
+		Y0:    t.Y0,
+		Size:  t.Size,
+		Score: roundScore(t.Score),
+	}
+}

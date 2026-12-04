@@ -1,0 +1,8 @@
+# The replay and asset catalogs are compiled into the WASM viewer through
+# //go:embed (internal/replay/catalog.go, resolve.go; internal/assets/assets.go).
+# Keep their bytes canonical (LF) so a Windows checkout with core.autocrlf=true
+# and a Linux checkout feed the compiler the same bytes and `go generate
+# ./internal/web` produces the same vlreplay.wasm on both. CI compares the
+# committed artifact with a fresh generation.
+internal/replay/*.json text eol=lf
+internal/assets/*.json text eol=lf

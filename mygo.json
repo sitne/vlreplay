@@ -1,0 +1,10 @@
+{
+  "name": "vlreplay",
+  "slug": "vlreplay",
+  "identifier": "dev.sitne.vlreplay",
+  "version": "0.5.1",
+  "publisher": "sitne",
+  "copyright": "© 2026 sitne",
+  "description": "VALORANT 2D Tactical Replay & Coaching Viewer (Pure Go)",
+  "out": "build"
+}

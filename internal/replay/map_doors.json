@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "maps": {
+    "/Game/Maps/Juliett/Juliett": {
+      "WindowShieldA3": {
+        "kind": "shutter",
+        "name": "マーケット ドア",
+        "p1": [
+          615.0,
+          -1392.0
+        ],
+        "p2": [
+          995.0,
+          -1392.0
+        ],
+        "defaultMaxHp": 500.0,
+        "switches": [
+          {
+            "actorName": "Switch_BlackMarket_5",
+            "id": "sw_market",
+            "label": "マーケット側スイッチ",
+            "pos": [
+              624.0,
+              -1512.0
+            ]
+          }
+        ]
+      }
+    },
+    "/Game/Maps/Jam/Jam": {
+      "Drawbridge5": {
+        "kind": "rotating",
+        "name": "C 回転ドア",
+        "p1": [
+          4514.0,
+          -1650.0
+        ],
+        "p2": [
+          5090.0,
+          -1650.0
+        ],
+        "defaultMaxHp": null,
+        "switches": [
+          {
+            "actorName": "Switch_HiddenTemple7",
+            "id": "sw_c_west",
+            "label": "Cマウンド側スイッチ",
+            "pos": [
+              4285.0,
+              -1762.0
+            ]
+          },
+          {
+            "actorName": "Switch_HiddenTemple8",
+            "id": "sw_c_east",
+            "label": "Cリンク側スイッチ",
+            "pos": [
+              5220.0,
+              -1480.0
+            ]
+          }
+        ]
+      },
+      "Drawbridge6": {
+        "kind": "rotating",
+        "name": "A 回転ドア",
+        "p1": [
+          5575.0,
+          4910.0
+        ],
+        "p2": [
+          5575.0,
+          5510.0
+        ],
+        "defaultMaxHp": null,
+        "switches": [
+          {
+            "actorName": "Switch_HiddenTemple10",
+            "id": "sw_a_main",
+            "label": "Aメイン側スイッチ",
+            "pos": [
+              5220.0,
+              5500.0
+            ]
+          },
+          {
+            "actorName": "Switch_HiddenTemple9",
+            "id": "sw_a_tree",
+            "label": "Aツリー側スイッチ",
+            "pos": [
+              5880.0,
+              5130.0
+            ]
+          }
+        ]
+      },
+      "RespawningWallPlate_2": {
+        "kind": "breakable",
+        "name": "Aリンク 破壊可能ドア",
+        "p1": [
+          6331.0,
+          2825.0
+        ],
+        "p2": [
+          6580.0,
+          2825.0
+        ],
+        "defaultMaxHp": 400.0,
+        "switches": []
+      }
+    },
+    "/Game/Maps/Infinity/Infinity": {
+      "RespawningWallPlate2": {
+        "kind": "breakable",
+        "name": "ミッド 破壊可能ドア",
+        "p1": [
+          832.0,
+          -109.0
+        ],
+        "p2": [
+          832.0,
+          84.0
+        ],
+        "defaultMaxHp": 120.0,
+        "switches": []
+      },
+      "RespawningWallPlate_2": {
+        "kind": "breakable",
+        "name": "B通路 破壊可能ドア",
+        "p1": [
+          2568.0,
+          -796.0
+        ],
+        "p2": [
+          2568.0,
+          -615.0
+        ],
+        "defaultMaxHp": 120.0,
+        "switches": []
+      }
+    }
+  }
+}

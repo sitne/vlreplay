@@ -1,0 +1,31 @@
+#!/bin/sh
+# Block accidental commits of local user paths, personal email addresses, or secrets.
+# Enable once per clone with: git config core.hooksPath .githooks
+
+set -eu
+
+diff_added=$(git diff --cached -U0 -- . ':!.githooks/pre-commit' | grep '^+[^+]' || true)
+if [ -z "$diff_added" ]; then
+  exit 0
+fi
+
+# 1. Windows/macOS local user paths (allow generic placeholders like <user> or user)
+if printf '%s\n' "$diff_added" | grep -iE '([A-Za-z]:\\Users\\|/Users/)' | grep -ivE '(\\Users\\(<[^>]+>|user\\|runner\\|github\\)|/Users/(<[^>]+>|user/|runner/))' >/dev/null 2>&1; then
+  echo "ERROR: staged diff contains a local user directory path (C:\\Users\\... or /Users/...)." >&2
+  echo "       Replace it with a placeholder such as C:\\Users\\<user> before committing." >&2
+  exit 1
+fi
+
+# 2. Personal Gmail addresses
+if printf '%s\n' "$diff_added" | grep -iE '[A-Za-z0-9._%+-]+@gmail\.com' >/dev/null 2>&1; then
+  echo "ERROR: staged diff contains a @gmail.com address." >&2
+  exit 1
+fi
+
+# 3. Common token / private key prefixes
+if printf '%s\n' "$diff_added" | grep -E '(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9]{20,}|-----BEGIN .*PRIVATE KEY-----)' >/dev/null 2>&1; then
+  echo "ERROR: staged diff appears to contain a secret token or private key." >&2
+  exit 1
+fi
+
+exit 0

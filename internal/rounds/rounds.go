@@ -1,0 +1,535 @@
+package rounds
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+)
+
+// Vote window bounds. Three samples is the default: it rejects a single-frame
+// misread while keeping boundary detection close to the frame where a value
+// changed. Five samples smooths more but confirms later.
+const (
+	// MinVoteWindow is the smallest supported vote window.
+	MinVoteWindow = 3
+	// MaxVoteWindow is the largest supported vote window.
+	MaxVoteWindow = 5
+	// DefaultVoteWindow is used when Options.VoteWindow is zero.
+	DefaultVoteWindow = 3
+)
+
+// Winner values stored in Round.Winner.
+const (
+	// WinnerAtk means the attacker score increased.
+	WinnerAtk = "atk"
+	// WinnerDef means the defender score increased.
+	WinnerDef = "def"
+)
+
+// Errors callers can match with errors.Is.
+var (
+	// ErrVoteWindow reports an Options.VoteWindow outside the supported range.
+	ErrVoteWindow = errors.New("rounds: vote window must be between 3 and 5")
+	// ErrObservationOrder reports an observation that is earlier than the
+	// previous one. Observations must stay in non-decreasing time order.
+	ErrObservationOrder = errors.New("rounds: observations must be in non-decreasing time order")
+)
+
+// Observation is one HUD sample. A nil pointer means the field was not read at
+// that timestamp; it never means a zero value. ScoreAtk and ScoreDef must
+// either both be set or both be nil. RoundTimer is the countdown in seconds.
+// BuyPhase is the phase flag itself: false means the sample was not in the buy
+// phase, which is also how a frame with an unknown phase has to be supplied.
+//
+// HP is not part of the input: it is a per-player field and is not needed to
+// place round boundaries. TMs is the frame time in milliseconds and must not
+// decrease between observations.
+type Observation struct {
+	TMs        int64
+	RoundTimer *int
+	ScoreAtk   *int
+	ScoreDef   *int
+	BuyPhase   bool
+}
+
+// Options configure a Segmenter.
+type Options struct {
+	// VoteWindow is the number of observed samples a value is voted over. Zero
+	// means DefaultVoteWindow. Values outside [MinVoteWindow, MaxVoteWindow]
+	// are rejected by New.
+	VoteWindow int
+}
+
+// Round is one estimated round segment.
+//
+// StartMs and EndMs are milliseconds on the observation timeline. The end is
+// the next round's start, so the returned rounds form a contiguous
+// segmentation; the final round ends at the last observation time. Winner and
+// ScoreAtk/ScoreDef come from the score increase inside the round, which means
+// they are the score after the round completed. For a round whose result was
+// not observed, Winner is empty and the score is the last known score.
+//
+// Number is the completed round number when the result is known: the sum of
+// the two scores after the round, which also numbers overtime rounds correctly.
+// Without a result it is one past the previous round, so it always increases.
+//
+// Confidence is a heuristic in [0,1], not a calibrated probability. It is the
+// weaker of the start-boundary evidence and the result evidence.
+type Round struct {
+	Number     int     `json:"number"`
+	StartMs    int64   `json:"startMs"`
+	EndMs      int64   `json:"endMs"`
+	Winner     string  `json:"winner"`
+	ScoreAtk   int     `json:"scoreAtk"`
+	ScoreDef   int     `json:"scoreDef"`
+	Confidence float64 `json:"confidence"`
+}
+
+// Segmenter accumulates HUD observations and estimates round segments.
+//
+// A Segmenter is not safe for concurrent use. Segments may be called at any
+// time; each call recomputes the segmentation from the observations added so
+// far, so a caller that streams frames can inspect partial output and call
+// again after the stream ends.
+type Segmenter struct {
+	voteWindow int
+	samples    []sample
+	lastTMs    int64
+	haveLast   bool
+}
+
+// sample is the internal, value-copied form of Observation. Copying the values
+// here keeps a caller from changing an observation through its pointers after
+// Observe returned.
+type sample struct {
+	tMs      int64
+	timer    int
+	hasTimer bool
+	atk      int
+	def      int
+	hasScore bool
+	buy      bool
+}
+
+// New returns a Segmenter with the requested vote window.
+func New(options Options) (*Segmenter, error) {
+	window := options.VoteWindow
+	if window == 0 {
+		window = DefaultVoteWindow
+	}
+	if window < MinVoteWindow || window > MaxVoteWindow {
+		return nil, fmt.Errorf("%w: got %d", ErrVoteWindow, window)
+	}
+	return &Segmenter{voteWindow: window}, nil
+}
+
+// Observe appends one HUD observation. Observations must arrive in
+// non-decreasing TMs order; an out-of-order observation is rejected and does
+// not change the Segmenter.
+func (s *Segmenter) Observe(observation Observation) error {
+	if s.haveLast && observation.TMs < s.lastTMs {
+		return fmt.Errorf("%w: %d after %d", ErrObservationOrder, observation.TMs, s.lastTMs)
+	}
+	current := sample{tMs: observation.TMs, buy: observation.BuyPhase}
+	if observation.RoundTimer != nil {
+		current.timer = *observation.RoundTimer
+		current.hasTimer = true
+	}
+	if observation.ScoreAtk != nil && observation.ScoreDef != nil {
+		current.atk = *observation.ScoreAtk
+		current.def = *observation.ScoreDef
+		current.hasScore = true
+	}
+	s.samples = append(s.samples, current)
+	s.lastTMs = observation.TMs
+	s.haveLast = true
+	return nil
+}
+
+// Segments returns the estimated rounds. It returns nil when the observation
+// stream is empty or contains no usable HUD value.
+func (s *Segmenter) Segments() []Round {
+	if s == nil || len(s.samples) == 0 {
+		return nil
+	}
+	return s.segment()
+}
+
+// Estimate is New followed by Observe for each observation and Segments. It is
+// the batch entry point; use a Segmenter when the stream is consumed
+// incrementally.
+func Estimate(observations []Observation, options Options) ([]Round, error) {
+	segmenter, err := New(options)
+	if err != nil {
+		return nil, err
+	}
+	for _, observation := range observations {
+		if err := segmenter.Observe(observation); err != nil {
+			return nil, err
+		}
+	}
+	return segmenter.Segments(), nil
+}
+
+// scorePair is the pair of cumulative scores sampled from the HUD. Voting the
+// pair rather than each side separately prevents a half-observed scoreboard
+// from producing a score that never existed.
+type scorePair struct {
+	atk int
+	def int
+}
+
+// scoreEvent is one confirmed increase of the cumulative score.
+type scoreEvent struct {
+	tMs        int64
+	atk        int
+	def        int
+	winner     string
+	confidence float64
+}
+
+// boundaryKind identifies why a round boundary was placed.
+type boundaryKind int
+
+// Boundary evidence, ordered from weakest to strongest. normalizeBoundaries
+// keeps the strongest evidence when two candidates share a timestamp.
+const (
+	boundaryStream boundaryKind = iota
+	boundaryScore
+	boundaryTimer
+	boundaryBuy
+)
+
+type boundary struct {
+	tMs  int64
+	kind boundaryKind
+}
+
+func (k boundaryKind) confidence() float64 {
+	switch k {
+	case boundaryBuy:
+		return confidenceBuyStart
+	case boundaryTimer:
+		return confidenceTimerStart
+	case boundaryScore:
+		return confidenceScoreStart
+	default:
+		return confidenceStreamStart
+	}
+}
+
+func (k boundaryKind) priority() int {
+	switch k {
+	case boundaryBuy:
+		return 4
+	case boundaryTimer:
+		return 3
+	case boundaryScore:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// Confidence weights. They are heuristic strengths rather than probabilities.
+const (
+	confidenceBuyStart    = 1.0
+	confidenceTimerStart  = 0.8
+	confidenceScoreStart  = 0.5
+	confidenceStreamStart = 0.4
+
+	confidenceScoreSingle    = 1.0
+	confidenceScoreJump      = 0.7
+	confidenceScoreBothSides = 0.5
+	confidenceNoScore        = 0.3
+)
+
+func (s *Segmenter) segment() []Round {
+	if len(s.samples) == 0 || !hasSignal(s.samples) {
+		return nil
+	}
+	firstMs := s.samples[0].tMs
+	lastMs := s.samples[len(s.samples)-1].tMs
+
+	timerVoter := newVoter[int](s.voteWindow)
+	scoreVoter := newVoter[scorePair](s.voteWindow)
+	buyVoter := newVoter[bool](s.voteWindow)
+
+	var (
+		timerStarts  []boundary
+		lastTimer    int
+		haveTimer    bool
+		buyStarts    []boundary
+		buyRiseSeen  bool
+		events       []scoreEvent
+		accepted     scorePair
+		haveAccepted bool
+	)
+	for _, current := range s.samples {
+		if current.hasTimer {
+			update := timerVoter.add(current.tMs, current.timer)
+			if update.Confirmed {
+				// A timer reset is an increase. A decrease is the normal
+				// countdown and must never become a boundary.
+				if haveTimer && update.Value > lastTimer {
+					timerStarts = append(timerStarts, boundary{tMs: update.AtMs, kind: boundaryTimer})
+				}
+				lastTimer = update.Value
+				haveTimer = true
+			}
+		}
+		if current.hasScore {
+			update := scoreVoter.add(current.tMs, scorePair{atk: current.atk, def: current.def})
+			if update.Confirmed {
+				switch {
+				case update.Initial:
+					accepted = update.Value
+					haveAccepted = true
+				case update.Changed:
+					if !haveAccepted {
+						accepted = update.Value
+						haveAccepted = true
+						continue
+					}
+					event, ok := scoreEventFrom(update, accepted)
+					if ok {
+						events = append(events, event)
+						accepted = update.Value
+					}
+				}
+			}
+		}
+		update := buyVoter.add(current.tMs, current.buy)
+		if update.Confirmed && update.Value && (update.Initial || update.Changed) {
+			if update.Changed || (update.Initial && update.AtMs > firstMs) {
+				buyRiseSeen = true
+			}
+			buyStarts = append(buyStarts, boundary{tMs: update.AtMs, kind: boundaryBuy})
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].tMs < events[j].tMs })
+
+	boundaries := chooseBoundaries(timerStarts, buyStarts, buyRiseSeen, events, firstMs, lastMs)
+	if len(boundaries) == 0 {
+		return nil
+	}
+	return buildRounds(boundaries, events, s.samples, lastMs, accepted, haveAccepted)
+}
+
+// hasSignal reports whether any observation carried a usable HUD value. A row
+// with only a timestamp (or BuyPhase=false) carries no state and cannot start
+// or split a round.
+func hasSignal(samples []sample) bool {
+	for _, current := range samples {
+		if current.hasTimer || current.hasScore || current.buy {
+			return true
+		}
+	}
+	return false
+}
+
+// scoreEventFrom turns one confirmed score change into an event. A decrease is
+// rejected: within one map the cumulative score never goes down, so a lower
+// pair is an OCR or ordering error and must not move the baseline backwards.
+func scoreEventFrom(update voteUpdate[scorePair], accepted scorePair) (scoreEvent, bool) {
+	deltaAtk := update.Value.atk - accepted.atk
+	deltaDef := update.Value.def - accepted.def
+	if deltaAtk < 0 || deltaDef < 0 || deltaAtk+deltaDef == 0 {
+		return scoreEvent{}, false
+	}
+
+	event := scoreEvent{
+		tMs:        update.AtMs,
+		atk:        update.Value.atk,
+		def:        update.Value.def,
+		confidence: confidenceScoreJump,
+	}
+	switch {
+	case deltaAtk > 0 && deltaDef == 0:
+		event.winner = WinnerAtk
+		if deltaAtk == 1 {
+			event.confidence = confidenceScoreSingle
+		}
+	case deltaDef > 0 && deltaAtk == 0:
+		event.winner = WinnerDef
+		if deltaDef == 1 {
+			event.confidence = confidenceScoreSingle
+		}
+	default:
+		// Both sides moved: the delta spans more than one round, or one side
+		// was misread. The boundary is still real, but the winner is unknown.
+		event.confidence = confidenceScoreBothSides
+	}
+	return event, true
+}
+
+// chooseBoundaries combines the start signals with the score events.
+//
+// Buy rising edges, when any were observed, are the primary start signal; the
+// timer also restarts inside a round at the barrier drop, so a reset is not
+// used as a boundary in that case. Otherwise timer resets are used. A span
+// that contains more than one score event must contain more than one round, so
+// the extra score events become fallback boundaries with lower confidence.
+func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, events []scoreEvent, firstMs, lastMs int64) []boundary {
+	var primary []boundary
+	if buyRiseSeen {
+		primary = append(primary, buyStarts...)
+	} else {
+		primary = append(primary, timerStarts...)
+		// An initial buy-phase reading is not a rising edge, but it is still
+		// evidence that the stream starts in a buy phase. Keep it when it lands
+		// on the stream start so the first boundary gets the stronger evidence.
+		for _, start := range buyStarts {
+			if start.tMs == firstMs {
+				primary = append(primary, start)
+			}
+		}
+	}
+	primary = append(primary, boundary{tMs: firstMs, kind: boundaryStream})
+	primary = normalizeBoundaries(primary)
+
+	result := make([]boundary, 0, len(primary))
+	eventIndex := 0
+	for i, start := range primary {
+		end := lastMs
+		if i+1 < len(primary) {
+			end = primary[i+1].tMs
+		}
+		for eventIndex < len(events) && events[eventIndex].tMs <= start.tMs {
+			eventIndex++
+		}
+		spanBegin := eventIndex
+		for eventIndex < len(events) && events[eventIndex].tMs <= end {
+			eventIndex++
+		}
+		result = append(result, start)
+		span := events[spanBegin:eventIndex]
+		if len(span) > 1 {
+			for _, event := range span[:len(span)-1] {
+				if event.tMs > start.tMs && event.tMs < end {
+					result = append(result, boundary{tMs: event.tMs, kind: boundaryScore})
+				}
+			}
+		}
+	}
+	return normalizeBoundaries(result)
+}
+
+// normalizeBoundaries sorts candidates and merges equal timestamps, keeping
+// the strongest evidence.
+func normalizeBoundaries(boundaries []boundary) []boundary {
+	sort.SliceStable(boundaries, func(i, j int) bool {
+		if boundaries[i].tMs != boundaries[j].tMs {
+			return boundaries[i].tMs < boundaries[j].tMs
+		}
+		return boundaries[i].kind.priority() > boundaries[j].kind.priority()
+	})
+	merged := make([]boundary, 0, len(boundaries))
+	for _, current := range boundaries {
+		if len(merged) > 0 && merged[len(merged)-1].tMs == current.tMs {
+			continue
+		}
+		merged = append(merged, current)
+	}
+	return merged
+}
+
+func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, lastMs int64, accepted scorePair, haveAccepted bool) []Round {
+	// Drop a leading span that is provably not a round: it has a next boundary
+	// but no timer countdown, no buy phase and no score result. This is the
+	// pre-match or post-round prefix that appears when a scan starts before the
+	// first round rather than mid-round.
+	if len(boundaries) > 1 {
+		firstEnd := boundaries[1].tMs
+		if !spanHasRoundEvidence(samples, events, boundaries[0].tMs, firstEnd) {
+			boundaries = boundaries[1:]
+		}
+	}
+
+	rounds := make([]Round, 0, len(boundaries))
+	carryAtk, carryDef := 0, 0
+	if haveAccepted {
+		carryAtk, carryDef = accepted.atk, accepted.def
+	}
+	lastNumber := 0
+	eventIndex := 0
+	for i, start := range boundaries {
+		end := lastMs
+		if i+1 < len(boundaries) {
+			end = boundaries[i+1].tMs
+		}
+		if end < start.tMs {
+			end = start.tMs
+		}
+		// A boundary exactly at the last observation starts a round we never
+		// saw; do not emit a zero-length phantom round for it.
+		if end == start.tMs && i == len(boundaries)-1 && i > 0 {
+			continue
+		}
+
+		for eventIndex < len(events) && events[eventIndex].tMs <= start.tMs {
+			eventIndex++
+		}
+		resultIndex := -1
+		for eventIndex < len(events) && events[eventIndex].tMs <= end {
+			resultIndex = eventIndex
+			eventIndex++
+		}
+
+		winner := ""
+		resultConfidence := confidenceNoScore
+		if resultIndex >= 0 {
+			event := events[resultIndex]
+			carryAtk, carryDef = event.atk, event.def
+			winner = event.winner
+			resultConfidence = event.confidence
+		}
+
+		number := carryAtk + carryDef + 1
+		if resultIndex >= 0 {
+			number = carryAtk + carryDef
+		}
+		if number <= lastNumber {
+			number = lastNumber + 1
+		}
+		lastNumber = number
+
+		startConfidence := start.kind.confidence()
+		if resultConfidence < startConfidence {
+			startConfidence = resultConfidence
+		}
+		rounds = append(rounds, Round{
+			Number:     number,
+			StartMs:    start.tMs,
+			EndMs:      end,
+			Winner:     winner,
+			ScoreAtk:   carryAtk,
+			ScoreDef:   carryDef,
+			Confidence: startConfidence,
+		})
+	}
+	return rounds
+}
+
+// spanHasRoundEvidence reports whether [startMs, endMs) contains a positive
+// timer reading, a buy phase or a score result. A post-round prefix with only
+// 0:00 timer reads and BuyPhase=false has none of these.
+func spanHasRoundEvidence(samples []sample, events []scoreEvent, startMs, endMs int64) bool {
+	for _, current := range samples {
+		if current.tMs < startMs {
+			continue
+		}
+		if current.tMs >= endMs {
+			break
+		}
+		if (current.hasTimer && current.timer > 0) || current.buy {
+			return true
+		}
+	}
+	for _, event := range events {
+		if event.tMs > startMs && event.tMs <= endMs {
+			return true
+		}
+	}
+	return false
+}

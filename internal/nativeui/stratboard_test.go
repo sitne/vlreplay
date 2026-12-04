@@ -1,0 +1,349 @@
+package nativeui
+
+import (
+	"os"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/sitne/vlreplay/internal/assets"
+	"github.com/sitne/vlreplay/internal/tactical"
+)
+
+func seedStratTestAgents(a *App) {
+	if a.meta == nil {
+		a.meta = &assets.Metadata{
+			MapsByUrl:    map[string]assets.MapAsset{},
+			AgentsByUuid: map[string]assets.AgentAsset{},
+			AgentsByDev:  map[string]assets.AgentAsset{},
+		}
+	}
+	if a.meta.AgentsByUuid == nil {
+		a.meta.AgentsByUuid = map[string]assets.AgentAsset{}
+	}
+	sampleAgents := []assets.AgentAsset{
+		{
+			UUID: "ag-jett", DisplayName: "Jett", Role: "Duelist", RoleColor: "#ff5b6e",
+			Abilities: map[string]assets.AbilityAsset{
+				"Grenade":  {Slot: "Grenade", DisplayName: "Cloudburst"},
+				"Ability1": {Slot: "Ability1", DisplayName: "Updraft"},
+				"Ability2": {Slot: "Ability2", DisplayName: "Tailwind"},
+				"Ultimate": {Slot: "Ultimate", DisplayName: "Blade Storm"},
+			},
+		},
+		{
+			UUID: "ag-omen", DisplayName: "Omen", Role: "Controller", RoleColor: "#a78bfa",
+			Abilities: map[string]assets.AbilityAsset{
+				"Grenade":  {Slot: "Grenade", DisplayName: "Shrouded Step"},
+				"Ability1": {Slot: "Ability1", DisplayName: "Paranoia"},
+				"Ability2": {Slot: "Ability2", DisplayName: "Dark Cover"},
+				"Ultimate": {Slot: "Ultimate", DisplayName: "From the Shadows"},
+			},
+		},
+		{
+			UUID: "ag-viper", DisplayName: "Viper", Role: "Controller", RoleColor: "#a78bfa",
+			Abilities: map[string]assets.AbilityAsset{
+				"Grenade":  {Slot: "Grenade", DisplayName: "Snake Bite"},
+				"Ability1": {Slot: "Ability1", DisplayName: "Poison Cloud"},
+				"Ability2": {Slot: "Ability2", DisplayName: "Toxic Screen"},
+				"Ultimate": {Slot: "Ultimate", DisplayName: "Viper's Pit"},
+			},
+		},
+		{
+			UUID: "ag-skye", DisplayName: "Skye", Role: "Initiator", RoleColor: "#6be29b",
+			Abilities: map[string]assets.AbilityAsset{
+				"Grenade":  {Slot: "Grenade", DisplayName: "Regrowth"},
+				"Ability1": {Slot: "Ability1", DisplayName: "Trailblazer"},
+				"Ability2": {Slot: "Ability2", DisplayName: "Guiding Light"},
+				"Ultimate": {Slot: "Ultimate", DisplayName: "Seekers"},
+			},
+		},
+		{
+			UUID: "ag-kj", DisplayName: "Killjoy", Role: "Sentinel", RoleColor: "#5cc8ff",
+			Abilities: map[string]assets.AbilityAsset{
+				"Grenade":  {Slot: "Grenade", DisplayName: "Nanoswarm"},
+				"Ability1": {Slot: "Ability1", DisplayName: "Alarmbot"},
+				"Ability2": {Slot: "Ability2", DisplayName: "Turret"},
+				"Ultimate": {Slot: "Ultimate", DisplayName: "Lockdown"},
+			},
+		},
+	}
+	for _, ag := range sampleAgents {
+		a.meta.AgentsByUuid[ag.UUID] = ag
+	}
+}
+
+func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+
+	tt := ui.NewTester(a.View, 1100, 780)
+	tt.Frame()
+
+	// 1. Open Strat Board modal from Library toolbar.
+	if err := tt.Click("戦術ボード"); err != nil {
+		t.Fatalf("click 戦術ボード: %v", err)
+	}
+	tt.Frame()
+	if !a.stratPicker.open {
+		t.Fatal("strat board modal did not open")
+	}
+
+	// 2. Create a new Ascent board and open it.
+	a.stratPicker.title = "Ascent A Execute"
+	if err := tt.Click("Ascent"); err != nil {
+		t.Fatalf("select Ascent: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("ボードを作成して開く"); err != nil {
+		t.Fatalf("click ボードを作成して開く: %v", err)
+	}
+	tt.Frame()
+
+	if a.screen != screenReplay || a.rep == nil || a.rep.stratBoard == nil {
+		t.Fatalf("expected strat board screen, got screen=%v rep=%v", a.screen, a.rep)
+	}
+	p := a.rep
+	boardID := p.stratBoard.ID
+
+	// Dedicated Strat Board top bar must hide replay-only chrome and show strat controls.
+	for _, want := range []string{"戦術", "180°反転", "コールアウト", "PNG保存", "ボード一覧"} {
+		if !tt.HasText(want) {
+			t.Errorf("strat board top bar missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"書き出し", "分析"} {
+		if tt.HasText(unwanted) {
+			t.Errorf("strat board top bar should not show replay chrome %q", unwanted)
+		}
+	}
+
+	// 3. Arm Jett from the agent palette and place directly by clicking on the map.
+	if err := tt.Click("エージェントを選択: Jett"); err != nil {
+		t.Fatalf("click Jett in palette: %v", err)
+	}
+	tt.Frame()
+	if p.stratArmed == nil || p.stratArmed.agentUUID != "ag-jett" {
+		t.Fatalf("expected Jett armed, got %+v", p.stratArmed)
+	}
+	if !tt.HasText("配置中: Jett") {
+		t.Errorf("placement banner missing for Jett")
+	}
+	mb := p.mapBounds
+	tt.ClickAt(mb.X+mb.W*0.38, mb.Y+mb.H*0.58)
+	tt.Frame()
+
+	// 4. Arm Omen Dark Cover (real-scale 410cm smoke) and place on map.
+	if err := tt.Click("エージェントを選択: Omen"); err != nil {
+		t.Fatalf("click Omen in palette: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Omen Dark Cover"); err != nil {
+		t.Fatalf("click Omen Dark Cover: %v", err)
+	}
+	tt.Frame()
+	tt.ClickAt(mb.X+mb.W*0.52, mb.Y+mb.H*0.42)
+	tt.Frame()
+
+	// 5. Arm Viper Toxic Screen (2-point wall) and drag on map to place.
+	if err := tt.Click("エージェントを選択: Viper"); err != nil {
+		t.Fatalf("click Viper in palette: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Viper Toxic Screen"); err != nil {
+		t.Fatalf("click Viper Toxic Screen: %v", err)
+	}
+	tt.Frame()
+	drag(p, mb.X+mb.W*0.30, mb.Y+mb.H*0.35, mb.X+mb.W*0.66, mb.Y+mb.H*0.48)
+	tt.Frame()
+
+	// 6. Arm Skye Guiding Light (directional flash cone) and drag on map.
+	if err := tt.Click("エージェントを選択: Skye"); err != nil {
+		t.Fatalf("click Skye in palette: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Skye Guiding Light"); err != nil {
+		t.Fatalf("click Skye Guiding Light: %v", err)
+	}
+	tt.Frame()
+	drag(p, mb.X+mb.W*0.44, mb.Y+mb.H*0.54, mb.X+mb.W*0.55, mb.Y+mb.H*0.45)
+	tt.Frame()
+
+	// 7. Arm Spike from quick utilities and click on map.
+	if err := tt.Click("ユーティリティを配置: スパイク"); err != nil {
+		t.Fatalf("click quick spike: %v", err)
+	}
+	tt.Frame()
+	tt.ClickAt(mb.X+mb.W*0.56, mb.Y+mb.H*0.34)
+	tt.Frame()
+
+	step0 := p.currentStratStep()
+	if step0 == nil || len(step0.Tokens) != 5 {
+		t.Fatalf("tokens after direct placement = %d, want 5", len(step0.Tokens))
+	}
+	if step0.Tokens[2].Shape != tactical.ShapeWall || step0.Tokens[3].Shape != tactical.ShapeCone {
+		t.Fatalf("wall/cone shapes = %q / %q", step0.Tokens[2].Shape, step0.Tokens[3].Shape)
+	}
+
+	// 8. Draw a tactical arrow using the left tool rail (automatically disarms placement).
+	if err := tt.Click("直線"); err != nil {
+		t.Fatalf("click 直線 tool: %v", err)
+	}
+	tt.Frame()
+	if p.stratArmed != nil {
+		t.Fatal("selecting drawing tool should disarm strat placement")
+	}
+	drag(p, mb.X+mb.W*0.35, mb.Y+mb.H*0.62, mb.X+mb.W*0.56, mb.Y+mb.H*0.38)
+	tt.Frame()
+	if len(p.annotations) != 1 {
+		t.Fatalf("annotations after drawing = %d, want 1", len(p.annotations))
+	}
+
+	// 9. Test 1-click 180° flip.
+	rotBefore := p.rotation
+	if err := tt.Click("180°反転"); err != nil {
+		t.Fatalf("click 180°反転: %v", err)
+	}
+	tt.Frame()
+	if p.rotation != (rotBefore+180)%360 {
+		t.Fatalf("rotation after 180° flip = %d, want %d", p.rotation, (rotBefore+180)%360)
+	}
+	// Flip back for visual capture.
+	if err := tt.Click("180°反転"); err != nil {
+		t.Fatalf("click 180°反転 back: %v", err)
+	}
+	tt.Frame()
+
+	// 10. Clone Step 1 into Step 2 (carries tokens + annotations forward).
+	if err := tt.Click("＋ ステップ複製"); err != nil {
+		t.Fatalf("click ＋ ステップ複製: %v", err)
+	}
+	tt.Frame()
+	if len(p.stratBoard.Steps) != 2 || p.stratStepIdx != 1 {
+		t.Fatalf("steps = %d idx = %d, want 2 / 1", len(p.stratBoard.Steps), p.stratStepIdx)
+	}
+	if len(p.stratBoard.Steps[1].Tokens) != 5 || len(p.stratBoard.Steps[1].Annotations) != 1 {
+		t.Fatalf("cloned step 2 = %+v", p.stratBoard.Steps[1])
+	}
+
+	// 11. Export PNG and verify file was written.
+	if err := tt.Click("PNG保存"); err != nil {
+		t.Fatalf("click PNG保存: %v", err)
+	}
+	tt.Frame()
+	if p.stratLastPNGPath == "" {
+		t.Fatal("PNG保存 did not record stratLastPNGPath")
+	}
+	if st, err := os.Stat(p.stratLastPNGPath); err != nil || st.Size() < 1000 {
+		t.Fatalf("exported PNG invalid: stat=%v err=%v", st, err)
+	}
+
+	maybeCapturePicker(t, "stratboard-v2-1100x780.png", tt.Image())
+
+	// 12. Verify 960x600 minimum window layout fits cleanly.
+	ttSmall := ui.NewTester(a.View, 960, 600)
+	ttSmall.Frame()
+	if p.mapBounds.W < 300 || p.mapBounds.H < 200 {
+		t.Fatalf("map bounds at 960x600 too small: %+v", p.mapBounds)
+	}
+	maybeCapturePicker(t, "stratboard-v2-960x600.png", ttSmall.Image())
+
+	// 13. Verify persistence on disk.
+	loaded, err := a.stratBoardStore().Load(boardID)
+	if err != nil {
+		t.Fatalf("BoardStore.Load: %v", err)
+	}
+	if len(loaded.Steps) != 2 || len(loaded.Steps[1].Tokens) != 5 {
+		t.Fatalf("persisted board mismatch: %+v", loaded)
+	}
+}
+
+func TestStratBoardKeyboardShortcuts(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+
+	board, err := a.CreateAndOpenStratBoard("Shortcut Test", "ascent", tactical.SideAttack)
+	if err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	if p == nil || p.stratBoard == nil || p.stratBoard.ID != board.ID {
+		t.Fatalf("strat board did not open")
+	}
+
+	tt := ui.NewTester(a.View, 1100, 780)
+	tt.Frame()
+
+	// Initial canonicalRotation must match rotation (no bogus 90° indicator on open).
+	if p.canonicalRotation != p.rotation {
+		t.Fatalf("canonicalRotation=%d != rotation=%d", p.canonicalRotation, p.rotation)
+	}
+
+	// Every tool hotkey defined by toolKey must work in strat board mode.
+	for _, want := range []tacticalTool{toolArrow, toolPen, toolRuler, toolEraser, toolPan} {
+		tt.Key(0, toolKey(want))
+		tt.Frame()
+		if p.tool != want {
+			t.Fatalf("toolKey(%v)=%v: tool = %v, want %v", want, toolKey(want), p.tool, want)
+		}
+	}
+
+	// Draw an arrow, then Ctrl+Z undoes and Ctrl+Shift+Z redoes.
+	tt.Key(0, toolKey(toolArrow))
+	tt.Frame()
+	mb := p.mapBounds
+	drag(p, mb.X+mb.W*0.35, mb.Y+mb.H*0.55, mb.X+mb.W*0.55, mb.Y+mb.H*0.40)
+	tt.Frame()
+	if len(p.annotations) != 1 {
+		t.Fatalf("annotations = %d, want 1", len(p.annotations))
+	}
+	tt.Key(ui.Ctrl, ui.KeyZ)
+	tt.Frame()
+	if len(p.annotations) != 0 {
+		t.Fatalf("after Ctrl+Z: annotations = %d, want 0", len(p.annotations))
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyZ)
+	tt.Frame()
+	if len(p.annotations) != 1 {
+		t.Fatalf("after Ctrl+Shift+Z: annotations = %d, want 1", len(p.annotations))
+	}
+
+	// Clone step and switch with [ and ].
+	p.stratBoard.AddStep("Step 2", 0)
+	tt.Key(0, ui.KeyBracketRight)
+	tt.Frame()
+	if p.stratStepIdx != 1 {
+		t.Fatalf("after ]: step = %d, want 1", p.stratStepIdx)
+	}
+	tt.Key(0, ui.KeyBracketLeft)
+	tt.Frame()
+	if p.stratStepIdx != 0 {
+		t.Fatalf("after [: step = %d, want 0", p.stratStepIdx)
+	}
+
+	// Esc disarms placement -> clears selected token -> never exits to library prematurely.
+	tt.Key(0, toolKey(toolPan)) // back to pan
+	tt.Frame()
+	a.armStratPlacement(p, &stratPlacement{
+		kind:  tactical.TokenAgent,
+		shape: tactical.ShapePoint,
+		team:  "attacker",
+		label: "Jett",
+	})
+	tt.ClickAt(mb.X+mb.W*0.5, mb.Y+mb.H*0.5)
+	tt.Frame()
+	if p.selectedTokenID == "" || p.stratArmed == nil {
+		t.Fatalf("expected token selected and placement still armed")
+	}
+	tt.Key(0, ui.KeyEscape) // disarms placement
+	tt.Frame()
+	if p.stratArmed != nil || a.screen != screenReplay {
+		t.Fatalf("first Esc should disarm placement and stay on strat board")
+	}
+	tt.Key(0, ui.KeyEscape) // clears selected token
+	tt.Frame()
+	if p.selectedTokenID != "" || a.screen != screenReplay {
+		t.Fatalf("second Esc should clear selected token and stay on strat board")
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1",
+  "title": "OZE Scouting Report (Lotus)",
+  "targetTeam": "OZE",
+  "mapName": "Lotus",
+  "summary": [
+    "Fade の Haunt が DEF の定番。Op は Chamber が購入。",
+    "ATK は R3/R5 で A スプリットのフェイク。"
+  ],
+  "patterns": [
+    {
+      "side": "DEF",
+      "name": "A サイト 2-1-2 セットアップ",
+      "rounds": [1, 4, 7],
+      "wins": 2,
+      "losses": 1,
+      "description": "Fade の Haunt を A メインに投げ、Omen のスモークで A ラフを切る。",
+      "counterCall": "Haunt の着弾音を確認したら B へローテートを早める。"
+    },
+    {
+      "side": "ATK",
+      "name": "A スプリット フェイク",
+      "rounds": [3, 5],
+      "wins": 2,
+      "losses": 0,
+      "description": "C に 2 人で圧をかけ、3 人で A へ展開する。",
+      "counterCall": "C のコンタクト人数を数え、5 人 rotete しない。"
+    }
+  ]
+}

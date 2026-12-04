@@ -150,12 +150,53 @@ func TestRunStopsOnACloseMap(t *testing.T) {
 	}
 }
 
-// TestRunStopsWhenTheHUDGoesAway checks the post-match screen: the analysis
-// keeps the last readable round and reports the outage as the reason.
+// insertUnreadable replaces the frames at index at with count unreadable ones,
+// which is how a broadcast looks while a tactical timeout hides the HUD.
+func insertUnreadable(hud []ocrFrame, at, count int) []ocrFrame {
+	out := make([]ocrFrame, 0, len(hud)+count)
+	out = append(out, hud[:at]...)
+	for i := 0; i < count; i++ {
+		out = append(out, unreadable())
+	}
+	return append(out, hud[at:]...)
+}
+
+// TestRunKeepsAnalyzingThroughATacticalTimeout is the measured regression: a
+// 30-second timeout inside the map dropped the HUD for 30 frames at 1 fps, which
+// the old 30-frame threshold took for the end of the match. The analysis must
+// keep going and still see every round.
+func TestRunKeepsAnalyzingThroughATacticalTimeout(t *testing.T) {
+	// scoreHUD emits 14 frames per round after a three-frame pre-round.
+	const framesPerRound = 14
+	hud := insertUnreadable(scoreHUD(scoreList(6)), 3+framesPerRound, 2*BuyPhaseSeconds)
+	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+
+	result, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Rounds) != 6 {
+		t.Fatalf("rounds = %d, want the 6 rounds after the timeout", len(result.Rounds))
+	}
+	if result.StopReason != "" || result.StoppedAtSec != 0 {
+		t.Errorf("stop = %q at %v, want no stop inside the map", result.StopReason, result.StoppedAtSec)
+	}
+	if result.Stats.FrameCount != len(hud) {
+		t.Errorf("FrameCount = %d, want every one of the %d frames", result.Stats.FrameCount, len(hud))
+	}
+	if containsWarning(result.Warnings, "以降は試合外") {
+		t.Errorf("warnings = %v, want no stop warning", result.Warnings)
+	}
+}
+
+// TestRunStopsWhenTheHUDGoesAway checks the real post-match screen: the analysis
+// keeps the last readable round and reports the outage as the reason, but only
+// once the outage is longer than a timeout could last.
 func TestRunStopsWhenTheHUDGoesAway(t *testing.T) {
 	hud := scoreHUD(scoreList(4))
 	readable := len(hud)
-	for i := 0; i < 40; i++ {
+	// 2 FPS: the 90-second window is 180 frames, so 200 is past it.
+	for i := 0; i < 2*rounds.DefaultHUDOutageFrames+20; i++ {
 		hud = append(hud, unreadable())
 	}
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})

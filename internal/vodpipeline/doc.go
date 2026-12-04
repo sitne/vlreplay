@@ -43,8 +43,8 @@
 // timestamp-only observation, which internal/rounds cannot use but which keeps
 // the timeline's end intact. A run longer than
 // Options.MaxConsecutiveOCRFailures is reported as a warning; a run of
-// rounds.DefaultHUDOutageFrames ends the analysis at the last readable frame,
-// because a HUD that is gone for that long does not come back inside the match.
+// rounds.DefaultHUDOutageSeconds ends the analysis at the last readable frame,
+// because a tactical timeout ends long before that and the match does not.
 //
 // internal/hudocr has no buy-phase field, so the buy-phase flag
 // rounds.Observation carries is inferred from the timer: a timer reset from

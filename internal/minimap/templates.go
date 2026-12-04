@@ -7,7 +7,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
-	"sort"
 
 	_ "golang.org/x/image/webp"
 
@@ -100,35 +99,14 @@ func newTemplate(src image.Image, iconSize, innerSize int, cropFraction float64)
 // cache still yields a usable template. No image data is embedded in this
 // package: callers point it at the same assets the rest of the app uses.
 func LoadAgentIcons(store *assets.Store, slugs []string) (map[string]image.Image, error) {
-	if store == nil {
-		return nil, errors.New("minimap: nil asset store")
+	icons, missing, err := LoadAgentIconsAvailable(store, slugs)
+	if err != nil {
+		return nil, err
 	}
-	unique := make([]string, 0, len(slugs))
-	seen := make(map[string]bool, len(slugs))
-	for _, slug := range slugs {
-		if slug == "" || seen[slug] {
-			continue
-		}
-		seen[slug] = true
-		unique = append(unique, slug)
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrMissingAgentIcon, missing[0])
 	}
-	sort.Strings(unique)
-
-	out := make(map[string]image.Image, len(unique))
-	for _, slug := range unique {
-		keys := []string{
-			"v2t/agents/" + slug + ".webp",
-			"v2t/agents/" + slug + ".png",
-			"v2t/agents/" + slug + "_killfeed.webp",
-			"v2t/agents/" + slug + "_killfeed.png",
-		}
-		img, err := decodeFirst(store, keys)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s", ErrMissingAgentIcon, slug)
-		}
-		out[slug] = img
-	}
-	return out, nil
+	return icons, nil
 }
 
 // LoadMapIcon decodes an official minimap texture through an assets.Store. It

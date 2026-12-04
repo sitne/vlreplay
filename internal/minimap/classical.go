@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"sort"
+	"strings"
 )
 
 const (
@@ -48,8 +49,7 @@ type ClassicalConfig struct {
 	// Transform is the minimap slot in frame coordinates.
 	Transform Transform
 	// AgentIcons maps agent slug to a decoded icon (the minimap portrait when
-	// available, otherwise the agent card). Missing icons for a listed agent
-	// are a construction error.
+	// available, otherwise the agent card). Missing icons skip that template.
 	AgentIcons map[string]image.Image
 	// AttackAgents and DefenseAgents list the agent slugs whose markers are
 	// detected. The detector has no per-frame team update: construct a new
@@ -88,6 +88,7 @@ type ClassicalDetector struct {
 	innerSize     int
 	templates     map[string]*template
 	variants      map[string][]*template
+	missing       []string
 	attack        []string
 	defense       []string
 	specRole      string
@@ -181,7 +182,8 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 	for _, slug := range unionSorted(d.attack, d.defense) {
 		icon := cfg.AgentIcons[slug]
 		if icon == nil {
-			return nil, fmt.Errorf("%w: %s", ErrMissingAgentIcon, slug)
+			d.missing = append(d.missing, slug)
+			continue
 		}
 		scales, err := newTemplateScales(icon, d.iconSize, d.innerSize, cropFraction)
 		if err != nil {
@@ -190,6 +192,11 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 		d.variants[slug] = scales
 		d.templates[slug] = scales[0]
 	}
+	if len(d.templates) == 0 && len(d.missing) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrMissingAgentIcon, strings.Join(d.missing, ", "))
+	}
+	d.attack = filterAgentTemplates(d.attack, d.templates)
+	d.defense = filterAgentTemplates(d.defense, d.templates)
 
 	// v2t's donut kernel: annulus 5.5..9.0 * scale, centre disk 3.5 * scale.
 	d.ringRIn = 5.5 * d.scale

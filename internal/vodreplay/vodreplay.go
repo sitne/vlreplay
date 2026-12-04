@@ -77,9 +77,9 @@ var (
 	// ErrRoundTooLong reports a round whose movement window exceeds what the
 	// binary format can describe.
 	ErrRoundTooLong = errors.New("vodreplay: round is too long for a movement binary")
-	// ErrTooManyPlayers reports more tracked agents than a movement binary can
-	// hold.
-	ErrTooManyPlayers = errors.New("vodreplay: too many tracked players for a movement binary")
+	// ErrTooManyPlayers reports a tracked roster larger than the bundle's ten
+	// player slots, or a slot outside the range those slots address.
+	ErrTooManyPlayers = errors.New("vodreplay: too many tracked players for the bundle")
 )
 
 // Options describes one bundle build.
@@ -172,8 +172,8 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	if len(players) == 0 {
 		return nil, ErrNoPlayers
 	}
-	if len(players) > maxRosterPlayers {
-		return nil, fmt.Errorf("%w: %d tracked agents", ErrTooManyPlayers, len(players))
+	if err := checkBundleRoster(players); err != nil {
+		return nil, err
 	}
 
 	if len(players) != 10 {

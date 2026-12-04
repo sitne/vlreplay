@@ -160,6 +160,7 @@ func mergeWindowAnalyses(parts []windowAnalysis, rangeStart float64) *vodanalyze
 			merged.RosterStats.DroppedObservations += stats.DroppedObservations
 		}
 	}
+	unifyWindowTracks(parts, merged, rangeStart)
 	return merged
 }
 
@@ -303,7 +304,7 @@ func (p *frameProvider) extractWindow(ctx context.Context, w frameWindow, outDir
 // window's timestamps use (the extraction may have lowered the requested one),
 // while base and totalFrames are the global progress counters. The per-frame
 // OCR and detection reports therefore stay monotonic across windows.
-func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodanalyze.FrameSource, sampler *hudSampler, base, totalFrames int, fps float64) (*vodanalyze.Analysis, error) {
+func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodanalyze.FrameSource, sampler *hudSampler, base, totalFrames int, fps float64, maxRoster int) (*vodanalyze.Analysis, error) {
 	observed := &observingSource{
 		inner:    source,
 		hud:      sampler,
@@ -332,6 +333,7 @@ func (c *config) analyzeWindow(ctx context.Context, w frameWindow, source vodana
 		AlignOptions:  c.alignOptions,
 		MinAlignScore: c.minAlignScore,
 		Tracking:      c.tracking,
+		MaxRoster:     maxRoster,
 	}
 	if c.analyze != nil {
 		return c.analyze(ctx, options, w)

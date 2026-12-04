@@ -432,6 +432,10 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			if err != nil {
 				return err
 			}
+			if missing := classical.MissingTemplates(); len(missing) > 0 {
+				analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
+					"%d 体分のテンプレートが無い: %s", len(missing), strings.Join(missing, ", ")))
+			}
 			detector = classical
 			transform = best
 			roi = classical.ROI()
@@ -591,20 +595,26 @@ func prepare(opts Options) (*config, error) {
 			return nil, fmt.Errorf("%w: %v", ErrNoMapImage, err)
 		}
 	}
+	requestedIcons := append(append([]string{}, cfg.attack...), cfg.defense...)
 	cfg.agentIcons = opts.AgentIcons
 	if cfg.agentIcons == nil {
 		if opts.Store == nil {
 			return nil, ErrNoAgentIcons
 		}
-		cfg.agentIcons, err = minimap.LoadAgentIcons(opts.Store, append(append([]string{}, cfg.attack...), cfg.defense...))
+		loaded, _, err := minimap.LoadAgentIconsAvailable(opts.Store, requestedIcons)
 		if err != nil {
 			return nil, fmt.Errorf("vodanalyze: load agent icons: %w", err)
 		}
+		cfg.agentIcons = loaded
 	}
-	for _, slug := range append(append([]string{}, cfg.attack...), cfg.defense...) {
-		if cfg.agentIcons[slug] == nil {
-			return nil, fmt.Errorf("%w: %s", ErrNoAgentIcons, slug)
+	resolved := 0
+	for _, slug := range requestedIcons {
+		if cfg.agentIcons[slug] != nil {
+			resolved++
 		}
+	}
+	if resolved == 0 {
+		return nil, fmt.Errorf("%w: no icon for %s", ErrNoAgentIcons, strings.Join(requestedIcons, ", "))
 	}
 
 	cfg.locate = opts.align

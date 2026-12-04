@@ -484,6 +484,10 @@ func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, f
 		OutDir:     outDir,
 		Tools:      tools,
 		ToolStderr: c.toolStderr,
+		// A range whose download budget is over an hour is reported before the
+		// extraction starts, so the note reaches Result.Warnings even when the
+		// caller gave no diagnostic writer.
+		Warn: func(message string) { c.warnings.add("%s", message) },
 		// internal/vod only publishes a fraction for the download and the
 		// conversion, so this stage reports percent units.
 		Progress: func(_ vod.Stage, fraction float64) {

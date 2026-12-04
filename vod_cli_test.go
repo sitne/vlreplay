@@ -260,6 +260,51 @@ func TestVODAnalyzeSuccessIsLoudAndLogged(t *testing.T) {
 	}
 }
 
+// TestVODAnalyzeWarnsAboutALongExtraction covers the fail-loud budget note: a
+// 75-minute range prints one WARNING line on stderr before the stages run, and
+// the same note reaches the stdout summary and the diagnostic log exactly once.
+// The short range stays quiet.
+func TestVODAnalyzeWarnsAboutALongExtraction(t *testing.T) {
+	h := newVODTestHarness(t)
+	h.deps.runPipeline = successVODPipeline(t, 10, 10, 0, nil)
+
+	code := h.run(t, "analyze",
+		"--url", "https://www.youtube.com/watch?v=abcdefghijk",
+		"--map", "ascent",
+		"--start", "0:00",
+		"--end", "1:15:00",
+		"--fps", "1")
+	if code != vodExitOK {
+		t.Fatalf("exit = %d, want 0\nstderr:\n%s", code, h.stderr.String())
+	}
+	want := vod.DownloadBudgetWarning(0, vod.MaxRangeSeconds)
+	if want == "" {
+		t.Fatal("the 75-minute range must have a budget warning")
+	}
+	if got := strings.Count(h.stderr.String(), "WARNING: "+want); got != 1 {
+		t.Errorf("stderr has %d long-extraction warnings, want 1:\n%s", got, h.stderr.String())
+	}
+	if got := strings.Count(h.stdout.String(), want); got != 1 {
+		t.Errorf("stdout has %d long-extraction warnings, want 1:\n%s", got, h.stdout.String())
+	}
+	raw, err := os.ReadFile(h.onlyLog(t))
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if got := strings.Count(string(raw), want); got != 1 {
+		t.Errorf("diagnostic log has %d long-extraction warnings, want 1", got)
+	}
+
+	short := newVODTestHarness(t)
+	short.deps.runPipeline = successVODPipeline(t, 10, 10, 0, nil)
+	if code := short.run(t, validVODAnalyzeArgs()...); code != vodExitOK {
+		t.Fatalf("short run exit = %d, want 0\nstderr:\n%s", code, short.stderr.String())
+	}
+	if strings.Contains(short.stderr.String(), "WARNING: ") {
+		t.Errorf("a two-minute range must not warn:\n%s", short.stderr.String())
+	}
+}
+
 // TestVODAnalyzeFailureClassification pins the exit code and the FAILED line
 // for every documented failure class.
 func TestVODAnalyzeFailureClassification(t *testing.T) {

@@ -384,8 +384,8 @@ func TestExtractFramesRejectsOverlongRange(t *testing.T) {
 // TestDownloadTimeoutForCoversDownloadAndReencode pins the section budget. Two
 // costs are compared and the larger wins: the bytes on the wire (~0.56s per
 // media second at the measured 0.9 MB/s) and the keyframe re-encode
-// --force-keyframes-at-cuts triggers (~0.8s per media second at the measured
-// 1.25x, budgeted as 1.6x plus a minute).
+// --force-keyframes-at-cuts triggers (~0.77s per media second at the measured
+// 1.3x, budgeted as 1.6x plus a minute).
 func TestDownloadTimeoutForCoversDownloadAndReencode(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -395,7 +395,8 @@ func TestDownloadTimeoutForCoversDownloadAndReencode(t *testing.T) {
 		{"short section", 0, 60, minDownloadTimeout},
 		{"ten minutes", 0, 600, 17 * time.Minute},
 		{"twenty minutes", 0, 1200, 33 * time.Minute},
-		{"the 75 minute cap", 0, MaxRangeSeconds, maxDownloadTimeout},
+		{"the 75 minute range", 0, MaxRangeSeconds, 121 * time.Minute},
+		{"the clamp begins at 150 minutes", 0, 5587.5, maxDownloadTimeout},
 		{"past the cap is clamped", 0, 3 * MaxRangeSeconds, maxDownloadTimeout},
 		{"empty range", 0, 0, minDownloadTimeout},
 		{"non-finite range", math.NaN(), 10, minDownloadTimeout},
@@ -407,12 +408,12 @@ func TestDownloadTimeoutForCoversDownloadAndReencode(t *testing.T) {
 			}
 		})
 	}
-	// The measured re-encode advances 1.25 media seconds per wall second, so
+	// The measured re-encode advances 1.3 media seconds per wall second, so
 	// every supported section length must get at least that wall time. The
 	// byte model alone missed it: 1200s got 666.7s and the run was killed.
 	for _, seconds := range []float64{600, 1200, MaxRangeSeconds} {
 		got := downloadTimeoutFor(0, seconds)
-		required := time.Duration(seconds / 1.25 * float64(time.Second))
+		required := time.Duration(seconds / 1.3 * float64(time.Second))
 		if got < required {
 			t.Errorf("downloadTimeoutFor(0, %.0f) = %s, below the %.0fs the measured re-encode needs",
 				seconds, got, required.Seconds())
@@ -420,6 +421,64 @@ func TestDownloadTimeoutForCoversDownloadAndReencode(t *testing.T) {
 	}
 	if downloadTimeoutFor(0, 30*60) <= downloadTimeoutFor(0, 10*60) {
 		t.Error("the download budget must grow with the range")
+	}
+}
+
+// TestDownloadTimeoutForFullMapMeetsRequiredBudget pins the acceptance number
+// for the 75-minute range: at the measured 1.3 media-sec per wall-sec the run
+// needs 5850s, and the range-proportional budget must be at least that. The
+// formula is unchanged, so 75 × 60 × 1.6 + 60 = 7260s (121m).
+func TestDownloadTimeoutForFullMapMeetsRequiredBudget(t *testing.T) {
+	const rangeSeconds = 75 * 60
+	got := downloadTimeoutFor(0, rangeSeconds)
+	if want := 5850 * time.Second; got < want {
+		t.Fatalf("downloadTimeoutFor(0, 4500) = %s, want at least %s", got, want)
+	}
+	if want := 121 * time.Minute; got != want {
+		t.Errorf("downloadTimeoutFor(0, 4500) = %s, want the unchanged formula's %s", got, want)
+	}
+	if got := downloadTimeoutFor(0, 3*MaxRangeSeconds); got != maxDownloadTimeout {
+		t.Errorf("long ranges must clamp to %s, got %s", maxDownloadTimeout, got)
+	}
+	if maxDownloadTimeout != 150*time.Minute {
+		t.Errorf("maxDownloadTimeout = %s, want 150m", maxDownloadTimeout)
+	}
+}
+
+// TestDownloadBudgetWarning pins when the long-extraction note is produced.
+// The note exists only while the budget is over an hour; a 60-minute budget
+// exactly is still quiet, and the 75-minute range always warns.
+func TestDownloadBudgetWarning(t *testing.T) {
+	cases := []struct {
+		name       string
+		start, end float64
+		want       bool
+	}{
+		{"short section", 0, 600, false},
+		{"exactly one hour", 0, 2212.5, false},
+		{"just over one hour", 0, 2213.5, true},
+		{"the 75 minute range", 0, MaxRangeSeconds, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DownloadBudgetWarning(tc.start, tc.end)
+			if (got != "") != tc.want {
+				t.Fatalf("DownloadBudgetWarning(%v, %v) = %q, want warning=%v", tc.start, tc.end, got, tc.want)
+			}
+			if !tc.want {
+				return
+			}
+			if !strings.Contains(got, "long run") {
+				t.Errorf("warning %q does not say the run is long", got)
+			}
+		})
+	}
+	if full := DownloadBudgetWarning(0, MaxRangeSeconds); !strings.Contains(full, "75-minute") ||
+		!strings.Contains(full, "2h1m") {
+		t.Errorf("the 75-minute warning must name the window and the budget: %q", full)
+	}
+	if DownloadBudgetWarning(0, 30*60) != "" {
+		t.Error("a 30-minute range must not warn")
 	}
 }
 
@@ -448,6 +507,51 @@ func TestExtractFramesBudgetsTheDownloadByRangeLength(t *testing.T) {
 	want := downloadTimeoutFor(opts.StartSec, opts.EndSec)
 	if budget < want-5*time.Second || budget > want+5*time.Second {
 		t.Fatalf("yt-dlp budget = %s, want %s for a one-hour range", budget, want)
+	}
+}
+
+// TestExtractFramesWarnsAboutALongBudget checks the wiring from the computed
+// budget to ExtractOptions.Warn: a 75-minute range warns once, while the short
+// range and an explicit short budget stay quiet, and an explicit budget over
+// an hour warns even for a short range.
+func TestExtractFramesWarnsAboutALongBudget(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.StartSec, opts.EndSec, opts.FPS = 0, MaxRangeSeconds, 1
+	opts.downloadTimeout = 0
+	var warnings []string
+	opts.Warn = func(message string) { warnings = append(warnings, message) }
+	opts.runner = successRunner(t, 1, 1)
+
+	if _, err := ExtractFrames(context.Background(), opts); err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	want := DownloadBudgetWarning(0, MaxRangeSeconds)
+	if len(warnings) != 1 || warnings[0] != want {
+		t.Fatalf("warnings = %v, want [%q]", warnings, want)
+	}
+
+	short := testOptions(t.TempDir())
+	short.downloadTimeout = 0
+	warnings = nil
+	short.Warn = func(message string) { warnings = append(warnings, message) }
+	short.runner = successRunner(t, 1, 1)
+	if _, err := ExtractFrames(context.Background(), short); err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("a short extraction warned: %v", warnings)
+	}
+
+	overridden := testOptions(t.TempDir())
+	overridden.downloadTimeout = 61 * time.Minute
+	warnings = nil
+	overridden.Warn = func(message string) { warnings = append(warnings, message) }
+	overridden.runner = successRunner(t, 1, 1)
+	if _, err := ExtractFrames(context.Background(), overridden); err != nil {
+		t.Fatalf("ExtractFrames: %v", err)
+	}
+	if len(warnings) != 1 {
+		t.Errorf("an over-an-hour explicit budget must warn, got %v", warnings)
 	}
 }
 

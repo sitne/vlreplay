@@ -464,6 +464,14 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 		return vodExitWrite
 	}
 
+	// A full-map extraction can keep yt-dlp busy for over an hour. Say so
+	// before the run goes quiet, so the wait reads as expected rather than as
+	// a hang. The same note is added to the result's warnings below.
+	longExtractionWarning := vod.DownloadBudgetWarning(startSec, endSec)
+	if longExtractionWarning != "" {
+		fmt.Fprintf(deps.stderr, "WARNING: %s\n", longExtractionWarning)
+	}
+
 	// The default detector has to know the map's agents; --vlr is how a
 	// terminal run gets them from the same page the app's import tab inspects.
 	var attackAgents, defenseAgents []string
@@ -568,6 +576,9 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	}
 
 	warnings := append([]string(nil), result.Warnings...)
+	if longExtractionWarning != "" {
+		warnings = appendUniqueVODWarning(warnings, longExtractionWarning)
+	}
 	if result.Stats.FrameCount > 0 {
 		missRate := float64(result.Stats.DetectMisses) / float64(result.Stats.FrameCount)
 		if missRate > 0.5 {
@@ -690,6 +701,18 @@ func writeVODAnalyzeText(w io.Writer, result *vodpipeline.Result, bundleDir stri
 	for _, warning := range warnings {
 		fmt.Fprintf(w, "  - %s\n", warning)
 	}
+}
+
+// appendUniqueVODWarning adds warning unless the pipeline already reported the
+// same text, so the long-extraction note appears once in JSON and in the
+// summary even though the CLI also printed it on stderr.
+func appendUniqueVODWarning(warnings []string, warning string) []string {
+	for _, existing := range warnings {
+		if existing == warning {
+			return warnings
+		}
+	}
+	return append(warnings, warning)
 }
 
 // reportVODFailure prints the failure block on stderr and, when requested, the

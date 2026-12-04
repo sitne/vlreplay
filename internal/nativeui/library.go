@@ -122,25 +122,40 @@ func (a *App) libraryView(c *ui.Context) {
 	})
 }
 
-// libraryRow builds one row of the library list.
 func (a *App) libraryRow(row ui.ListRow) {
 	rc := row.Context
 	t := a.theme
 	item := a.items[row.Index]
 
-	background := ui.Transparent
+	background := ui.Hex(colorBGCard)
+	border := ui.Hex(colorBorderDecorative)
 	titleColor := t.Text
+	chevronColor := t.TextMuted
+	selected := row.Selected()
+	hovered := row.Hovered()
 	switch {
-	case row.Selected():
+	case selected && hovered:
+		background = ui.Hex("#332139")
+		border = t.Accent
+		titleColor = ui.Hex(colorAccentStrong)
+		chevronColor = ui.Hex(colorAccentStrong)
+	case selected:
+		background = ui.Hex("#2a1b30")
+		border = t.Accent.Alpha(0.85)
+		titleColor = ui.Hex(colorAccentStrong)
+		chevronColor = t.Accent
+	case hovered:
 		background = ui.Hex(colorBGHover)
-		titleColor = t.Accent
-	case row.Hovered():
-		background = ui.Hex(colorBGCard)
+		border = t.Accent.Alpha(0.65)
+		chevronColor = t.Accent
 	}
 
 	badge, badgeColor := sourceBadge(item.Source)
 	content := ui.Row(rc).FillWidth().Padding(spaceS, spaceM).Gap(spaceM).AlignItems(ui.Center).
-		Background(background).Radius(6).Children(func() {
+		Background(background).Border(1, border).Radius(t.Radius).Cursor(ui.CursorPointer).Children(func() {
+		if selected {
+			ui.Box(rc).Width(3).Height(28).Radius(2).Background(t.Accent)
+		}
 		ui.Text(rc, badge).FontSize(fontSizeMeta).Bold().TextColor(badgeColor)
 		ui.Column(rc).Gap(2).Grow(1).Children(func() {
 			ui.Text(rc, listTitle(item)).FontSize(fontSizeTitle).TextColor(titleColor)
@@ -151,11 +166,10 @@ func (a *App) libraryRow(row ui.ListRow) {
 			ui.Textf(rc, "%s · %dR · %s", meta, item.RoundCount, formatDuration(item.DurationMs)).
 				FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		})
-		// The row opens on click / double click / Enter; the chevron is the
-		// affordance the deleted 開く word used to be (F-52).
-		ui.Icon(rc, uiIconChevron).Size(14, 14).TextColor(t.TextMuted)
+		ui.Icon(rc, uiIconChevron).Size(14, 14).TextColor(chevronColor)
 	})
 	if content.RowClicked() {
+		a.selected = row.Index
 		a.pendingOpen = item.ID
 		rc.Invalidate()
 	}

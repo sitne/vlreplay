@@ -122,6 +122,7 @@ func formatDownloadBudget(d time.Duration) string {
 
 // downloadPercentRe matches yt-dlp's --newline progress lines.
 var downloadPercentRe = regexp.MustCompile(`^\[download\]\s+(\d+(?:\.\d+)?)%`)
+var ffmpegTimeRe = regexp.MustCompile(`\btime=(\d+):(\d{2}):(\d{2}(?:\.\d+)?)`)
 
 // pipeline carries one extraction through its two stages. Each attempt of an
 // auto run gets its own value, so a failed strategy cannot leak into the next.
@@ -170,6 +171,10 @@ func (p *pipeline) fetch(ctx context.Context, target string) (string, error) {
 			if m := downloadPercentRe.FindStringSubmatch(line); m != nil {
 				if pct, err := strconv.ParseFloat(m[1], 64); err == nil {
 					reportProgress(p.progress, StageDownload, pct/100)
+				}
+			} else if sec, ok := parseFFmpegTimeSeconds(line); ok {
+				if span := p.end - p.start; span > 0 {
+					reportProgress(p.progress, StageDownload, sec/span)
 				}
 			}
 		})
@@ -416,4 +421,18 @@ func tailSuffix(tail string) string {
 		return ""
 	}
 	return " (" + tail + ")"
+}
+
+func parseFFmpegTimeSeconds(line string) (float64, bool) {
+	m := ffmpegTimeRe.FindStringSubmatch(line)
+	if m == nil {
+		return 0, false
+	}
+	h, err1 := strconv.ParseFloat(m[1], 64)
+	min, err2 := strconv.ParseFloat(m[2], 64)
+	sec, err3 := strconv.ParseFloat(m[3], 64)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, false
+	}
+	return h*3600 + min*60 + sec, true
 }

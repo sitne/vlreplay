@@ -48,3 +48,16 @@ func TestSanitizedChildEnvDropsBrokenPathAndSetsUTF8(t *testing.T) {
 		t.Fatalf("FOO = %q, want bar", vals["FOO"])
 	}
 }
+
+func TestScanLinesSplitsCRAndParsesFFmpegTime(t *testing.T) {
+	input := "frame=120 fps=60 time=00:00:30.50 bitrate=4000kbits/s\rframe=240 time=00:01:00.00\n"
+	var secs []float64
+	scanLines(strings.NewReader(input), func(line string) {
+		if sec, ok := parseFFmpegTimeSeconds(line); ok {
+			secs = append(secs, sec)
+		}
+	})
+	if len(secs) != 2 || secs[0] != 30.5 || secs[1] != 60.0 {
+		t.Fatalf("parsed times = %v, want [30.5 60]", secs)
+	}
+}

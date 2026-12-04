@@ -83,10 +83,32 @@ func (b *tailBuffer) String() string {
 func scanLines(r io.Reader, fn func(string)) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
+	sc.Split(splitCRorLF)
 	for sc.Scan() {
 		fn(sc.Text())
 	}
 	_, _ = io.Copy(io.Discard, r)
+}
+
+func splitCRorLF(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	for i, b := range data {
+		if b == '\n' {
+			return i + 1, data[:i], nil
+		}
+		if b == '\r' {
+			if i+1 < len(data) && data[i+1] == '\n' {
+				return i + 2, data[:i], nil
+			}
+			return i + 1, data[:i], nil
+		}
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 func sanitizedChildEnv(base []string) []string {

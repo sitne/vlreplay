@@ -1,0 +1,333 @@
+{
+  "commentLines": {
+    "internal/assets/assets.go": 28,
+    "internal/assets/merge.go": 13,
+    "internal/assets/sync.go": 22,
+    "internal/config/migrate.go": 42,
+    "internal/config/paths.go": 34,
+    "internal/hudocr/charset.go": 37,
+    "internal/hudocr/doc.go": 27,
+    "internal/hudocr/errors.go": 16,
+    "internal/hudocr/interpret.go": 21,
+    "internal/hudocr/metadata.go": 21,
+    "internal/hudocr/model.go": 29,
+    "internal/hudocr/parse.go": 30,
+    "internal/hudocr/preprocess.go": 14,
+    "internal/hudocr/reader.go": 27,
+    "internal/hudocr/roi.go": 23,
+    "internal/infer/download.go": 28,
+    "internal/infer/errors.go": 10,
+    "internal/infer/model.go": 12,
+    "internal/infer/runtime.go": 62,
+    "internal/infer/runtime_other.go": 8,
+    "internal/ingest/ingest.go": 54,
+    "internal/ingest/rib.go": 10,
+    "internal/ingest/vlr.go": 71,
+    "internal/ingest/vod_job.go": 85,
+    "internal/ingest/vodrange.go": 40,
+    "internal/library/library.go": 26,
+    "internal/mcp/prompts.go": 8,
+    "internal/mcp/resources.go": 11,
+    "internal/mcp/server.go": 58,
+    "internal/mcp/tools.go": 24,
+    "internal/minimap/align.go": 34,
+    "internal/minimap/classical.go": 95,
+    "internal/minimap/imageutil.go": 46,
+    "internal/minimap/minimap.go": 58,
+    "internal/minimap/templates.go": 19,
+    "internal/nativeui/abilityart.go": 40,
+    "internal/nativeui/abilityfx.go": 74,
+    "internal/nativeui/app.go": 429,
+    "internal/nativeui/appstate.go": 80,
+    "internal/nativeui/artcache.go": 6,
+    "internal/nativeui/boot.go": 84,
+    "internal/nativeui/chrome.go": 35,
+    "internal/nativeui/clock.go": 4,
+    "internal/nativeui/dialogs.go": 41,
+    "internal/nativeui/draw.go": 377,
+    "internal/nativeui/drawer.go": 169,
+    "internal/nativeui/drawing.go": 279,
+    "internal/nativeui/drawingview.go": 59,
+    "internal/nativeui/drawpresets.go": 50,
+    "internal/nativeui/drawpresetview.go": 38,
+    "internal/nativeui/drop.go": 96,
+    "internal/nativeui/export.go": 449,
+    "internal/nativeui/exportdraw.go": 130,
+    "internal/nativeui/exportview.go": 192,
+    "internal/nativeui/fileio.go": 12,
+    "internal/nativeui/help.go": 35,
+    "internal/nativeui/hover.go": 90,
+    "internal/nativeui/hud.go": 148,
+    "internal/nativeui/interaction.go": 94,
+    "internal/nativeui/killfeed.go": 99,
+    "internal/nativeui/layers.go": 83,
+    "internal/nativeui/library.go": 25,
+    "internal/nativeui/los.go": 50,
+    "internal/nativeui/mapchoice.go": 21,
+    "internal/nativeui/mapview.go": 2,
+    "internal/nativeui/markpaint.go": 8,
+    "internal/nativeui/openasync.go": 133,
+    "internal/nativeui/palette.go": 119,
+    "internal/nativeui/picker.go": 76,
+    "internal/nativeui/picker_import.go": 78,
+    "internal/nativeui/picker_jobs.go": 75,
+    "internal/nativeui/picker_logic.go": 92,
+    "internal/nativeui/picker_state.go": 110,
+    "internal/nativeui/picker_vod.go": 42,
+    "internal/nativeui/playerdetail.go": 75,
+    "internal/nativeui/replay.go": 295,
+    "internal/nativeui/run.go": 48,
+    "internal/nativeui/settings.go": 159,
+    "internal/nativeui/share.go": 123,
+    "internal/nativeui/shell.go": 108,
+    "internal/nativeui/shell_a11y.go": 43,
+    "internal/nativeui/spikeart.go": 25,
+    "internal/nativeui/stratboard.go": 46,
+    "internal/nativeui/stratboard_palette.go": 45,
+    "internal/nativeui/theme.go": 35,
+    "internal/nativeui/timeline.go": 165,
+    "internal/nativeui/timeline_model.go": 127,
+    "internal/nativeui/toast.go": 79,
+    "internal/nativeui/tokens.go": 36,
+    "internal/nativeui/toolicons.go": 7,
+    "internal/nativeui/toolrail.go": 78,
+    "internal/nativeui/uicons.go": 72,
+    "internal/nativeui/updater.go": 53,
+    "internal/nativeui/vision.go": 55,
+    "internal/nativeui/visual.go": 231,
+    "internal/nativeui/warnings.go": 11,
+    "internal/nativeui/webbridge.go": 6,
+    "internal/procutil/hidewindow_other.go": 3,
+    "internal/procutil/hidewindow_windows.go": 4,
+    "internal/replay/analytics_text.go": 36,
+    "internal/replay/catalog.go": 10,
+    "internal/replay/events.go": 45,
+    "internal/replay/extras.go": 108,
+    "internal/replay/load.go": 41,
+    "internal/replay/mobility.go": 16,
+    "internal/replay/movement.go": 64,
+    "internal/replay/pose.go": 42,
+    "internal/replay/provenance.go": 12,
+    "internal/replay/resolve.go": 55,
+    "internal/replay/rounds.go": 54,
+    "internal/replay/rules.go": 69,
+    "internal/replay/state.go": 62,
+    "internal/replay/types.go": 72,
+    "internal/replay/v2t.go": 97,
+    "internal/replay/validate.go": 92,
+    "internal/rounds/doc.go": 50,
+    "internal/rounds/rounds.go": 98,
+    "internal/rounds/vote.go": 31,
+    "internal/scouting/export.go": 52,
+    "internal/scouting/inspect.go": 28,
+    "internal/scouting/lint.go": 39,
+    "internal/scouting/playbook.go": 26,
+    "internal/scouting/render.go": 33,
+    "internal/scouting/scouting.go": 45,
+    "internal/service/replay_manage.go": 21,
+    "internal/service/replay_service.go": 36,
+    "internal/service/video_export.go": 18,
+    "internal/session/annotations.go": 47,
+    "internal/session/ruler.go": 38,
+    "internal/session/store.go": 29,
+    "internal/share/ops.go": 174,
+    "internal/share/page.go": 9,
+    "internal/share/share.go": 103,
+    "internal/tactical/abilities.go": 23,
+    "internal/tactical/board.go": 27,
+    "internal/tactical/boardstore.go": 6,
+    "internal/tactical/geometry.go": 30,
+    "internal/tactical/mark.go": 28,
+    "internal/tactical/presets.go": 21,
+    "internal/theme/warroom.go": 14,
+    "internal/titles/titles.go": 26,
+    "internal/updater/authenticode_other.go": 3,
+    "internal/updater/authenticode_windows.go": 12,
+    "internal/updater/network.go": 36,
+    "internal/updater/updater.go": 85,
+    "internal/videoexport/videoexport.go": 89,
+    "internal/viewer/board.go": 15,
+    "internal/viewer/clock.go": 19,
+    "internal/viewer/layers.go": 3,
+    "internal/viewer/viewport.go": 16,
+    "internal/vod/extract.go": 94,
+    "internal/vod/runner.go": 17,
+    "internal/vod/tools.go": 101,
+    "internal/vod/vod.go": 134,
+    "internal/vodanalyze/json.go": 10,
+    "internal/vodanalyze/roster.go": 96,
+    "internal/vodanalyze/source.go": 15,
+    "internal/vodanalyze/track.go": 96,
+    "internal/vodanalyze/vodanalyze.go": 237,
+    "internal/vodpipeline/doc.go": 68,
+    "internal/vodpipeline/hud.go": 32,
+    "internal/vodpipeline/pipeline.go": 157,
+    "internal/vodreplay/movement.go": 39,
+    "internal/vodreplay/vodreplay.go": 139,
+    "internal/vodreplay/write.go": 15,
+    "internal/vrf/abilities.go": 63,
+    "internal/vrf/combat.go": 40,
+    "internal/vrf/doors.go": 8,
+    "internal/vrf/download.go": 13,
+    "internal/vrf/equippables.go": 7,
+    "internal/vrf/fields.go": 18,
+    "internal/vrf/ground.go": 31,
+    "internal/vrf/hp.go": 17,
+    "internal/vrf/movement.go": 26,
+    "internal/vrf/parquet.go": 53,
+    "internal/vrf/pipeline.go": 50,
+    "internal/vrf/players.go": 13,
+    "internal/vrf/repmovement.go": 4,
+    "internal/vrf/rounds.go": 24,
+    "internal/vrf/shots.go": 26,
+    "internal/vrf/spike.go": 19,
+    "internal/vrf/status.go": 12,
+    "internal/vrf/util.go": 7,
+    "internal/vrf/vrfkit.go": 30,
+    "internal/web/server.go": 45,
+    "internal/web/static.go": 2,
+    "internal/web/static_handler.go": 23,
+    "internal/web/wasmbuild/main.go": 19,
+    "internal/webcanvas/labels.go": 49
+  },
+  "violations": {
+    "internal/assets/sync.go": {
+      "narrative": 1
+    },
+    "internal/ingest/ingest.go": {
+      "narrative": 1
+    },
+    "internal/nativeui/abilityart.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/abilityfx.go": {
+      "audit-id": 7
+    },
+    "internal/nativeui/app.go": {
+      "audit-id": 4
+    },
+    "internal/nativeui/appstate.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/chrome.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/dialogs.go": {
+      "audit-id": 2,
+      "narrative": 1
+    },
+    "internal/nativeui/draw.go": {
+      "audit-id": 30,
+      "narrative": 1
+    },
+    "internal/nativeui/drawer.go": {
+      "audit-id": 9
+    },
+    "internal/nativeui/drawing.go": {
+      "audit-id": 2
+    },
+    "internal/nativeui/drawingview.go": {
+      "audit-id": 2
+    },
+    "internal/nativeui/export.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/exportview.go": {
+      "audit-id": 12
+    },
+    "internal/nativeui/help.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/hover.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/hud.go": {
+      "audit-id": 12
+    },
+    "internal/nativeui/library.go": {
+      "audit-id": 3,
+      "narrative": 1
+    },
+    "internal/nativeui/los.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/mapchoice.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/openasync.go": {
+      "narrative": 1
+    },
+    "internal/nativeui/picker.go": {
+      "audit-id": 11
+    },
+    "internal/nativeui/picker_jobs.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/picker_state.go": {
+      "audit-id": 2
+    },
+    "internal/nativeui/playerdetail.go": {
+      "audit-id": 3
+    },
+    "internal/nativeui/replay.go": {
+      "audit-id": 29
+    },
+    "internal/nativeui/settings.go": {
+      "audit-id": 11
+    },
+    "internal/nativeui/share.go": {
+      "narrative": 1
+    },
+    "internal/nativeui/shell.go": {
+      "audit-id": 3
+    },
+    "internal/nativeui/shell_a11y.go": {
+      "audit-id": 2
+    },
+    "internal/nativeui/spikeart.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/stratboard.go": {
+      "narrative": 1
+    },
+    "internal/nativeui/theme.go": {
+      "audit-id": 7
+    },
+    "internal/nativeui/timeline.go": {
+      "audit-id": 4
+    },
+    "internal/nativeui/tokens.go": {
+      "audit-id": 10
+    },
+    "internal/nativeui/toolrail.go": {
+      "audit-id": 9
+    },
+    "internal/nativeui/uicons.go": {
+      "audit-id": 20
+    },
+    "internal/nativeui/updater.go": {
+      "audit-id": 1
+    },
+    "internal/nativeui/visual.go": {
+      "audit-id": 23
+    },
+    "internal/nativeui/warnings.go": {
+      "audit-id": 1
+    },
+    "internal/rounds/vote.go": {
+      "narrative": 1
+    },
+    "internal/session/ruler.go": {
+      "audit-id": 1
+    },
+    "internal/share/ops.go": {
+      "narrative": 1
+    },
+    "internal/videoexport/videoexport.go": {
+      "narrative": 1
+    },
+    "internal/vrf/parquet.go": {
+      "narrative": 1
+    }
+  }
+}

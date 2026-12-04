@@ -37,7 +37,7 @@
     "internal/minimap/templates.go": 19,
     "internal/nativeui/abilityart.go": 40,
     "internal/nativeui/abilityfx.go": 74,
-    "internal/nativeui/app.go": 429,
+    "internal/nativeui/app.go": 8,
     "internal/nativeui/appstate.go": 80,
     "internal/nativeui/artcache.go": 6,
     "internal/nativeui/boot.go": 84,
@@ -55,6 +55,7 @@
     "internal/nativeui/exportdraw.go": 130,
     "internal/nativeui/exportview.go": 192,
     "internal/nativeui/fileio.go": 12,
+    "internal/nativeui/gpu_primitives.go": 0,
     "internal/nativeui/help.go": 35,
     "internal/nativeui/hover.go": 90,
     "internal/nativeui/hud.go": 148,
@@ -77,7 +78,7 @@
     "internal/nativeui/playerdetail.go": 75,
     "internal/nativeui/replay.go": 295,
     "internal/nativeui/run.go": 48,
-    "internal/nativeui/settings.go": 159,
+    "internal/nativeui/settings.go": 4,
     "internal/nativeui/share.go": 123,
     "internal/nativeui/shell.go": 108,
     "internal/nativeui/shell_a11y.go": 43,
@@ -203,9 +204,6 @@
     "internal/nativeui/abilityfx.go": {
       "audit-id": 7
     },
-    "internal/nativeui/app.go": {
-      "audit-id": 4
-    },
     "internal/nativeui/appstate.go": {
       "audit-id": 1
     },
@@ -271,9 +269,6 @@
     },
     "internal/nativeui/replay.go": {
       "audit-id": 29
-    },
-    "internal/nativeui/settings.go": {
-      "audit-id": 11
     },
     "internal/nativeui/share.go": {
       "narrative": 1

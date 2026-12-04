@@ -695,8 +695,8 @@ func drawRoundScrubBar(p *replaySession, pt *ui.Painter, r ui.Rect, round *repla
 	if p.scrubActive {
 		radius = 6
 	}
-	pt.FillPath((&ui.Path{}).Circle(positionX, thumbY, radius+1.5), ui.Hex(colorMarkerDark))
-	pt.FillPath((&ui.Path{}).Circle(positionX, thumbY, radius), ui.Hex(colorAccent))
+	fillCircle(pt, positionX, thumbY, radius+1.5, ui.Hex(colorMarkerDark))
+	fillCircle(pt, positionX, thumbY, radius, ui.Hex(colorAccent))
 
 	// The current time, beside the playhead: the screen's one time read-out,
 	// and the only number the user has to follow while the replay plays. The

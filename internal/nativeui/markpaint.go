@@ -136,7 +136,7 @@ func paintMarkCap(pt *ui.Painter, tip, dir [2]float32, cap string, color ui.Colo
 	case session.CapDot:
 		dot := (&ui.Path{}).Circle(tip[0], tip[1], tactical.DotRadius)
 		if halo.A != 0 {
-			pt.FillPath((&ui.Path{}).Circle(tip[0], tip[1], tactical.DotRadius+2.2), halo)
+			fillCircle(pt, tip[0], tip[1], tactical.DotRadius+2.2, halo)
 		}
 		pt.FillPath(dot, color)
 		pt.StrokePath(dot, 1.2, markHeadUnderColor)

@@ -82,8 +82,7 @@ func (a *App) drawMapFrame(p *replaySession, pt *ui.Painter, r ui.Rect) {
 		drawMapBackdrop(pt, r)
 		vp := newMapViewportZoom(r, p.zoom, p.panX, p.panY)
 
-		ring := (&ui.Path{}).Circle(float32(vp.centerX), float32(vp.centerY), float32(vp.size*0.51))
-		pt.StrokePath(ring, 1.25, ui.Hex(colorSlate).Alpha(0.14))
+		strokeCircle(pt, float32(vp.centerX), float32(vp.centerY), float32(vp.size*0.51), 1.25, ui.Hex(colorSlate).Alpha(0.14))
 
 		switch {
 		case p.mapAsset == nil:
@@ -619,7 +618,7 @@ func (g doorGeometry) paintRotating(pt *ui.Painter, door *doorVisual, hovered bo
 	if isRot {
 		trackWidth = 1.5
 	}
-	pt.StrokePath((&ui.Path{}).Circle(g.mx, g.my, halfLen).Dash(0, 4, 4), trackWidth, track)
+	strokeCircleDashed(pt, g.mx, g.my, halfLen, trackWidth, track)
 
 	if isRot {
 		// The sweep arc of the panel's leading edge.
@@ -1088,8 +1087,7 @@ func drawAbilities(p *replaySession, pt *ui.Painter, vp mapViewport) {
 					// §4c's trap: a dashed range ring, filled only while
 					// emphasized (renderer.ts's trap branch).
 					if emphasized {
-						pt.FillPath((&ui.Path{}).Circle(float32(cx), float32(cy), radius),
-							col.Alpha(float32(0x14)/255))
+						fillCircle(pt, float32(cx), float32(cy), radius, col.Alpha(float32(0x14)/255))
 					}
 					trapColor := col.Alpha(float32(0xcc) / 255)
 					if ab.subtleRing && !emphasized {
@@ -1102,8 +1100,7 @@ func drawAbilities(p *replaySession, pt *ui.Painter, vp mapViewport) {
 					if hovered {
 						trapColor = ui.Hex(colorGold)
 					}
-					pt.StrokePath((&ui.Path{}).Circle(float32(cx), float32(cy), radius).Dash(0, 6, 4),
-						width, trapColor)
+					strokeCircleDashed(pt, float32(cx), float32(cy), radius, width, trapColor)
 				} else if p.drawLOSField(pt, vp, i, ab, col, hovered, radius) {
 					// MAP-13: the LOS field drew its wall-clipped polygon, its
 					// dashed theoretical circle and, for a pulse, the expanding
@@ -1246,8 +1243,7 @@ func (p *replaySession) drawLOSField(pt *ui.Painter, vp mapViewport, index int,
 	if subtle {
 		dashAlpha = float32(0x38) / 255
 	}
-	pt.StrokePath((&ui.Path{}).Circle(float32(cx), float32(cy), radius).Dash(0, 4, 4),
-		1.1, col.Alpha(dashAlpha))
+	strokeCircleDashed(pt, float32(cx), float32(cy), radius, 1.1, col.Alpha(dashAlpha))
 
 	if ab.shape == replay.ShapePulse {
 		// The pulse field's expanding ring: one sweep per 1400 ms from the
@@ -1256,8 +1252,7 @@ func (p *replaySession) drawLOSField(pt *ui.Painter, vp mapViewport, index int,
 		elapsed := math.Max(0, float64(p.visual.tMs-ab.spawnMs))
 		waveFrac := motionPhase(pt, math.Mod(elapsed, losPulsePeriodMs)/losPulsePeriodMs)
 		waveR := float32(math.Max(4, float64(radius)*waveFrac))
-		pt.StrokePath((&ui.Path{}).Circle(float32(cx), float32(cy), waveR),
-			2, col.Alpha(float32(0xaa)/255))
+		strokeCircle(pt, float32(cx), float32(cy), waveR, 2, col.Alpha(float32(0xaa)/255))
 	}
 	// Hovering a ranged field shows its metre read-out under the ring, as
 	// renderer.ts's emphasized-circle label does.
@@ -1301,7 +1296,7 @@ func drawUltOrbEmblem(pt *ui.Painter, cx, cy, radius float32, hovered bool) {
 	disc := (&ui.Path{}).Circle(cx, cy, radius)
 	pt.FillPath(disc, ui.Hex("#0b1118").Alpha(0.9))
 	pt.StrokePath(disc, ringWidth, ring)
-	pt.FillPath((&ui.Path{}).Circle(cx, cy, radius*0.68), core)
+	fillCircle(pt, cx, cy, radius*0.68, core)
 
 	// The 4-point star: 8 alternating vertices, 0.56r and 0.2r, from -90°.
 	emblem := &ui.Path{}
@@ -1414,13 +1409,13 @@ func (p *replaySession) drawRunBadgeDot(pt *ui.Painter, vp mapViewport, ab *abil
 	}
 	col := parseColor(ab.color, teamColor(ab.team))
 	radius := float32(4)
-	pt.FillPath((&ui.Path{}).Circle(float32(cx), float32(cy), radius), col)
+	fillCircle(pt, float32(cx), float32(cy), radius, col)
 	ring := ui.Hex("#0f172a")
 	width := float32(1.3)
 	if hovered {
 		ring, width = ui.Hex(colorGold), 2
 	}
-	pt.StrokePath((&ui.Path{}).Circle(float32(cx), float32(cy), radius), width, ring)
+	strokeCircle(pt, float32(cx), float32(cy), radius, width, ring)
 }
 
 // abilityBadgeHidden reports whether the bundle's meta.hideBadge hint suppresses
@@ -1499,7 +1494,7 @@ func drawAbilityBadge(pt *ui.Painter, cx, cy, radius float32, bm *ui.Bitmap,
 	if radius < 2 {
 		return
 	}
-	pt.FillPath((&ui.Path{}).Circle(cx, cy, radius), ui.Hex(colorAbilityBadge).Alpha(0.9))
+	fillCircle(pt, cx, cy, radius, ui.Hex(colorAbilityBadge).Alpha(0.9))
 	if bm != nil {
 		iconRadius := float32(math.Max(2, float64(radius-1.2)))
 		pad := radius * 0.14
@@ -1515,14 +1510,14 @@ func drawAbilityBadge(pt *ui.Painter, cx, cy, radius float32, bm *ui.Bitmap,
 			})
 	} else {
 		dot := float32(math.Max(2.5, float64(radius)*0.45))
-		pt.FillPath((&ui.Path{}).Circle(cx, cy, dot), fill)
+		fillCircle(pt, cx, cy, dot, fill)
 	}
 	width := float32(math.Max(1.6, math.Min(2.4, float64(radius)*0.13)))
 	if hovered {
 		ring = ui.Hex(colorGold)
 		width = float32(math.Max(2.4, float64(radius)*0.18))
 	}
-	pt.StrokePath((&ui.Path{}).Circle(cx, cy, radius), width, ring)
+	strokeCircle(pt, cx, cy, radius, width, ring)
 }
 
 // drawSpikeMarker paints the spike where it lies: a planted spike with its
@@ -1553,19 +1548,17 @@ func drawSpikeMarker(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			// matches the gradient's stops. The ring pulses gently, as the
 			// WebView's does.
 			blastColor := ui.Hex(colorSpikePlanted)
-			pt.FillPath((&ui.Path{}).Circle(cx, cy, blast), blastColor.Alpha(0.03))
-			pt.FillPath((&ui.Path{}).Circle(cx, cy, blast*0.75), blastColor.Alpha(0.093))
-			pt.FillPath((&ui.Path{}).Circle(cx, cy, blast*0.25), blastColor.Alpha(0.091))
+			fillCircle(pt, cx, cy, blast, blastColor.Alpha(0.03))
+			fillCircle(pt, cx, cy, blast*0.75, blastColor.Alpha(0.093))
+			fillCircle(pt, cx, cy, blast*0.25, blastColor.Alpha(0.091))
 			pulse := 0.72 + 0.28*math.Sin(motionPhase(pt, float64(p.visual.tMs)*0.008))
-			pt.StrokePath((&ui.Path{}).Circle(cx, cy, blast), 1.6,
-				blastColor.Alpha(float32(0.55*pulse)))
+			strokeCircle(pt, cx, cy, blast, 1.6, blastColor.Alpha(float32(0.55*pulse)))
 		}
 	case replay.SpikeStatusExploded:
 		blast := float32(cmToUvRadius(sp.blastRadiusCm, p.mapAsset) * vp.size)
 		if blast > 0 {
-			pt.FillPath((&ui.Path{}).Circle(cx, cy, blast), ui.Hex(colorSpikeExploded).Alpha(0.08))
-			pt.StrokePath((&ui.Path{}).Circle(cx, cy, blast).Dash(0, 6, 4), 1.4,
-				ui.Hex(colorSpikeExploded).Alpha(0.48))
+			fillCircle(pt, cx, cy, blast, ui.Hex(colorSpikeExploded).Alpha(0.08))
+			strokeCircleDashed(pt, cx, cy, blast, 1.4, ui.Hex(colorSpikeExploded).Alpha(0.48))
 		}
 	}
 
@@ -1586,8 +1579,8 @@ func drawSpikeMarker(p *replaySession, pt *ui.Painter, vp mapViewport) {
 	if sp.status == replay.SpikeStatusExploded {
 		markerAlpha = 0.65
 	}
-	pt.FillPath((&ui.Path{}).Circle(cx, cy, radius+3), halo.Alpha(0.16*markerAlpha))
-	pt.StrokePath((&ui.Path{}).Circle(cx, cy, radius+3), 1.6, halo.Alpha(0.9*markerAlpha))
+	fillCircle(pt, cx, cy, radius+3, halo.Alpha(0.16*markerAlpha))
+	strokeCircle(pt, cx, cy, radius+3, 1.6, halo.Alpha(0.9*markerAlpha))
 
 	drawSpikeGlyph(pt, cx, cy, radius,
 		ui.Hex(colorText).Alpha(markerAlpha), ui.Hex(colorBGDeep).Alpha(markerAlpha))
@@ -1645,7 +1638,7 @@ func drawDeathMarks(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		cx, cy := float32(x), float32(y)
 		col := teamDeathColor(mark.team)
 		// A dim disc under the cross, so a death still reads as a player.
-		pt.FillPath((&ui.Path{}).Circle(cx, cy, size*1.25), col.Alpha(0.12*alpha))
+		fillCircle(pt, cx, cy, size*1.25, col.Alpha(0.12*alpha))
 		cross := &ui.Path{}
 		cross.MoveTo(cx-size, cy-size).LineTo(cx+size, cy+size)
 		cross.MoveTo(cx+size, cy-size).LineTo(cx-size, cy+size)
@@ -1683,8 +1676,8 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 				continue
 			}
 			col := teamColor(pv.team)
-			pt.FillPath((&ui.Path{}).Circle(float32(x), float32(y), radius*0.6), col.Alpha(0.25))
-			pt.StrokePath((&ui.Path{}).Circle(float32(x), float32(y), radius*0.6), 1, col.Alpha(0.45))
+			fillCircle(pt, float32(x), float32(y), radius*0.6, col.Alpha(0.25))
+			strokeCircle(pt, float32(x), float32(y), radius*0.6, 1, col.Alpha(0.45))
 			continue
 		}
 		x, y := vp.worldToCanvas(p.mapAsset, p.rotation, pv.x, pv.y)
@@ -1701,8 +1694,8 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			if pv.hasDeath {
 				continue
 			}
-			pt.FillPath((&ui.Path{}).Circle(cx, cy, radius*0.7), col.Alpha(0.22))
-			pt.StrokePath((&ui.Path{}).Circle(cx, cy, radius*0.7), 1, col.Alpha(0.4))
+			fillCircle(pt, cx, cy, radius*0.7, col.Alpha(0.22))
+			strokeCircle(pt, cx, cy, radius*0.7, 1, col.Alpha(0.4))
 			continue
 		}
 
@@ -1713,7 +1706,7 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		focused := p.focusedSlot == slot
 
 		if focused {
-			pt.StrokePath((&ui.Path{}).Circle(cx, cy, r+4.5), 2.2, ui.Hex(colorGold))
+			strokeCircle(pt, cx, cy, r+4.5, 2.2, ui.Hex(colorGold))
 		}
 		drawHoverRing(p, pt, cx, cy, r, slot)
 
@@ -1726,8 +1719,8 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		}
 
 		// The agent icon, clipped to a circle, with a dark base ring.
-		pt.FillPath((&ui.Path{}).Circle(cx, cy, r+1.5), ui.Hex(colorBGDeep).Alpha(0.85))
-		pt.FillPath((&ui.Path{}).Circle(cx, cy, r), ui.Hex("#0f172a"))
+		fillCircle(pt, cx, cy, r+1.5, ui.Hex(colorBGDeep).Alpha(0.85))
+		fillCircle(pt, cx, cy, r, ui.Hex("#0f172a"))
 		if bm := agentIconFrom(p.icons, pv.agentUUID); bm != nil {
 			box := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
 			pt.Clip(box, r, func() {
@@ -1737,7 +1730,7 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			size := r * 0.85
 			pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText))
 		}
-		pt.StrokePath((&ui.Path{}).Circle(cx, cy, r), 2.1, col)
+		strokeCircle(pt, cx, cy, r, 2.1, col)
 
 		if p.showHPBars() {
 			drawHpArc(pt, cx, cy, r, pv)
@@ -1747,13 +1740,13 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			sx := cx - r*0.78
 			sy := cy - r*0.78
 			srad := float32(math.Max(5.5, float64(r)*0.48))
-			pt.FillPath((&ui.Path{}).Circle(sx, sy, srad+1.5), ui.Hex(colorBGDeep).Alpha(0.92))
-			pt.StrokePath((&ui.Path{}).Circle(sx, sy, srad+1.5), 1, ui.Hex(colorBarHP).Alpha(0.45))
+			fillCircle(pt, sx, sy, srad+1.5, ui.Hex(colorBGDeep).Alpha(0.92))
+			strokeCircle(pt, sx, sy, srad+1.5, 1, ui.Hex(colorBarHP).Alpha(0.45))
 			drawSpikeGlyph(pt, sx, sy, srad, ui.Hex(colorBarHP), ui.Hex(colorBGDeep))
 		}
 		if pv.effects > 0 {
-			pt.FillPath((&ui.Path{}).Circle(cx+r*0.78, cy-r*0.78, 4.5), ui.Hex(colorWarn))
-			pt.StrokePath((&ui.Path{}).Circle(cx+r*0.78, cy-r*0.78, 4.5), 1.2, ui.Hex(colorBGDeep))
+			fillCircle(pt, cx+r*0.78, cy-r*0.78, 4.5, ui.Hex(colorWarn))
+			strokeCircle(pt, cx+r*0.78, cy-r*0.78, 4.5, 1.2, ui.Hex(colorBGDeep))
 		}
 	}
 }

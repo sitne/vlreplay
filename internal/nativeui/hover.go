@@ -513,8 +513,7 @@ func (a *App) drawHoverTooltip(p *replaySession, pt *ui.Painter, vp mapViewport)
 		default:
 			// A missing bitmap still holds the icon's slot: a dim dot in the
 			// accent colour, like the badge's own fallback.
-			pt.FillPath((&ui.Path{}).Circle(iconBox.X+iconBox.W/2, iconBox.Y+iconBox.H/2, iconBox.W*0.3),
-				accent.Alpha(0.8))
+			fillCircle(pt, iconBox.X+iconBox.W/2, iconBox.Y+iconBox.H/2, iconBox.W*0.3, accent.Alpha(0.8))
 		}
 		contentX += iconSize + iconGap
 	}

@@ -40,13 +40,15 @@ const (
 
 // App is the native app's state; View may run twice per frame, so input changes are deferred to applyPending.
 type App struct {
-	paths       config.Paths
-	sessions    *session.Store
-	boards      *tactical.BoardStore
-	stratPicker stratPickerState
-	assets      *assets.Store
-	meta        *assets.Metadata
-	theme       *ui.Theme
+	paths            config.Paths
+	sessions         *session.Store
+	boards           *tactical.BoardStore
+	stratPicker      stratPickerState
+	stratRosterMeta  *assets.Metadata
+	stratRosterCache map[string][]assets.AgentAsset
+	assets           *assets.Store
+	meta             *assets.Metadata
+	theme            *ui.Theme
 
 	svc *service.ReplayService
 	api pickerAPI

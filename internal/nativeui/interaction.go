@@ -439,7 +439,7 @@ func drawHoverRing(p *replaySession, pt *ui.Painter, cx, cy, r float32, slot int
 	if p.hoverSlot != slot || p.focusedSlot == slot {
 		return
 	}
-	pt.StrokePath((&ui.Path{}).Circle(cx, cy, r+2.8), 1.6, ui.Hex(colorAccent).Alpha(0.95))
+	strokeCircle(pt, cx, cy, r+2.8, 1.6, ui.Hex(colorAccent).Alpha(0.95))
 }
 
 // advanceZoom eases p.zoom toward p.zoomTarget around the pointer anchor on

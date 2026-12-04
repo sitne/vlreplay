@@ -352,10 +352,14 @@ func (m *Manager) cancelVODJob(jobID string) {
 
 // completeVODJob publishes a finished bundle as the job's result.
 func (m *Manager) completeVODJob(jobID string, result *vodpipeline.Result) {
-	message := fmt.Sprintf("解析完了（%d ラウンド）", len(result.Rounds))
-	if warnings := len(result.Warnings); warnings > 0 {
-		message = fmt.Sprintf("解析完了（%d ラウンド・警告 %d 件）", len(result.Rounds), warnings)
+	details := []string{fmt.Sprintf("%d ラウンド", len(result.Rounds))}
+	if result.EffectiveFPS > 0 {
+		details = append(details, fmt.Sprintf("fps %g で実行", result.EffectiveFPS))
 	}
+	if warnings := len(result.Warnings); warnings > 0 {
+		details = append(details, fmt.Sprintf("警告 %d 件", warnings))
+	}
+	message := "解析完了（" + strings.Join(details, "・") + "）"
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -433,6 +437,8 @@ func classifyVODError(err error) string {
 		errors.Is(err, vod.ErrTooManyFrames),
 		errors.Is(err, vod.ErrOutputTooLarge):
 		return "VOD の区間設定が正しくありません"
+	case errors.Is(err, vod.ErrFPSBelowMinimum):
+		return "fps は 1 以上を指定してください"
 	default:
 		return "VOD の解析に失敗しました"
 	}

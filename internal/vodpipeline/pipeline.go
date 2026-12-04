@@ -96,14 +96,15 @@ type Result struct {
 	Warnings []string
 	// Stats are the run's counters.
 	Stats Stats
+	// EffectiveFPS is the rate the analysis sampled at: the extraction may
+	// lower Options.FPS to fit its frame budget.
+	EffectiveFPS float64
 	// AlignScore is the minimap alignment NCC score the run adopted (the
 	// injected Transform's score when a Detector was supplied). It is the
 	// first thing to look at when the tracked positions look wrong.
 	AlignScore float64
-	// Players is the number of tracked agents in the written bundle. A run
-	// that tracked nobody is a failure inside vodreplay, but exposing the
-	// count lets a CLI reject a bundle that claims success with an empty
-	// roster.
+	// Players is the number of tracked agents in the written bundle; a run
+	// that tracked nobody fails inside vodreplay.
 	Players int
 }
 
@@ -123,6 +124,8 @@ type Options struct {
 	StartSec float64
 	EndSec   float64
 	// FPS is the sampling rate, clamped to [1, 5]. Zero selects DefaultFPS.
+	// The extraction may lower it to fit its frame budget; Result.EffectiveFPS
+	// reports the rate the analysis used.
 	FPS float64
 	// MapName is the map slug (for example "ascent") recorded in the analysis
 	// and resolved in the asset metadata for the bundle.
@@ -162,6 +165,9 @@ type Options struct {
 	// file decoding). When set, no tool is resolved and no network access
 	// happens; DataDir is then only used to open the default OCR.
 	Source vodanalyze.FrameSource
+	// extractFrames replaces only the extraction, so tests can drive the
+	// effective-FPS wiring without a VOD or a network.
+	extractFrames func(ctx context.Context, outDir string) (*vod.Result, error)
 	// OCR replaces hudocr.Reader. When nil, Run calls hudocr.Open(DataDir).
 	OCR OCR
 
@@ -198,14 +204,11 @@ type Options struct {
 	// warning.
 	MaxConsecutiveOCRFailures int
 
-	// Progress, when set, observes the run's stage transitions and per-frame
-	// analysis. stage is one of the Stage constants; done is the completed unit
-	// count and total the expected count, or 0 when the total is unknown.
-	//
-	// StageExtract reports percent units (done of 100) because the extraction
-	// itself only publishes a fraction; every other stage reports real counts.
-	// Progress may be called from the extraction's output scanner goroutine, so
-	// it must be safe for concurrent use and must not block.
+	// Progress, when set, observes stage transitions and per-frame analysis.
+	// stage is a Stage constant, done the completed unit count and total the
+	// expected count, or 0 when unknown. StageExtract reports percent units
+	// (done of 100). The callback may run on the extraction's scanner
+	// goroutine, so it must be safe for concurrent use and never block.
 	Progress func(stage string, done, total int)
 	// ToolStderr, when set, receives the complete stderr of yt-dlp and ffmpeg
 	// on the production path (Options.Source bypasses both). It is a
@@ -234,7 +237,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	warnings := &warningList{}
 	cfg.warnings = warnings
 
-	source, frameTotal, cleanup, err := cfg.openSource(ctx)
+	source, frameTotal, fps, cleanup, err := cfg.openSource(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +259,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	analysis, err := vodanalyze.Analyze(ctx, vodanalyze.Options{
 		StartSec:      cfg.startSec,
 		EndSec:        cfg.endSec,
-		FPS:           cfg.fps,
+		FPS:           fps,
 		DataDir:       cfg.dataDir,
 		OutDir:        cfg.outDir,
 		MapName:       cfg.mapName,
@@ -318,11 +321,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	warnings.addAll(bundle.Warnings)
 
 	return &Result{
-		BundleDir:  cfg.bundleDir,
-		Rounds:     estimated,
-		Warnings:   warnings.list(),
-		AlignScore: analysis.Transform.Score,
-		Players:    len(bundle.Players),
+		BundleDir:    cfg.bundleDir,
+		Rounds:       estimated,
+		Warnings:     warnings.list(),
+		AlignScore:   analysis.Transform.Score,
+		Players:      len(bundle.Players),
+		EffectiveFPS: fps,
 		Stats: Stats{
 			FrameCount:   len(analysis.Frames),
 			OCRFailures:  sampler.failures,
@@ -342,14 +346,15 @@ type config struct {
 	outDir    string
 	bundleDir string
 
-	meta      *assets.Metadata
-	store     *assets.Store
-	layout    hudocr.Layout
-	ocr       OCR
-	source    vodanalyze.FrameSource
-	detector  minimap.Detector
-	transform minimap.Transform
-	pad       int
+	meta          *assets.Metadata
+	store         *assets.Store
+	layout        hudocr.Layout
+	ocr           OCR
+	source        vodanalyze.FrameSource
+	extractFrames func(ctx context.Context, outDir string) (*vod.Result, error)
+	detector      minimap.Detector
+	transform     minimap.Transform
+	pad           int
 
 	mapImage      image.Image
 	agentIcons    map[string]image.Image
@@ -363,9 +368,8 @@ type config struct {
 	voteWindow     int
 	maxConsecutive int
 	progress       progressReporter
-	// warnings collects recoverable anomalies from the stages that run before
-	// the analysis (tool resolution), so they end up in Result.Warnings
-	// alongside the HUD and bundle ones.
+	// warnings collects pre-analysis anomalies (tool resolution, a lowered
+	// fps) so they reach Result.Warnings with the HUD and bundle ones.
 	warnings   *warningList
 	toolStderr io.Writer
 }
@@ -428,6 +432,7 @@ func prepare(opts Options) (*config, error) {
 		layout:         layout,
 		ocr:            opts.OCR,
 		source:         opts.Source,
+		extractFrames:  opts.extractFrames,
 		detector:       opts.Detector,
 		transform:      opts.Transform,
 		pad:            opts.Pad,
@@ -446,35 +451,63 @@ func prepare(opts Options) (*config, error) {
 	}, nil
 }
 
-// openSource returns the frame supply, the number of frames it is expected to
-// produce (0 when unknown) and a cleanup function. With no injected Source it
-// resolves the tools, extracts the range and decodes the files the extraction
-// wrote, which is the production path.
-func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, func(), error) {
+// openSource returns the frame supply, its expected frame count (0 when
+// unknown), the rate its timestamps use and a cleanup function.
+func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, float64, func(), error) {
 	if c.source != nil {
-		return c.source, estimateFrameTotal(c.startSec, c.endSec, c.fps), func() {}, nil
+		return c.source, estimateFrameTotal(c.startSec, c.endSec, c.fps), c.fps, func() {}, nil
 	}
-
-	c.progress.report(StageTools, 0, 1)
-	tools, err := vod.EnsureTools(ctx, c.dataDir)
-	if err != nil {
-		return nil, 0, nil, fmt.Errorf("vodpipeline: resolve VOD tools: %w", err)
-	}
-	// A PATH yt-dlp older than the pinned release is replaced by the managed
-	// build; the note explains the substitution in the result.
-	c.warnings.addAll(tools.Warnings)
-	c.progress.report(StageTools, 1, 1)
 
 	outDir := c.outDir
 	cleanup := func() {}
 	if strings.TrimSpace(outDir) == "" {
 		dir, err := os.MkdirTemp("", "vlreplay-vodpipeline-*")
 		if err != nil {
-			return nil, 0, nil, fmt.Errorf("vodpipeline: create frame directory: %w", err)
+			return nil, 0, 0, nil, fmt.Errorf("vodpipeline: create frame directory: %w", err)
 		}
 		outDir = dir
 		cleanup = func() { _ = os.RemoveAll(dir) }
 	}
+
+	result, err := c.extractRange(ctx, outDir)
+	if err != nil {
+		cleanup()
+		return nil, 0, 0, nil, err
+	}
+	if result.Frames == 0 {
+		cleanup()
+		return nil, 0, 0, nil, fmt.Errorf("%w: the range produced no frames", ErrNoFrames)
+	}
+	fps := c.fps
+	if result.EffectiveFPS > 0 {
+		fps = result.EffectiveFPS
+	}
+	// The extraction's notes explain a lowered rate and a long download
+	// budget; record them even when Warn was not read here.
+	c.warnings.addAll(result.Warnings)
+	c.progress.report(StageExtract, 100, 100)
+	return vodanalyze.NewFileSource(result.Files, fps), result.Frames, fps, cleanup, nil
+}
+
+// extractRange resolves the tools and extracts the range into outDir. The
+// extractFrames seam replaces it in tests.
+func (c *config) extractRange(ctx context.Context, outDir string) (*vod.Result, error) {
+	if c.extractFrames != nil {
+		c.progress.report(StageExtract, 0, 100)
+		result, err := c.extractFrames(ctx, outDir)
+		if err != nil {
+			return nil, fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
+		}
+		return result, nil
+	}
+
+	c.progress.report(StageTools, 0, 1)
+	tools, err := vod.EnsureTools(ctx, c.dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("vodpipeline: resolve VOD tools: %w", err)
+	}
+	c.warnings.addAll(tools.Warnings)
+	c.progress.report(StageTools, 1, 1)
 
 	c.progress.report(StageExtract, 0, 100)
 	result, err := vod.ExtractFrames(ctx, vod.ExtractOptions{
@@ -485,9 +518,8 @@ func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, f
 		OutDir:     outDir,
 		Tools:      tools,
 		ToolStderr: c.toolStderr,
-		// A range whose download budget is over an hour is reported before the
-		// extraction starts, so the note reaches Result.Warnings even when the
-		// caller gave no diagnostic writer.
+		// The notes (a lowered fps, a long download budget) arrive before the
+		// tools start.
 		Warn: func(message string) { c.warnings.add("%s", message) },
 		// internal/vod only publishes a fraction for the download and the
 		// conversion, so this stage reports percent units.
@@ -496,19 +528,12 @@ func (c *config) openSource(ctx context.Context) (vodanalyze.FrameSource, int, f
 		},
 	})
 	if err != nil {
-		cleanup()
-		return nil, 0, nil, fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
+		return nil, fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
 	}
-	if result.Frames == 0 {
-		cleanup()
-		return nil, 0, nil, fmt.Errorf("%w: the range produced no frames", ErrNoFrames)
-	}
-	c.progress.report(StageExtract, 100, 100)
-	return vodanalyze.NewFileSource(result.Files, c.fps), result.Frames, cleanup, nil
+	return result, nil
 }
 
-// extractPercent turns an extraction fraction into the 0..100 unit the
-// StageExtract reports.
+// extractPercent turns an extraction fraction into the 0..100 StageExtract unit.
 func extractPercent(fraction float64) int {
 	if math.IsNaN(fraction) || fraction <= 0 {
 		return 0
@@ -519,9 +544,8 @@ func extractPercent(fraction float64) int {
 	return int(math.Round(fraction * 100))
 }
 
-// estimateFrameTotal is the frame count the requested window and sampling rate
-// imply. It is only known before decoding when a caller injects a Source, so it
-// gives Progress a total for the per-frame reports.
+// estimateFrameTotal is the frame count the requested window and rate imply;
+// it gives Progress a total when a caller injects a Source.
 func estimateFrameTotal(start, end, fps float64) int {
 	if math.IsNaN(start) || math.IsNaN(end) || math.IsNaN(fps) ||
 		math.IsInf(start, 0) || math.IsInf(end, 0) || math.IsInf(fps, 0) {

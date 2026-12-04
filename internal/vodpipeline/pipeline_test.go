@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/rounds"
+	"github.com/sitne/vlreplay/internal/vod"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
 
@@ -351,6 +353,98 @@ func TestRunWritesLoadableTwoRoundBundle(t *testing.T) {
 	}
 	if secondWon := loaded.Rounds[1].WinningSide; secondWon == nil || *secondWon != "defender" {
 		t.Errorf("loaded round 2 winningSide = %v, want defender", secondWon)
+	}
+}
+
+// writeTestFrames writes count decodable PNG frames and returns their paths in
+// playback order.
+func writeTestFrames(t *testing.T, count int) []string {
+	t.Helper()
+	dir := t.TempDir()
+	img := testFrame()
+	paths := make([]string, count)
+	for i := range paths {
+		path := filepath.Join(dir, fmt.Sprintf("frame_%06d.png", i+1))
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create frame: %v", err)
+		}
+		encodeErr := png.Encode(file, img)
+		closeErr := file.Close()
+		if encodeErr != nil || closeErr != nil {
+			t.Fatalf("write frame %s: %v / %v", path, encodeErr, closeErr)
+		}
+		paths[i] = path
+	}
+	return paths
+}
+
+// TestRunReportsEffectiveFPS pins the rate a run reports for a caller-injected
+// source: it is the pipeline's normalized Options.FPS.
+func TestRunReportsEffectiveFPS(t *testing.T) {
+	cases := []struct {
+		name string
+		fps  float64
+		want float64
+	}{
+		{"requested", 2, 2},
+		{"default", 0, DefaultFPS},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOptions(t, twoRoundHUD(), &scriptedDetector{fixed: testCandidates()})
+			opts.FPS = tc.fps
+			result, err := Run(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if result.EffectiveFPS != tc.want {
+				t.Errorf("EffectiveFPS = %v, want %v", result.EffectiveFPS, tc.want)
+			}
+		})
+	}
+}
+
+// TestRunAppliesTheExtractedFPS is the regression test for a run whose frame
+// budget lowers the rate from 2 fps to 1: the analysis clock, the round times
+// and the bundle duration must all follow the extraction's EffectiveFPS.
+func TestRunAppliesTheExtractedFPS(t *testing.T) {
+	hud := twoRoundHUD()
+	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+	opts.Source = nil
+	opts.FPS = 2
+	opts.EndSec = float64(len(hud))
+	frames := writeTestFrames(t, len(hud))
+	opts.extractFrames = func(context.Context, string) (*vod.Result, error) {
+		return &vod.Result{Files: frames, Frames: len(frames), EffectiveFPS: 1}, nil
+	}
+
+	result, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.EffectiveFPS != 1 {
+		t.Errorf("EffectiveFPS = %v, want the extraction's 1", result.EffectiveFPS)
+	}
+	if result.Stats.FrameCount != len(hud) {
+		t.Errorf("FrameCount = %d, want %d", result.Stats.FrameCount, len(hud))
+	}
+	if len(result.Rounds) != 2 {
+		t.Fatalf("rounds = %d, want 2", len(result.Rounds))
+	}
+	// At 1 fps the first buy reset (HUD frame 3) is at 3 s, not the 1.5 s the
+	// requested 2 fps would place it at.
+	if result.Rounds[0].StartMs != 3_000 {
+		t.Errorf("round 1 start = %d ms, want 3000 at 1 fps", result.Rounds[0].StartMs)
+	}
+
+	loaded := loadBundle(t, result.BundleDir, testMetadata())
+	if len(loaded.Rounds) != 2 || loaded.Rounds[0].StartMs != 3_000 {
+		t.Errorf("bundle rounds = %+v, want two rounds starting at 3000 ms", loaded.Rounds)
+	}
+	// frame 34 at 1 fps is 34 s; the requested 2 fps would have made it 17 s.
+	if loaded.DurationMs != 34_000 {
+		t.Errorf("bundle durationMs = %d, want 34000 at 1 fps", loaded.DurationMs)
 	}
 }
 

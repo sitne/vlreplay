@@ -16,9 +16,8 @@
 //
 // Every extraction is bounded on purpose: a caller cannot ask for a 7-hour
 // tournament archive, 60 fps, or an unbounded JPEG dump. MaxRangeSeconds,
-// MaxFrames and MaxOutputBytes are the contract the ingest UI can budget
-// against; exceeding one is a classified error and leaves no partial output
-// behind.
+// MaxFrames and MaxOutputBytes are the budget; a rate above MaxFrames is
+// lowered to fit, and a failure leaves no partial output behind.
 //
 // The package only touches the network in EnsureTools, and only to install a
 // build whose SHA-256 matches a compiled-in pin. An empty pin fails closed: an
@@ -38,21 +37,15 @@ import (
 	"time"
 )
 
-// Limits and defaults for one extraction. They are constants rather than
-// options because the first v2t-free ingest step should not let a caller spend
-// a host's disk and a VOD host's bandwidth silently; a future change needs a
-// review and a bump here.
+// Limits and defaults for one extraction. They are constants so a caller
+// cannot spend a host's disk and a VOD host's bandwidth silently.
 const (
-	// MaxRangeSeconds caps one extraction window (75 minutes). One VALORANT
-	// map lasts 45–60 minutes with tech pauses and overtime, so a window
-	// inferred from a VLR match must be able to cover a whole map.
+	// MaxRangeSeconds caps one extraction window (75 minutes), enough to
+	// cover one VALORANT map with tech pauses and overtime.
 	MaxRangeSeconds = 75 * 60
-	// MaxFrames caps the frames one extraction may produce (6000). It is
-	// independent of MaxRangeSeconds and is applied to the product of the
-	// window and the fps: 75 minutes at 5 fps is 22500 frames, so such a
-	// request passes the range check but fails the frame check with
-	// ErrTooManyFrames. A full window therefore only fits at a low fps (1 fps
-	// is 4500 frames); shortening the range or lowering the fps is the fix.
+	// MaxFrames caps the frames one extraction may produce (6000). A request
+	// above the budget is lowered to a whole rate rather than rejected,
+	// unless even MinFPS does not fit.
 	MaxFrames = 6000
 	// MaxOutputBytes caps the total size of the produced frames (2 GiB).
 	MaxOutputBytes int64 = 2 << 30
@@ -68,15 +61,16 @@ const (
 // parsing messages.
 var (
 	// ErrInvalidURL reports that the input is not an http(s) YouTube or Twitch
-	// URL. Only those hosts are accepted: yt-dlp would happily read file:// and
-	// arbitrary sites, and the URL arrives from untrusted match metadata.
+	// URL; only those hosts are accepted because yt-dlp reads anything.
 	ErrInvalidURL = errors.New("vod: VOD URL must be a YouTube or Twitch http(s) URL")
 	// ErrInvalidRange reports a negative, empty, or non-finite range.
 	ErrInvalidRange = errors.New("vod: invalid time range")
 	// ErrRangeTooLong reports a range longer than MaxRangeSeconds.
 	ErrRangeTooLong = errors.New("vod: range is longer than 75 minutes")
-	// ErrTooManyFrames reports a request or an output that exceeds MaxFrames.
+	// ErrTooManyFrames reports a range or an output that exceeds MaxFrames.
 	ErrTooManyFrames = errors.New("vod: frame budget exceeded")
+	// ErrFPSBelowMinimum reports a positive sampling rate below MinFPS.
+	ErrFPSBelowMinimum = errors.New("vod: fps is below the minimum")
 	// ErrOutputTooLarge reports output frames totalling more than MaxOutputBytes.
 	ErrOutputTooLarge = errors.New("vod: output size budget exceeded")
 	// ErrToolNotFound reports that yt-dlp or ffmpeg was neither resolved by
@@ -103,10 +97,9 @@ const (
 	StageConvert Stage = "convert"
 )
 
-// ProgressFunc observes one extraction. stage is StageDownload or
-// StageConvert and fraction is the progress of that stage in [0, 1]. It is
-// called during ExtractFrames, including from the goroutine that scans the
-// child's output, so it must not block or call back into the pipeline.
+// ProgressFunc observes one extraction: stage is StageDownload or StageConvert
+// and fraction is that stage's progress in [0, 1]. It may be called from the
+// child's scanner goroutine, so it must not block.
 type ProgressFunc func(stage Stage, fraction float64)
 
 // Format is the image format of the extracted frames.
@@ -132,6 +125,12 @@ type Result struct {
 	Frames int
 	// Bytes is the total size of the frames.
 	Bytes int64
+	// EffectiveFPS is the sampling rate the run actually used: FPS, lowered to
+	// a whole rate when the frame budget demanded it.
+	EffectiveFPS float64
+	// Warnings are recoverable notes: a lowered fps and a long download
+	// budget. The same notes reach ExtractOptions.Warn as the run starts.
+	Warnings []string
 }
 
 // ExtractOptions describes one range extraction.
@@ -144,7 +143,9 @@ type ExtractOptions struct {
 	StartSec float64
 	EndSec   float64
 	// FPS is the sampling rate, clamped to [MinFPS, MaxFPS]. Zero (or a
-	// negative/NaN value) means DefaultFPS.
+	// negative/NaN value) means DefaultFPS; a positive rate below MinFPS is
+	// ErrFPSBelowMinimum. A rate that does not fit MaxFrames is lowered to a
+	// whole rate and reported in Result.Warnings.
 	FPS float64
 	// OutDir receives frame_000001.<ext> …. Files already matching that
 	// pattern are removed first, so point OutDir at a directory dedicated to
@@ -165,10 +166,9 @@ type ExtractOptions struct {
 	// implementation must be safe for concurrent use.
 	ToolStderr io.Writer
 	// Warn, when non-nil, receives recoverable notes about the run before the
-	// tools start, currently the long-extraction warning for a download budget
-	// over one hour. It is called once, on the goroutine that called
-	// ExtractFrames; a caller that keeps the note must be safe for concurrent
-	// use.
+	// tools start: a lowered fps and the long-extraction warning. It may be
+	// called more than once, on the goroutine that called ExtractFrames; a
+	// caller that keeps the notes must be safe for concurrent use.
 	Warn func(string)
 
 	// Test seams. Production always uses execRunner and the default stage
@@ -200,18 +200,25 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	fps := normalizeFPS(opts.FPS)
+	fps, err := normalizeFPS(opts.FPS)
+	if err != nil {
+		return nil, err
+	}
 	format, err := normalizeFormat(opts.Format)
 	if err != nil {
 		return nil, err
 	}
-	// Reject an impossible frame budget before touching the disk or the
-	// network; the number the caller asked for is the number we explain.
-	if frames := int(math.Ceil((end - start) * fps)); frames > MaxFrames {
-		return nil, fmt.Errorf(
-			"%w: %.0fs at %g fps is %d frames (limit %d); shorten the range or lower the fps",
-			ErrTooManyFrames, end-start, fps, frames, MaxFrames)
+	// Fit the rate to the budget before touching the disk or the network; the
+	// note keeps the rate the caller asked for when the fit lowers it.
+	effective, lowered, err := fitFPS(fps, end-start)
+	if err != nil {
+		return nil, err
 	}
+	var warnings []string
+	if lowered {
+		warnings = append(warnings, frameBudgetWarning(fps, effective, end-start))
+	}
+	fps = effective
 	if strings.TrimSpace(opts.OutDir) == "" {
 		return nil, errors.New("vod: output directory is empty")
 	}
@@ -220,12 +227,16 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 			ErrToolNotFound, opts.Tools.YTDLP, opts.Tools.FFmpeg)
 	}
 
-	// The budget is known before the first byte is fetched; say so while the
-	// operator is still waiting for the download to start rather than after
-	// the run has been silent for an hour.
+	// Say the slowdown while the operator is still waiting for the download
+	// to start, not after the run has been silent for an hour.
 	downloadTimeout := stageTimeout(opts.downloadTimeout, downloadTimeoutFor(start, end))
-	if opts.Warn != nil && downloadTimeout > longDownloadBudget {
-		opts.Warn(longDownloadWarning(end-start, downloadTimeout))
+	if downloadTimeout > longDownloadBudget {
+		warnings = append(warnings, longDownloadWarning(end-start, downloadTimeout))
+	}
+	if opts.Warn != nil {
+		for _, warning := range warnings {
+			opts.Warn(warning)
+		}
 	}
 
 	outDir, err := filepath.Abs(opts.OutDir)
@@ -283,7 +294,10 @@ func ExtractFrames(ctx context.Context, opts ExtractOptions) (*Result, error) {
 	}
 
 	published = true
-	return &Result{Dir: outDir, Files: files, Frames: len(files), Bytes: total}, nil
+	return &Result{
+		Dir: outDir, Files: files, Frames: len(files), Bytes: total,
+		EffectiveFPS: fps, Warnings: warnings,
+	}, nil
 }
 
 // validateVODURL accepts only http(s) YouTube/Twitch page URLs and returns the
@@ -331,23 +345,49 @@ func normalizeRange(start, end float64) (float64, float64, error) {
 	return start, end, nil
 }
 
-// normalizeFPS clamps the sampling rate into the supported range.
-func normalizeFPS(fps float64) float64 {
+// normalizeFPS defaults, validates and caps the sampling rate.
+func normalizeFPS(fps float64) (float64, error) {
 	if math.IsNaN(fps) || math.IsInf(fps, 0) || fps <= 0 {
-		return DefaultFPS
+		return DefaultFPS, nil
 	}
 	if fps < MinFPS {
-		return MinFPS
+		return 0, fmt.Errorf("%w: %g fps requested (minimum %d)", ErrFPSBelowMinimum, fps, MinFPS)
 	}
 	if fps > MaxFPS {
-		return MaxFPS
+		return MaxFPS, nil
 	}
-	return fps
+	return fps, nil
 }
 
-// normalizeFormat accepts an empty format (JPEG) plus jpg/jpeg/png. An unknown
-// value is an error rather than a silent fallback: a typo would otherwise
-// produce a directory of frames in the wrong format.
+// fitFPS lowers fps to a whole rate that keeps durationSeconds within
+// MaxFrames. The lowered rate is floored: the frame count must hold at every
+// point of the window, and a whole rate keeps the sample clock exact.
+func fitFPS(fps, durationSeconds float64) (float64, bool, error) {
+	if math.IsNaN(durationSeconds) || math.IsInf(durationSeconds, 0) || durationSeconds <= 0 {
+		return fps, false, nil
+	}
+	budget := float64(MaxFrames) / durationSeconds
+	if fps <= budget {
+		return fps, false, nil
+	}
+	whole := math.Floor(budget)
+	if whole < MinFPS {
+		return 0, false, fmt.Errorf(
+			"%w: %.0fs at %g fps needs more than %d frames even at %d fps; shorten the range",
+			ErrTooManyFrames, durationSeconds, fps, MaxFrames, MinFPS)
+	}
+	return whole, true, nil
+}
+
+// frameBudgetWarning explains an automatic rate reduction.
+func frameBudgetWarning(requested, effective, durationSeconds float64) string {
+	return fmt.Sprintf(
+		"the %.0fs range at %g fps would need %d frames (limit %d); sampling at %g fps instead",
+		durationSeconds, requested, int(math.Ceil(durationSeconds*requested)), MaxFrames, effective)
+}
+
+// normalizeFormat accepts an empty format (JPEG) plus jpg/jpeg/png; an unknown
+// value is an error because a typo would write the wrong format.
 func normalizeFormat(f Format) (Format, error) {
 	switch strings.ToLower(strings.TrimSpace(string(f))) {
 	case "", string(FormatJPEG), "jpeg":

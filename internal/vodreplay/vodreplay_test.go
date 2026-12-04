@@ -329,6 +329,21 @@ func TestBuildFewerThanTenPlayers(t *testing.T) {
 	}
 }
 
+// TestBuildRejectsAnOverfullRoster is the bundle invariant: more than ten
+// tracked players would be silently outside the slots the viewer draws, so
+// Build refuses instead of writing a bundle replay.Validate only warns about.
+func TestBuildRejectsAnOverfullRoster(t *testing.T) {
+	dir := t.TempDir()
+	analysis := syntheticAnalysis(t, 11, 0, 10_000, 500)
+	_, err := Build(analysis, testRounds()[:1], testMetadata(), Options{Dir: dir, ReplayID: "overflow"})
+	if !errors.Is(err, ErrTooManyPlayers) {
+		t.Fatalf("Build error = %v, want ErrTooManyPlayers", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "replay.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Build wrote replay.json despite the overfull roster: %v", statErr)
+	}
+}
+
 // TestBuildHoldsLastPositionForStaleTrack checks a track that stops being
 // detected keeps its last world position with the valid bit clear, which is how
 // the reader draws a player it cannot see.

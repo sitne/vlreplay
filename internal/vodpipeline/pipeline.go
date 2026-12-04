@@ -245,6 +245,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Defer the roster bound to one pass over every window, not one per window.
+	deferRoster := len(windows) > 1
+	windowMaxRoster := vodanalyze.DefaultMaxRoster
+	if deferRoster {
+		windowMaxRoster = -1
+	}
 	provider, cleanup, err := cfg.openFrameProvider(ctx)
 	if err != nil {
 		return nil, err
@@ -292,7 +298,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			maxWindowFPS = fps
 		}
 		base := estimateFrameTotal(cfg.startSec, window.startSec, effectiveFPS)
-		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps)
+		analysis, analyzeErr := cfg.analyzeWindow(ctx, window, source, sampler, base, frameTotal, fps, windowMaxRoster)
 		release()
 		if analyzeErr != nil {
 			if errors.Is(analyzeErr, vodanalyze.ErrAlignment) {
@@ -330,6 +336,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	analysis := mergeWindowAnalyses(parts, cfg.startSec)
+	applyMergedRoster(analysis, deferRoster)
 
 	cfg.progress.report(StageRounds, 0, 1)
 	estimated, err := rounds.Estimate(sampler.observations, rounds.Options{VoteWindow: cfg.voteWindow})
@@ -588,8 +595,7 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 	})
 }
 
-// detectMisses counts the analyzed frames in which the tracker reported no
-// player.
+// detectMisses counts the analyzed frames in which the tracker reported nobody.
 func detectMisses(analysis *vodanalyze.Analysis) int {
 	missing := 0
 	for i := range analysis.Frames {

@@ -41,10 +41,10 @@
 // the right score. A read that errors or fails hudocr.Interpret is dropped; a
 // frame where every read failed is counted in Stats.OCRFailures and produces a
 // timestamp-only observation, which internal/rounds cannot use but which keeps
-// the timeline's end intact. A run of such frames longer than
-// Options.MaxConsecutiveOCRFailures is reported as a warning and the pipeline
-// continues, because a few unreadable seconds are recoverable while stopping
-// would throw away the whole VOD.
+// the timeline's end intact. A run longer than
+// Options.MaxConsecutiveOCRFailures is reported as a warning; a run of
+// rounds.DefaultHUDOutageFrames ends the analysis at the last readable frame,
+// because a HUD that is gone for that long does not come back inside the match.
 //
 // internal/hudocr has no buy-phase field, so the buy-phase flag
 // rounds.Observation carries is inferred from the timer: a timer reset from

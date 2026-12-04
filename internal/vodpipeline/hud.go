@@ -13,16 +13,17 @@ import (
 // hudSampler reads the round timer and both top-bar scores from every frame and
 // turns them into the observations internal/rounds consumes.
 //
-// A failed read is dropped, never guessed: a nil field in rounds.Observation
-// means "not observed", and internal/rounds votes over repeated values, so a
-// single bad crop cannot move a boundary. A frame whose timer could not be read
-// carries the last known buy-phase state rather than emitting a false edge: the
-// phase is a state, and an outage is not evidence that the buy phase ended.
+// A failed read is dropped, never guessed: a nil field means "not observed", and
+// votes over repeated values keep one bad crop from moving a boundary. A frame
+// whose timer could not be read keeps the last buy-phase state: the phase is a
+// state, and an outage is not evidence that the buy phase ended.
 type hudSampler struct {
 	reader         OCR
 	layout         hudocr.Layout
 	maxConsecutive int
 	phase          phaseTracker
+	// guard ends the run when the HUD says the match is over.
+	guard *rounds.Guard
 
 	observations []rounds.Observation
 	failures     int
@@ -34,8 +35,8 @@ type hudSampler struct {
 }
 
 // newHUDSampler builds a sampler for one run.
-func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int) *hudSampler {
-	return &hudSampler{reader: reader, layout: layout, maxConsecutive: maxConsecutive}
+func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int, guard *rounds.Guard) *hudSampler {
+	return &hudSampler{reader: reader, layout: layout, maxConsecutive: maxConsecutive, guard: guard}
 }
 
 // observe reads one frame and appends its observation. It never fails: OCR
@@ -57,6 +58,7 @@ func (h *hudSampler) observe(ctx context.Context, tMs int64, frame image.Image) 
 		observation.ScoreDef = &defender
 	}
 	h.observations = append(h.observations, observation)
+	h.guard.Observe(observation)
 
 	if !timerOK && !scoreOK {
 		h.noteFailure(tMs)

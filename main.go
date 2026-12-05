@@ -22,6 +22,7 @@ import (
 	"github.com/sitne/vlreplay/internal/nativeui"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/scouting"
+	"github.com/sitne/vlreplay/internal/vod"
 )
 
 // versionFile is the committed VERSION file, the single source of truth for
@@ -105,6 +106,7 @@ func main() {
 	defer bgCancel()
 	assets.NewStore(paths).StartBackgroundSync(bgCtx, 1*time.Second, 24*time.Hour)
 	ingest.NewManager(paths).CleanupStaleUploads(7 * 24 * time.Hour)
+	vod.CleanupStaleTempDirs(24 * time.Hour)
 	var vrfArg string
 	for _, arg := range flag.Args() {
 		if strings.EqualFold(filepath.Ext(arg), ".vrf") {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -394,15 +395,20 @@ func (a *App) spawnUIJob(work func() func()) {
 }
 
 func openExternalURL(a *App, target string) error {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return fmt.Errorf("refusing to open non-https URL: %q", target)
+	}
+	safe := u.String()
 	if a != nil && a.openPath != nil {
-		return a.openPath(target)
+		return a.openPath(safe)
 	}
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", safe).Start()
 	case "darwin":
-		return exec.Command("open", target).Start()
+		return exec.Command("open", safe).Start()
 	default:
-		return exec.Command("xdg-open", target).Start()
+		return exec.Command("xdg-open", safe).Start()
 	}
 }

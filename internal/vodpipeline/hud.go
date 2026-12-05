@@ -33,6 +33,7 @@ type hudSampler struct {
 	streakEnd   int64
 	streakLen   int
 
+	cacheScore     bool
 	lastScoreLeft  []uint8
 	lastScoreRight []uint8
 	lastScoreAtk   int
@@ -43,7 +44,8 @@ type hudSampler struct {
 
 // newHUDSampler builds a sampler for one run.
 func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int, guard *rounds.Guard) *hudSampler {
-	return &hudSampler{reader: reader, layout: layout, maxConsecutive: maxConsecutive, guard: guard}
+	_, visual := reader.(*hudocr.Reader)
+	return &hudSampler{reader: reader, layout: layout, maxConsecutive: maxConsecutive, guard: guard, cacheScore: visual}
 }
 
 // observe reads one frame and appends its observation. It never fails: OCR
@@ -106,7 +108,7 @@ func (h *hudSampler) readScore(ctx context.Context, frame image.Image) (int, int
 	leftLuma, leftContrast := lumaFingerprint(leftCrop)
 	rightLuma, rightContrast := lumaFingerprint(rightCrop)
 
-	if h.haveLastScore && h.scoreCacheHits < 20 &&
+	if h.cacheScore && h.haveLastScore && h.scoreCacheHits < 20 &&
 		leftContrast >= 16 && rightContrast >= 16 &&
 		lumaMeanAbsDiff(leftLuma, h.lastScoreLeft) < 1.5 &&
 		lumaMeanAbsDiff(rightLuma, h.lastScoreRight) < 1.5 {
@@ -114,13 +116,9 @@ func (h *hudSampler) readScore(ctx context.Context, frame image.Image) (int, int
 		return h.lastScoreAtk, h.lastScoreDef, true
 	}
 
-	left, err := h.reader.Read(ctx, leftCrop)
-	if err != nil {
-		h.haveLastScore = false
-		return 0, 0, false
-	}
-	right, err := h.reader.Read(ctx, rightCrop)
-	if err != nil {
+	left, leftErr := h.reader.Read(ctx, leftCrop)
+	right, rightErr := h.reader.Read(ctx, rightCrop)
+	if leftErr != nil || rightErr != nil {
 		h.haveLastScore = false
 		return 0, 0, false
 	}

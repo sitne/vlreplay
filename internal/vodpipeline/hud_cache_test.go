@@ -39,6 +39,7 @@ func TestHUDScoreCacheSkipsStaticFramesAndRefreshesOnChange(t *testing.T) {
 	}
 	reader := &stubScoreOCR{text: "5"}
 	s := newHUDSampler(reader, layout, 0, nil)
+	s.cacheScore = true
 	staticFrame := makeHUDFrame(220)
 	for i := 0; i < 10; i++ {
 		a, d, ok := s.readScore(context.Background(), staticFrame)

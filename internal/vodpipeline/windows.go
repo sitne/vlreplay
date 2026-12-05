@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -216,6 +217,21 @@ func (s *streamingWindowSource) Frames(ctx context.Context, yield func(vodanalyz
 			break
 		}
 		s.cfg.progress.report(StageWindow, w.index, len(s.windows))
+		if s.provider.source == nil && s.cfg.extractFrames == nil {
+			if err := s.streamRealWindow(ctx, w, yield); err != nil {
+				if errors.Is(err, errGameEnd) {
+					s.cfg.progress.report(StageWindow, w.index+1, len(s.windows))
+					return errGameEnd
+				}
+				return err
+			}
+			s.windowCount++
+			s.cfg.progress.report(StageWindow, w.index+1, len(s.windows))
+			if s.sampler.gameEnded() {
+				break
+			}
+			continue
+		}
 		source, fps, release, err := s.provider.openWindow(ctx, w, len(s.windows))
 		if err != nil {
 			return err
@@ -249,5 +265,48 @@ func (s *streamingWindowSource) Frames(ctx context.Context, yield func(vodanalyz
 			break
 		}
 	}
+	return nil
+}
+
+func (s *streamingWindowSource) streamRealWindow(ctx context.Context, w frameWindow, yield func(vodanalyze.SourceFrame) error) error {
+	c := s.cfg
+	total := len(s.windows)
+	c.progress.report(StageExtract, w.index*100/total, 100)
+	offset := w.offsetMs(c.startSec)
+	if s.frameTotal == 0 {
+		s.effectiveFPS = c.fps
+		s.frameTotal = estimateFrameTotal(c.startSec, c.endSec, c.fps)
+	}
+	if s.minWindowFPS == 0 || c.fps < s.minWindowFPS {
+		s.minWindowFPS = c.fps
+	}
+	if c.fps > s.maxWindowFPS {
+		s.maxWindowFPS = c.fps
+	}
+	result, err := vod.StreamFrames(ctx, vod.ExtractOptions{
+		URL:        c.url,
+		StartSec:   w.startSec,
+		EndSec:     w.endSec,
+		FPS:        c.fps,
+		Tools:      s.provider.tools,
+		ToolStderr: c.toolStderr,
+		Warn:       func(message string) { c.warnings.add("%s", message) },
+		Progress: func(_ vod.Stage, fraction float64) {
+			percent := (w.index*100 + extractPercent(fraction)) / total
+			c.progress.report(StageExtract, percent, 100)
+		},
+	}, func(_ int, tMs int64, img image.Image) error {
+		return yield(vodanalyze.SourceFrame{TMs: tMs + offset, Image: img})
+	})
+	if result != nil {
+		c.warnings.addAll(result.Warnings)
+	}
+	if err != nil {
+		if errors.Is(err, errGameEnd) {
+			return errGameEnd
+		}
+		return fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
+	}
+	c.progress.report(StageExtract, (w.index+1)*100/total, 100)
 	return nil
 }

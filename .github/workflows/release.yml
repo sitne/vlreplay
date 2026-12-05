@@ -39,7 +39,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          unformatted=$(gofmt -l main.go cmd internal)
+          unformatted=$(gofmt -l main.go internal tools)
           if [ -n "$unformatted" ]; then
             echo "$unformatted"
             exit 1

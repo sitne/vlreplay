@@ -158,6 +158,7 @@
     "internal/viewer/viewport.go": 16,
     "internal/vod/encoder.go": 43,
     "internal/vod/extract.go": 92,
+    "internal/vod/pipe.go": 0,
     "internal/vod/probe.go": 27,
     "internal/vod/run.go": 26,
     "internal/vod/runner.go": 17,

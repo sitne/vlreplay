@@ -46,6 +46,8 @@ func (a *App) drawPresetPanel(c *ui.Context, p *replaySession) {
 	ui.Column(c).Width(drawPresetPopoverWidth).Gap(spaceS).Children(func() {
 		ui.Text(c, "色と線").FontSize(fontSizeBody).Bold().
 			TextColor(ui.Hex(colorText)).Role(ui.RoleHeading).Level(2)
+		a.drawLineStyleBuilder(c, p)
+		dividerLine(c)
 		a.drawPaletteSection(c, p)
 		dividerLine(c)
 		a.drawPresetSection(c, p)
@@ -334,5 +336,202 @@ func (a *App) drawPresetRow(c *ui.Context, p *replaySession, preset annotationPr
 			a.annotPresets.err = ""
 			c.Invalidate()
 		}
+	})
+}
+
+func (p *replaySession) activeLineStyle() (session.AnnotationStyle, float64) {
+	if p == nil {
+		return kindDefaultStyle(annotationKindArrow), 3
+	}
+	if p.selected.valid() {
+		for i := range p.annotations {
+			if p.annotations[i].ID == p.selected.id {
+				var st session.AnnotationStyle
+				if p.annotations[i].Style != nil {
+					st = *p.annotations[i].Style
+				} else {
+					st = kindDefaultStyle(p.annotations[i].Kind)
+				}
+				w := p.annotations[i].Width
+				if w <= 0 {
+					w = 3
+				}
+				return st, w
+			}
+		}
+	}
+	tool := p.tool
+	if tool != toolPen && tool != toolArrow {
+		tool = toolArrow
+	}
+	st, w := p.currentMarkStyle(tool)
+	if w <= 0 {
+		w = 3
+	}
+	return st, w
+}
+
+func (a *App) applyLineStyleEdit(p *replaySession, mutate func(*session.AnnotationStyle, *float64)) {
+	if p == nil {
+		return
+	}
+	st, w := p.activeLineStyle()
+	mutate(&st, &w)
+	if p.selected.valid() {
+		for i := range p.annotations {
+			if p.annotations[i].ID == p.selected.id {
+				p.pushUndo()
+				stCopy := st
+				p.annotations[i].Style = &stCopy
+				p.annotations[i].Width = w
+				p.commitDrawing()
+				return
+			}
+		}
+	}
+	stCopy := st
+	p.drawStyle = &stCopy
+	p.drawWidth = w
+	p.drawPreset = ""
+}
+
+func (a *App) drawLineStyleBuilder(c *ui.Context, p *replaySession) {
+	if p == nil {
+		return
+	}
+	st, w := p.activeLineStyle()
+	col := p.drawColor
+	if col == "" {
+		col = defaultDrawColor
+	}
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Box(c).FillWidth().Height(26).Radius(5).Background(ui.Hex(colorBGDeep)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			midY := r.Y + r.H/2
+			pts := [][2]float32{{r.X + 18, midY}, {r.X + r.W - 18, midY}}
+			paintMarkDIPs(pt, pts, ui.Hex(col), float32(w), st, ui.Color{})
+		})
+		a.drawLineStyleRow(c, p, "pop-", st, w)
+	})
+}
+
+func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string, st session.AnnotationStyle, w float64) {
+	capChoices := []struct{ id, lbl, tip string }{
+		{session.CapNone, "—", "なし"},
+		{session.CapArrow, "▸", "矢印"},
+		{session.CapDot, "●", "丸"},
+		{session.CapBar, "|", "棒"},
+	}
+	dashChoices := []struct{ id, lbl, tip string }{
+		{session.DashSolid, "━━", "実線"},
+		{session.DashDashed, "- -", "破線"},
+		{session.DashDotted, "···", "点線"},
+	}
+	widthChoices := []struct {
+		w   float64
+		lbl string
+	}{
+		{2, "細"},
+		{3, "中"},
+		{5, "太"},
+	}
+
+	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+		if p.tool == toolArrow || p.tool == toolPen {
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				for _, mode := range []struct {
+					tool tacticalTool
+					lbl  string
+				}{
+					{toolArrow, "直線"},
+					{toolPen, "フリー"},
+				} {
+					on := p.tool == mode.tool
+					btn := ui.Button(c.Key(keyPrefix+"mode-"+mode.lbl), mode.lbl).Height(22).Padding(0, 7)
+					if on {
+						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+					}
+					if btn.Clicked() {
+						curSt, curW := p.activeLineStyle()
+						p.setTool(mode.tool)
+						stCopy := curSt
+						p.drawStyle = &stCopy
+						p.drawWidth = curW
+						c.Invalidate()
+					}
+				}
+			})
+		}
+
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "始点").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+			for _, ch := range capChoices {
+				ch := ch
+				lbl := ch.lbl
+				if ch.id == session.CapArrow {
+					lbl = "◂"
+				}
+				on := st.StartCap == ch.id
+				btn := ui.Button(c.Key(keyPrefix+"sc-"+ch.id), lbl).Height(22).Padding(0, 6).Tooltip("始点: " + ch.tip)
+				if on {
+					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if btn.Clicked() {
+					a.applyLineStyleEdit(p, func(s *session.AnnotationStyle, _ *float64) { s.StartCap = ch.id })
+					c.Invalidate()
+				}
+			}
+		})
+
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "線").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+			for _, ch := range dashChoices {
+				ch := ch
+				on := st.Dash == ch.id || (st.Dash == "" && ch.id == session.DashSolid)
+				btn := ui.Button(c.Key(keyPrefix+"ds-"+ch.id), ch.lbl).Height(22).Padding(0, 6).Tooltip("線種: " + ch.tip)
+				if on {
+					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if btn.Clicked() {
+					a.applyLineStyleEdit(p, func(s *session.AnnotationStyle, _ *float64) { s.Dash = ch.id })
+					c.Invalidate()
+				}
+			}
+		})
+
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "終点").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+			for _, ch := range capChoices {
+				ch := ch
+				on := st.EndCap == ch.id
+				btn := ui.Button(c.Key(keyPrefix+"ec-"+ch.id), ch.lbl).Height(22).Padding(0, 6).Tooltip("終点: " + ch.tip)
+				if on {
+					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if btn.Clicked() {
+					a.applyLineStyleEdit(p, func(s *session.AnnotationStyle, _ *float64) { s.EndCap = ch.id })
+					c.Invalidate()
+				}
+			}
+		})
+
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			for _, wc := range widthChoices {
+				wc := wc
+				on := w == wc.w
+				btn := ui.Button(c.Key(keyPrefix+"w-"+wc.lbl), wc.lbl).Height(22).Padding(0, 6).Tooltip("太さ: " + wc.lbl)
+				if on {
+					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if btn.Clicked() {
+					a.applyLineStyleEdit(p, func(_ *session.AnnotationStyle, wp *float64) { *wp = wc.w })
+					c.Invalidate()
+				}
+			}
+		})
 	})
 }

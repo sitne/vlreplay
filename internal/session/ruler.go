@@ -136,3 +136,38 @@ func hasRulerMark(annotations []TacticalAnnotation) bool {
 	}
 	return false
 }
+
+func RulerPolylineLengthCm(pts [][2]float64) float64 {
+	if len(pts) < 2 {
+		return 0
+	}
+	total := 0.0
+	for i := 1; i < len(pts); i++ {
+		total += math.Hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1])
+	}
+	return total
+}
+
+func RulerLabelForPoints(pts [][2]float64, weaponID string) string {
+	if len(pts) <= 2 {
+		if len(pts) < 2 {
+			return ""
+		}
+		return RulerLabelForWeapon(pts[0], pts[1], weaponID)
+	}
+	meters := RulerPolylineLengthCm(pts) / 100
+	if math.IsNaN(meters) || math.IsInf(meters, 0) || meters < 0 {
+		meters = 0
+	}
+	if weaponID == "" || weaponID == "both" {
+		return fmt.Sprintf("%.1f m  (近接武器 %.1fs / ライフル %.1fs)",
+			meters, meters/RulerMeleeMPS, meters/RulerRifleMPS)
+	}
+	for _, w := range RulerWeapons {
+		if w.ID == weaponID && w.MPS > 0 {
+			return fmt.Sprintf("%.1f m  (%s %.1fs)", meters, w.Label, meters/w.MPS)
+		}
+	}
+	return fmt.Sprintf("%.1f m  (近接武器 %.1fs / ライフル %.1fs)",
+		meters, meters/RulerMeleeMPS, meters/RulerRifleMPS)
+}

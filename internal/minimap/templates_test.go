@@ -85,3 +85,46 @@ func TestNewClassicalDetectorValidatesConfig(t *testing.T) {
 		t.Fatal("negative max candidates accepted")
 	}
 }
+
+func TestLoadMapAndAgentsFromBundledAndLocalAssets(t *testing.T) {
+	bundledDir := t.TempDir()
+	localDir := t.TempDir()
+
+	mapsJSON := `{"data":[{"uuid":"92584fbe-486a-b1b2-9faa-39b0f486b498","displayName":"Sunset","mapUrl":"/Game/Maps/Juliett/Juliett"}]}`
+	if err := os.WriteFile(filepath.Join(bundledDir, "maps.json"), []byte(mapsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(bundledDir, "images", "maps", "92584fbe-486a-b1b2-9faa-39b0f486b498_display.png"), syntheticMapImage(64))
+
+	agentsJSON := `{"data":[` +
+		`{"uuid":"601dbbe7-43ce-be57-2a40-4abd24953621","displayName":"KAY/O","developerName":"Grenadier","isPlayableCharacter":true},` +
+		`{"uuid":"bb2a4828-46eb-8cd1-e765-15848cb04d63","displayName":"Neon","developerName":"Sprinter","isPlayableCharacter":true}` +
+		`]}`
+	if err := os.WriteFile(filepath.Join(localDir, "agents.json"), []byte(agentsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(localDir, "images", "agents", "601dbbe7-43ce-be57-2a40-4abd24953621_icon.png"), newSyntheticIcon(0))
+	writeTestPNG(t, filepath.Join(localDir, "images", "agents", "bb2a4828-46eb-8cd1-e765-15848cb04d63_killfeed.png"), newSyntheticIcon(1))
+
+	store := assets.NewStore(config.Paths{
+		BundledAssetsDir: bundledDir,
+		LocalAssetsDir:   localDir,
+	})
+
+	for _, slug := range []string{"Sunset", "sunset", "Juliett"} {
+		if _, err := LoadMapIcon(store, slug); err != nil {
+			t.Fatalf("LoadMapIcon(%q): %v", slug, err)
+		}
+	}
+
+	icons, missing, err := LoadAgentIconsAvailable(store, []string{"kayo", "neon", "missing"})
+	if err != nil {
+		t.Fatalf("LoadAgentIconsAvailable: %v", err)
+	}
+	if icons["kayo"] == nil || icons["neon"] == nil {
+		t.Fatalf("icons = %v, want kayo and neon loaded", icons)
+	}
+	if len(missing) != 1 || missing[0] != "missing" {
+		t.Fatalf("missing = %v, want [missing]", missing)
+	}
+}

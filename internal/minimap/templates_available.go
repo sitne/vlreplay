@@ -27,15 +27,11 @@ func LoadAgentIconsAvailable(store *assets.Store, slugs []string) (map[string]im
 	}
 	sort.Strings(unique)
 
+	meta, _ := store.GetMetadata()
 	out := make(map[string]image.Image, len(unique))
 	var missing []string
 	for _, slug := range unique {
-		keys := []string{
-			"v2t/agents/" + slug + ".webp",
-			"v2t/agents/" + slug + ".png",
-			"v2t/agents/" + slug + "_killfeed.webp",
-			"v2t/agents/" + slug + "_killfeed.png",
-		}
+		keys := agentAssetKeys(meta, slug)
 		img, err := decodeFirst(store, keys)
 		if err != nil {
 			missing = append(missing, slug)

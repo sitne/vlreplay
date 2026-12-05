@@ -162,6 +162,7 @@ func (h drawHit) valid() bool { return h.kind != drawHitNone }
 // DrawSnapshot in src/app/drawingState.ts.
 type drawSnapshot struct {
 	annotations []session.TacticalAnnotation
+	tokens      []tactical.BoardToken
 }
 
 // drawingState is an open replay's tactical drawing layer: the selected tool
@@ -430,7 +431,13 @@ func distToSegment(px, py, ax, ay, bx, by float64) float64 {
 
 // hasDrawings reports whether the round has any mark to undo or clear.
 func (p *replaySession) hasDrawings() bool {
-	return len(p.annotations) > 0
+	if len(p.annotations) > 0 {
+		return true
+	}
+	if step := p.currentStratStep(); step != nil && len(step.Tokens) > 0 {
+		return true
+	}
+	return false
 }
 
 // canUndo reports whether the in-memory history has a step to undo.
@@ -441,7 +448,11 @@ func (p *replaySession) canRedo() bool { return len(p.redo) > 0 }
 
 // snapshot is the current drawing state as an undo step.
 func (p *replaySession) snapshot() drawSnapshot {
-	return drawSnapshot{annotations: p.cloneAnnotations()}
+	snap := drawSnapshot{annotations: p.cloneAnnotations()}
+	if step := p.currentStratStep(); step != nil {
+		snap.tokens = tactical.CloneTokens(step.Tokens)
+	}
+	return snap
 }
 
 // cloneAnnotations is the drawing state's deep copy of its annotations.
@@ -468,6 +479,10 @@ func (p *replaySession) applySnapshot(snap drawSnapshot) {
 	p.cancelGesture()
 	p.clearSelection()
 	p.annotations = cloneAnnotations(snap.annotations)
+	if step := p.currentStratStep(); step != nil {
+		step.Tokens = tactical.CloneTokens(snap.tokens)
+		p.clearStratTokenSelection()
+	}
 	p.eraseHover = drawHit{}
 }
 
@@ -507,6 +522,10 @@ func (p *replaySession) clearDrawings() bool {
 	p.clearSelection()
 	p.pushUndo()
 	p.annotations = nil
+	if step := p.currentStratStep(); step != nil {
+		step.Tokens = []tactical.BoardToken{}
+		p.clearStratTokenSelection()
+	}
 	p.draft = nil
 	p.eraseHover = drawHit{}
 	p.commitDrawing()
@@ -787,6 +806,7 @@ func (p *replaySession) beginDraw(localX, localY float32) bool {
 		p.drawKind = toolRuler
 		p.drawStartWorld = world
 		draft := session.NewRulerMark(world, world)
+		draft.Label = session.RulerLabelForWeapon(world, world, p.rulerWeapon)
 		draft.ID = newAnnotationID()
 		p.draft = &draft
 		return true
@@ -850,7 +870,7 @@ func (p *replaySession) moveDraw(ev ui.InputEvent) bool {
 		// pointer, so the read-out on screen is the one that gets saved.
 		if p.draft != nil {
 			p.draft.Points = [][2]float64{p.drawStartWorld, world}
-			p.draft.Label = session.RulerLabel(p.drawStartWorld, world)
+			p.draft.Label = session.RulerLabelForWeapon(p.drawStartWorld, world, p.rulerWeapon)
 		}
 		return true
 	case toolArrow:

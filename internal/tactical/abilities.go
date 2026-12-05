@@ -83,8 +83,13 @@ func ResolveAbilitySpec(agentName, slot, abilityName string) AbilitySpec {
 		return AbilitySpec{Kind: TokenMolly, Shape: ShapeCircle, RadiusCm: 450, Color: "#38bdf8", ShortBadge: "帯"}
 	case containsAny(ab, "gravity well", "グラビティウェル", "nova pulse", "ノヴァパルス"):
 		return AbilitySpec{Kind: TokenMolly, Shape: ShapeCircle, RadiusCm: 475, Color: "#a855f7", ShortBadge: "帯"}
-	case containsAny(ab, "seize", "シーズ", "meddle", "メドル", "gravnet", "グラヴネット"):
+	case containsAny(ab, "seize", "シーズ", "meddle", "メドル", "gravnet", "グラヴネット",
+		"saturate", "サチュレート", "razorvine", "レーザーヴァイン", "special delivery", "スペシャルデリバリー"):
 		return AbilitySpec{Kind: TokenMolly, Shape: ShapeCircle, RadiusCm: 420, Color: "#c084fc", ShortBadge: "帯"}
+	case containsAny(ab, "armageddon", "アルマゲドン", "convergent paths", "コンバージェントパス"):
+		return AbilitySpec{Kind: TokenWall, Shape: ShapeWall, Color: "#f97316", ShortBadge: "波"}
+	case containsAny(ab, "steel garden", "スチールガーデン"):
+		return AbilitySpec{Kind: TokenMolly, Shape: ShapeCircle, RadiusCm: 1600, Color: "#a78bfa", ShortBadge: "帯"}
 	case containsAny(ab, "lockdown", "ロックダウン"):
 		return AbilitySpec{Kind: TokenMolly, Shape: ShapeCircle, RadiusCm: 1500, Color: "#facc15", ShortBadge: "帯"}
 	case containsAny(ab, "orbital strike", "オービタルストライク"):

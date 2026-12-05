@@ -8,10 +8,14 @@ package nativeui
 // via internal/tactical.BoardStore under <DataDir>/stratboards/.
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/library"
@@ -113,24 +117,25 @@ func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 		firstAgent = agents[0].UUID
 	}
 	p := &replaySession{
-		id:                 board.ID,
-		source:             library.SourceImported,
-		title:              board.Title,
-		mapName:            board.MapName,
-		mapAsset:           m,
-		bitmap:             a.loadMinimap(m),
-		canonicalRotation:  rot,
-		rotation:           rot,
-		zoom:               1,
-		zoomTarget:         1,
-		stratBoard:         board,
-		stratStepIdx:       0,
-		stratTeam:          defaultTeam,
-		stratSelectedAgent: firstAgent,
-		hoverSlot:          focusNone,
-		focusedSlot:        focusNone,
-		pendingFocus:       focusNone,
-		scrubHoverFrac:     -1,
+		id:                  board.ID,
+		source:              library.SourceImported,
+		title:               board.Title,
+		mapName:             board.MapName,
+		mapAsset:            m,
+		bitmap:              a.loadMinimap(m),
+		canonicalRotation:   rot,
+		rotation:            rot,
+		zoom:                1,
+		zoomTarget:          1,
+		stratBoard:          board,
+		stratStepIdx:        0,
+		stratStepDelConfirm: -1,
+		stratTeam:           defaultTeam,
+		stratSelectedAgent:  firstAgent,
+		hoverSlot:           focusNone,
+		focusedSlot:         focusNone,
+		pendingFocus:        focusNone,
+		scrubHoverFrac:      -1,
 	}
 	p.tool = a.settings.tool
 	p.drawColor = a.settings.drawColor
@@ -197,8 +202,8 @@ func (a *App) selectStratStep(p *replaySession, idx int) {
 	p.stratStepEditing = false
 	p.cancelGesture()
 	p.clearSelection()
-	p.selectedTokenID = ""
-	p.draggingTokenID = ""
+	p.clearStratTokenSelection()
+	p.stratStepDelConfirm = -1
 	p.stratPlacing = false
 	p.undo = nil
 	p.redo = nil
@@ -214,6 +219,10 @@ func (a *App) selectStratStep(p *replaySession, idx int) {
 // placement tool is armed. Single-point tokens commit immediately at the click
 // point; 2-point walls and directional cones start an interactive drag preview.
 func (p *replaySession) beginStratPlacement(localX, localY float32) bool {
+	return p.beginStratPlacementWithMods(localX, localY, false)
+}
+
+func (p *replaySession) beginStratPlacementWithMods(localX, localY float32, keepArmed bool) bool {
 	if p == nil || p.stratBoard == nil || p.stratArmed == nil {
 		return false
 	}
@@ -232,6 +241,7 @@ func (p *replaySession) beginStratPlacement(localX, localY float32) bool {
 	if step == nil {
 		return false
 	}
+	p.pushUndo()
 	tok := step.AddToken(tactical.BoardToken{
 		Kind:        sp.kind,
 		Shape:       sp.shape,
@@ -245,7 +255,10 @@ func (p *replaySession) beginStratPlacement(localX, localY float32) bool {
 		RadiusCm:    sp.radiusCm,
 		Color:       sp.color,
 	})
-	p.selectedTokenID = tok.ID
+	p.selectSingleStratToken(tok.ID)
+	if sp.kind == tactical.TokenAgent && !keepArmed {
+		p.stratArmed = nil
+	}
 	p.pendingSave = true
 	return true
 }
@@ -283,6 +296,7 @@ func (p *replaySession) endStratPlacement(canceled bool) bool {
 		ex = sx + 1200
 		ey = sy
 	}
+	p.pushUndo()
 	tok := step.AddToken(tactical.BoardToken{
 		Kind:        sp.kind,
 		Shape:       sp.shape,
@@ -298,7 +312,7 @@ func (p *replaySession) endStratPlacement(canceled bool) bool {
 		RadiusCm:    sp.radiusCm,
 		Color:       sp.color,
 	})
-	p.selectedTokenID = tok.ID
+	p.selectSingleStratToken(tok.ID)
 	p.pendingSave = true
 	return true
 }
@@ -319,16 +333,178 @@ func (p *replaySession) hitTestStratTokenAt(localX, localY float32) int {
 	}, absX, absY, tactical.DefaultTokenHitDIP)
 }
 
-func (p *replaySession) deleteSelectedStratToken() bool {
-	if p == nil || p.selectedTokenID == "" {
-		return false
-	}
-	step := p.currentStratStep()
-	if step == nil || !step.DeleteToken(p.selectedTokenID) {
-		return false
-	}
+func (p *replaySession) clearStratTokenSelection() {
 	p.selectedTokenID = ""
+	p.selectedTokenIDs = nil
 	p.draggingTokenID = ""
+	p.draggingTokenHandle = 0
+}
+
+func (p *replaySession) selectSingleStratToken(id string) {
+	p.selectedTokenID = id
+	if id == "" {
+		p.selectedTokenIDs = nil
+		return
+	}
+	p.selectedTokenIDs = map[string]bool{id: true}
+}
+
+func (p *replaySession) toggleStratTokenSelection(id string) {
+	if id == "" {
+		return
+	}
+	if p.selectedTokenIDs == nil {
+		p.selectedTokenIDs = map[string]bool{}
+	}
+	if p.selectedTokenIDs[id] {
+		delete(p.selectedTokenIDs, id)
+		if p.selectedTokenID == id {
+			p.selectedTokenID = ""
+			for k := range p.selectedTokenIDs {
+				p.selectedTokenID = k
+				break
+			}
+		}
+		return
+	}
+	p.selectedTokenIDs[id] = true
+	p.selectedTokenID = id
+}
+
+func (p *replaySession) deselectStratToken(id string) {
+	if p.selectedTokenIDs != nil {
+		delete(p.selectedTokenIDs, id)
+	}
+	if p.selectedTokenID == id {
+		p.selectedTokenID = ""
+		for k := range p.selectedTokenIDs {
+			p.selectedTokenID = k
+			break
+		}
+	}
+}
+
+func (p *replaySession) isStratTokenSelected(id string) bool {
+	if id == "" {
+		return false
+	}
+	if p.selectedTokenID == id {
+		return true
+	}
+	return p.selectedTokenIDs != nil && p.selectedTokenIDs[id]
+}
+
+func (p *replaySession) hasSelectedStratTokens() bool {
+	return p.selectedTokenID != "" || len(p.selectedTokenIDs) > 0
+}
+
+func (p *replaySession) selectedStratTokenIDs() []string {
+	step := p.currentStratStep()
+	if step == nil {
+		return nil
+	}
+	var out []string
+	for _, tok := range step.Tokens {
+		if p.isStratTokenSelected(tok.ID) {
+			out = append(out, tok.ID)
+		}
+	}
+	return out
+}
+
+func (p *replaySession) selectAllStratTokens() bool {
+	step := p.currentStratStep()
+	if step == nil || len(step.Tokens) == 0 {
+		return false
+	}
+	p.selectedTokenIDs = make(map[string]bool, len(step.Tokens))
+	for _, tok := range step.Tokens {
+		p.selectedTokenIDs[tok.ID] = true
+	}
+	p.selectedTokenID = step.Tokens[len(step.Tokens)-1].ID
+	return true
+}
+
+func (p *replaySession) hitTestStratTokenHandleAt(localX, localY float32) (int, int) {
+	step := p.currentStratStep()
+	if step == nil || p.mapAsset == nil || p.selectedTokenID == "" {
+		return -1, 0
+	}
+	vp := p.viewport()
+	if vp.size <= 0 {
+		return -1, 0
+	}
+	absX := float64(p.mapBounds.X + localX)
+	absY := float64(p.mapBounds.Y + localY)
+	return tactical.HitTestTokenHandle(step.Tokens, p.selectedTokenID, func(wx, wy float64) (float64, float64) {
+		return vp.worldToCanvas(p.mapAsset, p.rotation, wx, wy)
+	}, absX, absY, 12)
+}
+
+func (p *replaySession) selectStratTokensInMarquee() {
+	step := p.currentStratStep()
+	if step == nil || p.mapAsset == nil {
+		return
+	}
+	vp := p.viewport()
+	if vp.size <= 0 {
+		return
+	}
+	x1 := float64(p.mapBounds.X + p.marqueeStartX)
+	y1 := float64(p.mapBounds.Y + p.marqueeStartY)
+	x2 := float64(p.mapBounds.X + p.marqueeEndX)
+	y2 := float64(p.mapBounds.Y + p.marqueeEndY)
+	ids := tactical.HitTestTokensInRect(step.Tokens, func(wx, wy float64) (float64, float64) {
+		return vp.worldToCanvas(p.mapAsset, p.rotation, wx, wy)
+	}, x1, y1, x2, y2)
+	p.clearStratTokenSelection()
+	if len(ids) == 0 {
+		return
+	}
+	p.selectedTokenIDs = make(map[string]bool, len(ids))
+	for _, id := range ids {
+		p.selectedTokenIDs[id] = true
+	}
+	p.selectedTokenID = ids[len(ids)-1]
+}
+
+func (p *replaySession) duplicateSelectedStratTokens() bool {
+	step := p.currentStratStep()
+	ids := p.selectedStratTokenIDs()
+	if step == nil || len(ids) == 0 {
+		return false
+	}
+	p.pushUndo()
+	added := step.DuplicateTokens(ids, 300)
+	if len(added) == 0 {
+		return false
+	}
+	p.selectedTokenIDs = make(map[string]bool, len(added))
+	for _, id := range added {
+		p.selectedTokenIDs[id] = true
+	}
+	p.selectedTokenID = added[len(added)-1]
+	p.pendingSave = true
+	return true
+}
+
+func (p *replaySession) deleteSelectedStratToken() bool {
+	ids := p.selectedStratTokenIDs()
+	step := p.currentStratStep()
+	if p == nil || step == nil || len(ids) == 0 {
+		return false
+	}
+	p.pushUndo()
+	deleted := false
+	for _, id := range ids {
+		if step.DeleteToken(id) {
+			deleted = true
+		}
+	}
+	if !deleted {
+		return false
+	}
+	p.clearStratTokenSelection()
 	p.pendingSave = true
 	return true
 }
@@ -341,19 +517,39 @@ func (a *App) drawStratTokens(p *replaySession, pt *ui.Painter, vp mapViewport) 
 	if step == nil || p.mapAsset == nil {
 		return
 	}
-	// Draw area utilities (circles, walls, cones) first so agent portraits
-	// always remain crisp and readable on top.
-	for _, tok := range step.Tokens {
-		if tok.Kind == tactical.TokenAgent || tok.Kind == tactical.TokenSpike {
-			continue
+	if p.stratShowGhost && p.stratStepIdx > 0 && p.stratStepIdx < len(p.stratBoard.Steps) {
+		prevStep := p.stratBoard.Steps[p.stratStepIdx-1]
+		for _, prevTok := range prevStep.Tokens {
+			if prevTok.Kind != tactical.TokenAgent {
+				continue
+			}
+			a.drawOneStratToken(p, pt, vp, prevTok, false, true)
+			for _, curTok := range step.Tokens {
+				if curTok.Kind == tactical.TokenAgent && curTok.Team == prevTok.Team &&
+					((prevTok.AgentID != "" && curTok.AgentID == prevTok.AgentID) ||
+						(prevTok.AgentID == "" && curTok.Label == prevTok.Label)) {
+					x1, y1 := vp.worldToCanvas(p.mapAsset, p.rotation, prevTok.X, prevTok.Y)
+					x2, y2 := vp.worldToCanvas(p.mapAsset, p.rotation, curTok.X, curTok.Y)
+					if math.Hypot(x2-x1, y2-y1) > 10 {
+						col := ui.Hex(curTok.Color).Alpha(0.55)
+						pt.Line(float32(x1), float32(y1), float32(x2), float32(y2), 2.0, col)
+					}
+					break
+				}
+			}
 		}
-		a.drawOneStratToken(p, pt, vp, tok, tok.ID == p.selectedTokenID, false)
 	}
 	for _, tok := range step.Tokens {
-		if tok.Kind != tactical.TokenAgent && tok.Kind != tactical.TokenSpike {
-			continue
-		}
-		a.drawOneStratToken(p, pt, vp, tok, tok.ID == p.selectedTokenID, false)
+		a.drawOneStratToken(p, pt, vp, tok, p.isStratTokenSelected(tok.ID), false)
+	}
+	if p.marqueeActive {
+		x1 := p.mapBounds.X + min(p.marqueeStartX, p.marqueeEndX)
+		y1 := p.mapBounds.Y + min(p.marqueeStartY, p.marqueeEndY)
+		w := float32(math.Abs(float64(p.marqueeEndX - p.marqueeStartX)))
+		h := float32(math.Abs(float64(p.marqueeEndY - p.marqueeStartY)))
+		rect := ui.Rect{X: x1, Y: y1, W: w, H: h}
+		pt.Fill(rect, ui.Hex(colorSelection).Alpha(0.14), 2)
+		pt.Stroke(rect, ui.Hex(colorSelection).Alpha(0.85), 2, 1.4)
 	}
 
 	// Live 2-point placement ghost while dragging a wall or cone.
@@ -399,8 +595,15 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 		pt.Line(x, y, x2, y2, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alphaScale))
 		pt.Line(x, y, x2, y2, 2.6, col.Alpha(0.95*alphaScale))
 		// Endpoint caps.
-		fillCircle(pt, x, y, 4, col.Alpha(alphaScale))
-		fillCircle(pt, x2, y2, 4, col.Alpha(alphaScale))
+		if selected && !ghost {
+			fillCircle(pt, x, y, 6, ui.Hex(colorSelection))
+			strokeCircle(pt, x, y, 6, 1.5, ui.Hex(colorBGDeep))
+			fillCircle(pt, x2, y2, 6, ui.Hex(colorSelection))
+			strokeCircle(pt, x2, y2, 6, 1.5, ui.Hex(colorBGDeep))
+		} else {
+			fillCircle(pt, x, y, 4, col.Alpha(alphaScale))
+			fillCircle(pt, x2, y2, 4, col.Alpha(alphaScale))
+		}
 		// Midpoint ability icon badge.
 		mx, my := (x+x2)/2, (y+y2)/2
 		a.drawStratAbilityBadge(pt, mx, my, 11, tok, col, selected, alphaScale)
@@ -408,44 +611,51 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 	case tok.Shape == tactical.ShapeCone || tok.Kind == tactical.TokenCone:
 		ex, ey := vp.worldToCanvas(p.mapAsset, p.rotation, tok.EndX, tok.EndY)
 		x2, y2 := float32(ex), float32(ey)
-		dx, dy := float64(x2-x), float64(y2-y)
-		dist := math.Hypot(dx, dy)
-		if dist < 16 {
-			dist = 42
-			dx, dy = dist, 0
-			x2, y2 = x+float32(dist), y
+		if tok.RangeVisible() {
+			dx, dy := float64(x2-x), float64(y2-y)
+			dist := math.Hypot(dx, dy)
+			if dist < 16 {
+				dist = 42
+				dx, dy = dist, 0
+				x2, y2 = x+float32(dist), y
+			}
+			ang := math.Atan2(dy, dx)
+			spread := 0.36
+			lx := x + float32(math.Cos(ang-spread)*dist)
+			ly := y + float32(math.Sin(ang-spread)*dist)
+			rx := x + float32(math.Cos(ang+spread)*dist)
+			ry := y + float32(math.Sin(ang+spread)*dist)
+			cone := (&ui.Path{}).MoveTo(x, y).LineTo(lx, ly).LineTo(x2, y2).LineTo(rx, ry).Close()
+			pt.FillPath(cone, col.Alpha(0.22*alphaScale))
+			if selected {
+				pt.StrokePath(cone, 2.5, ui.Hex(colorSelection))
+			} else {
+				pt.StrokePath(cone, 1.4, col.Alpha(0.85*alphaScale))
+			}
+			pt.Line(x, y, x2, y2, 1.6, col.Alpha(0.9*alphaScale))
+			if selected && !ghost {
+				fillCircle(pt, x2, y2, 6, ui.Hex(colorSelection))
+				strokeCircle(pt, x2, y2, 6, 1.5, ui.Hex(colorBGDeep))
+			}
 		}
-		ang := math.Atan2(dy, dx)
-		spread := 0.36 // ~41° total tactical cone
-		lx := x + float32(math.Cos(ang-spread)*dist)
-		ly := y + float32(math.Sin(ang-spread)*dist)
-		rx := x + float32(math.Cos(ang+spread)*dist)
-		ry := y + float32(math.Sin(ang+spread)*dist)
-		cone := (&ui.Path{}).MoveTo(x, y).LineTo(lx, ly).LineTo(x2, y2).LineTo(rx, ry).Close()
-		pt.FillPath(cone, col.Alpha(0.22*alphaScale))
-		if selected {
-			pt.StrokePath(cone, 2.5, ui.Hex(colorSelection))
-		} else {
-			pt.StrokePath(cone, 1.4, col.Alpha(0.85*alphaScale))
-		}
-		// Center direction vector.
-		pt.Line(x, y, x2, y2, 1.6, col.Alpha(0.9*alphaScale))
 		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
 
 	case tok.Shape == tactical.ShapeCircle || tok.Kind == tactical.TokenSmoke || tok.Kind == tactical.TokenMolly:
-		rPx := float32(cmToUvRadius(tok.RadiusCm, p.mapAsset) * vp.size)
-		if rPx < 14 {
-			rPx = 14
-		}
-		fillAlpha := float32(0.26)
-		if tok.Kind == tactical.TokenAbility {
-			fillAlpha = 0.14 // recon / alarmbot scan ring stays airy
-		}
-		fillCircle(pt, x, y, rPx, col.Alpha(fillAlpha*alphaScale))
-		if selected {
-			strokeCircle(pt, x, y, rPx, 3.0, ui.Hex(colorSelection))
-		} else {
-			strokeCircle(pt, x, y, rPx, 1.8, col.Alpha(0.9*alphaScale))
+		if tok.RangeVisible() {
+			rPx := float32(cmToUvRadius(tok.RadiusCm, p.mapAsset) * vp.size)
+			if rPx < 14 {
+				rPx = 14
+			}
+			fillAlpha := float32(0.26)
+			if tok.Kind == tactical.TokenAbility {
+				fillAlpha = 0.14
+			}
+			fillCircle(pt, x, y, rPx, col.Alpha(fillAlpha*alphaScale))
+			if selected {
+				strokeCircle(pt, x, y, rPx, 3.0, ui.Hex(colorSelection))
+			} else {
+				strokeCircle(pt, x, y, rPx, 1.8, col.Alpha(0.9*alphaScale))
+			}
 		}
 		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
 
@@ -550,6 +760,137 @@ func (a *App) stratBoardControls(c *ui.Context, p *replaySession) {
 			})
 		}
 
+		if p.tool == toolRuler {
+			ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).
+				Padding(3, 8).Radius(4).Background(ui.Hex(colorBGCard)).Children(func() {
+				ui.Text(c, "ローテート速度").FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorTextMuted))
+				curW := p.rulerWeapon
+				if curW == "" {
+					curW = "both"
+				}
+				for _, w := range session.RulerWeapons {
+					w := w
+					active := curW == w.ID
+					btn := ui.Button(c.Key("ruler-w-"+w.ID), w.Label).Height(22).Padding(0, 7)
+					if active {
+						btn.Background(ui.Hex(colorSelection).Alpha(0.22)).
+							Border(1, ui.Hex(colorSelection)).
+							TextColor(ui.Hex(colorSelection))
+					}
+					if btn.Clicked() {
+						p.rulerWeapon = w.ID
+						c.Invalidate()
+					}
+				}
+			})
+		}
+
+		if selIDs := p.selectedStratTokenIDs(); len(selIDs) > 0 {
+			step := p.currentStratStep()
+			primary := step.FindToken(p.selectedTokenID)
+			ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).
+				Padding(3, 8).Radius(4).Background(ui.Hex(colorBGCard)).
+				Border(1, ui.Hex(colorSelection).Alpha(0.45)).Children(func() {
+				if len(selIDs) == 1 && primary != nil {
+					name := primary.AbilityName
+					if name == "" {
+						name = primary.Label
+					}
+					ui.Text(c, name).FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorText))
+				} else {
+					ui.Textf(c, "%d 件選択中", len(selIDs)).FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorSelection))
+				}
+				if primary != nil && (primary.Shape == tactical.ShapeCircle || primary.Shape == tactical.ShapeCone ||
+					primary.Kind == tactical.TokenSmoke || primary.Kind == tactical.TokenMolly || primary.Kind == tactical.TokenCone) {
+					vis := primary.RangeVisible()
+					rLbl := "範囲: OFF"
+					if vis {
+						rLbl = "範囲: ON"
+					}
+					btn := ui.Button(c.Key("tok-range"), rLbl).Height(22).Padding(0, 7).
+						Tooltip("スキル範囲円の表示 / アイコンのみ表示を切替")
+					if vis {
+						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+					}
+					if btn.Clicked() {
+						p.pushUndo()
+						for _, id := range selIDs {
+							step.SetTokenShowRange(id, !vis)
+						}
+						a.saveStratBoard(p)
+						c.Invalidate()
+					}
+				}
+				if primary != nil && primary.Kind == tactical.TokenAgent {
+					curTeam := "ATK"
+					nextTeam := "defender"
+					if primary.Team == "defender" {
+						curTeam = "DEF"
+						nextTeam = "attacker"
+					}
+					if ui.Button(c.Key("tok-team"), curTeam+"切替").Height(22).Padding(0, 7).Clicked() {
+						p.pushUndo()
+						for _, id := range selIDs {
+							step.SetTokenTeam(id, nextTeam)
+						}
+						a.saveStratBoard(p)
+						c.Invalidate()
+					}
+				}
+				if len(selIDs) == 1 && primary != nil {
+					for _, zop := range []struct {
+						k, lbl, tip string
+						fn          func(string) bool
+					}{
+						{"z-top", "最前面", "最前面へ移動", step.BringTokenToFront},
+						{"z-up", "▲", "1つ前面へ", step.MoveTokenForward},
+						{"z-dn", "▼", "1つ背面へ", step.MoveTokenBackward},
+						{"z-bot", "最背面", "最背面へ移動", step.SendTokenToBack},
+					} {
+						if ui.Button(c.Key(zop.k), zop.lbl).Height(22).Padding(0, 6).Tooltip(zop.tip).Clicked() {
+							snap := p.snapshot()
+							if zop.fn(primary.ID) {
+								p.pushUndoWith(snap)
+								a.saveStratBoard(p)
+								c.Invalidate()
+							}
+						}
+					}
+				}
+				for _, hex := range []string{"#ff5b6e", "#5cc8ff", "#22c55e", "#f97316", "#a78bfa", "#facc15"} {
+					hex := hex
+					sw := ui.Button(c.Key("tok-col-"+hex), "").Width(18).Height(18).Padding(0, 0).Tooltip("色を変更: " + hex)
+					sw.Draw(func(pt *ui.Painter, r ui.Rect) {
+						pt.Fill(r, ui.Hex(hex), 4)
+						if primary != nil && strings.EqualFold(primary.Color, hex) {
+							pt.Stroke(r, ui.Hex(colorText), 4, 1.8)
+						}
+					})
+					if sw.Clicked() {
+						p.pushUndo()
+						for _, id := range selIDs {
+							step.SetTokenColor(id, hex)
+						}
+						a.saveStratBoard(p)
+						c.Invalidate()
+					}
+				}
+				ui.Spacer(c)
+				if ui.Button(c.Key("tok-dup"), "複製").Height(22).Padding(0, 7).Tooltip("選択駒を複製 (Ctrl+D)").Clicked() {
+					if p.duplicateSelectedStratTokens() {
+						a.saveStratBoard(p)
+						c.Invalidate()
+					}
+				}
+				if ui.Button(c.Key("tok-del"), "駒削除").Height(22).Padding(0, 7).Label("選択駒を削除").Tooltip("選択中の駒を削除 (Delete)").Clicked() {
+					p.deleteSelectedStratToken()
+					a.saveStratBoard(p)
+					c.Invalidate()
+				}
+			})
+		}
+
 		// Single compact step & notes row.
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).
 			Role(ui.RoleToolbar).Label("戦術ステップ").Children(func() {
@@ -614,21 +955,66 @@ func (a *App) stratBoardControls(c *ui.Context, p *replaySession) {
 				c.Invalidate()
 			}
 			if len(b.Steps) > 1 {
-				if ui.Button(c.Key("strat-step-del"), "削除").
+				if p.stratStepIdx > 0 {
+					if ui.Button(c.Key("strat-step-left"), "←").Height(28).Padding(0, 6).Tooltip("ステップを左へ移動").Clicked() {
+						p.syncStratAnnotations()
+						if b.MoveStep(p.stratStepIdx, p.stratStepIdx-1) {
+							p.stratStepIdx--
+							p.stratStepDelConfirm = -1
+							a.saveStratBoard(p)
+							c.Invalidate()
+						}
+					}
+				}
+				if p.stratStepIdx < len(b.Steps)-1 {
+					if ui.Button(c.Key("strat-step-right"), "→").Height(28).Padding(0, 6).Tooltip("ステップを右へ移動").Clicked() {
+						p.syncStratAnnotations()
+						if b.MoveStep(p.stratStepIdx, p.stratStepIdx+1) {
+							p.stratStepIdx++
+							p.stratStepDelConfirm = -1
+							a.saveStratBoard(p)
+							c.Invalidate()
+						}
+					}
+				}
+				ghostBtn := ui.Button(c.Key("strat-ghost"), "前影").Height(28).Padding(0, 7).
+					Tooltip("前ステップのエージェント位置と移動線を重ね表示")
+				if p.stratShowGhost {
+					ghostBtn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if ghostBtn.Clicked() {
+					p.stratShowGhost = !p.stratShowGhost
+					c.Invalidate()
+				}
+				if p.stratStepDelConfirm == p.stratStepIdx {
+					if ui.Button(c.Key("strat-step-del-ok"), "本当に削除").
+						Height(28).Padding(0, 8).
+						Background(ui.Hex(colorDanger).Alpha(0.22)).
+						Border(1, ui.Hex(colorDanger)).TextColor(ui.Hex(colorDanger)).Clicked() {
+						if b.DeleteStep(p.stratStepIdx) {
+							if p.stratStepIdx >= len(b.Steps) {
+								p.stratStepIdx = len(b.Steps) - 1
+							}
+							p.stratStepEditing = false
+							p.stratStepDelConfirm = -1
+							p.annotations = cloneAnnotations(b.Steps[p.stratStepIdx].Annotations)
+							p.sess.Drawings[p.shareRoundKey()] = session.RoundDrawing{Annotations: cloneAnnotations(p.annotations)}
+							p.clearStratTokenSelection()
+							a.saveStratBoard(p)
+							c.Invalidate()
+						}
+					}
+					if ui.Button(c.Key("strat-step-del-cancel"), "取消").Height(28).Padding(0, 6).Clicked() {
+						p.stratStepDelConfirm = -1
+						c.Invalidate()
+					}
+				} else if ui.Button(c.Key("strat-step-del"), "削除").
 					Height(28).Padding(0, 8).
 					Label("ステップ削除").
 					Tooltip("表示中のステップを削除").Clicked() {
-					if b.DeleteStep(p.stratStepIdx) {
-						if p.stratStepIdx >= len(b.Steps) {
-							p.stratStepIdx = len(b.Steps) - 1
-						}
-						p.stratStepEditing = false
-						p.annotations = cloneAnnotations(b.Steps[p.stratStepIdx].Annotations)
-						p.sess.Drawings[p.shareRoundKey()] = session.RoundDrawing{Annotations: cloneAnnotations(p.annotations)}
-						p.selectedTokenID = ""
-						a.saveStratBoard(p)
-						c.Invalidate()
-					}
+					p.stratStepDelConfirm = p.stratStepIdx
+					c.Invalidate()
 				}
 			}
 
@@ -639,17 +1025,6 @@ func (a *App) stratBoardControls(c *ui.Context, p *replaySession) {
 					Grow(1).Label("ステップメモ").Placeholder("このステップのメモ…")
 				if step.Notes != prevNotes || noteInput.Submitted() {
 					p.pendingSave = true
-				}
-			}
-
-			if p.selectedTokenID != "" {
-				if ui.Button(c.Key("tok-del"), "駒削除").
-					Height(28).Padding(0, 8).
-					Label("選択駒を削除").
-					Tooltip("選択中の駒を削除 (Delete)").Clicked() {
-					p.deleteSelectedStratToken()
-					a.saveStratBoard(p)
-					c.Invalidate()
 				}
 			}
 		})
@@ -743,8 +1118,15 @@ func (a *App) stratBoardModal(c *ui.Context) {
 			})
 
 			// Saved boards list.
-			ui.Textf(c, "保存済みの戦術ボード (%d)", len(a.stratPicker.boards)).
-				FontSize(fontSizeBody).Bold().TextColor(ui.Hex(colorText))
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Textf(c, "保存済みの戦術ボード (%d)", len(a.stratPicker.boards)).
+					FontSize(fontSizeBody).Bold().TextColor(ui.Hex(colorText))
+				ui.Spacer(c)
+				if ui.Button(c.Key("strat-json-import"), "JSON読込").MinHeight(hitSize).Padding(4, 10).Clicked() {
+					a.importStratBoardJSON()
+					c.Invalidate()
+				}
+			})
 			if len(a.stratPicker.boards) == 0 {
 				ui.Text(c, "保存済みの戦術ボードはまだありません。").
 					FontSize(fontSizeMeta).TextColor(ui.Hex(colorTextMuted))
@@ -779,13 +1161,27 @@ func (a *App) stratBoardModal(c *ui.Context) {
 								}
 								c.Invalidate()
 							}
-							if ui.Button(c.Key("strat-del-"+sb.ID), "削除").
-								MinHeight(hitSize).Label("戦術ボードを削除: " + sb.Title).Clicked() {
-								if err := a.stratBoardStore().Delete(sb.ID); err != nil {
-									a.stratPicker.err = err.Error()
-								} else {
-									a.refreshStratBoards()
+							if a.stratPicker.deleteID == sb.ID {
+								if ui.Button(c.Key("strat-del-ok-"+sb.ID), "本当に削除").
+									MinHeight(hitSize).
+									Background(ui.Hex(colorDanger).Alpha(0.22)).
+									Border(1, ui.Hex(colorDanger)).TextColor(ui.Hex(colorDanger)).Clicked() {
+									if err := a.stratBoardStore().Delete(sb.ID); err != nil {
+										a.stratPicker.err = err.Error()
+									} else {
+										a.stratPicker.deleteID = ""
+										a.refreshStratBoards()
+									}
+									c.Invalidate()
 								}
+								if ui.Button(c.Key("strat-del-cancel-"+sb.ID), "取消").
+									MinHeight(hitSize).Clicked() {
+									a.stratPicker.deleteID = ""
+									c.Invalidate()
+								}
+							} else if ui.Button(c.Key("strat-del-"+sb.ID), "削除").
+								MinHeight(hitSize).Label("戦術ボードを削除: " + sb.Title).Clicked() {
+								a.stratPicker.deleteID = sb.ID
 								c.Invalidate()
 							}
 						})
@@ -794,4 +1190,75 @@ func (a *App) stratBoardModal(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func (a *App) exportStratBoardJSON(p *replaySession) {
+	if p == nil || p.stratBoard == nil {
+		return
+	}
+	p.syncStratAnnotations()
+	raw, err := json.MarshalIndent(p.stratBoard, "", "  ")
+	if err != nil {
+		a.notifyError("JSON 書き出しに失敗しました", err.Error())
+		return
+	}
+	name := sanitizeFilenamePart(p.stratBoard.Title)
+	if name == "" {
+		name = "stratboard"
+	}
+	var outPath string
+	if a.interactive && a.saveDialog != nil {
+		dest, derr := a.saveDialog(mygo.SaveDialogOptions{
+			Parent:      a.win,
+			Title:       "戦術ボードを JSON 保存",
+			DefaultPath: filepath.Join(a.paths.DataDir, "exports", name+".json"),
+			Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+		})
+		if derr != nil || strings.TrimSpace(dest) == "" {
+			return
+		}
+		outPath = dest
+	} else {
+		exportsDir := filepath.Join(a.paths.DataDir, "exports")
+		_ = os.MkdirAll(exportsDir, 0o755)
+		outPath = filepath.Join(exportsDir, name+".json")
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		a.notifyError("JSON 保存に失敗しました", err.Error())
+		return
+	}
+	a.notifyInfo("戦術ボードを JSON 保存しました", outPath)
+}
+
+func (a *App) importStratBoardJSON() {
+	if a.openFileDialog == nil {
+		return
+	}
+	paths, oerr := a.openFileDialog(mygo.OpenDialogOptions{
+		Parent:  a.win,
+		Title:   "戦術ボード JSON を開く",
+		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if oerr != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+		return
+	}
+	path := paths[0]
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		a.stratPicker.err = "JSON を読み込めませんでした: " + err.Error()
+		return
+	}
+	var board tactical.StratBoard
+	if err := json.Unmarshal(raw, &board); err != nil {
+		a.stratPicker.err = "戦術ボード JSON の形式が不正です: " + err.Error()
+		return
+	}
+	board.ID = tactical.NewBoardID("board")
+	tactical.NormalizeBoard(&board)
+	if err := a.stratBoardStore().Save(&board); err != nil {
+		a.stratPicker.err = err.Error()
+		return
+	}
+	a.refreshStratBoards()
+	a.OpenStratBoard(&board)
 }

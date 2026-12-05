@@ -608,6 +608,11 @@ func (a *App) stratBoardTopBar(c *ui.Context, p *replaySession, ladder labelLadd
 				a.openStratPicker(c)
 			}
 			a.shareControl(c, p)
+			if topBarTextPill(c, "strat-export-json", "JSON保存",
+				"現在の戦術ボードを JSON として書き出し", false).Clicked() {
+				a.exportStratBoardJSON(p)
+				c.Invalidate()
+			}
 			if topBarTextPill(c, "strat-export-png", "PNG保存",
 				"現在の戦術ボードを PNG 画像として保存", false).Clicked() {
 				a.exportStratBoardPNG(p)

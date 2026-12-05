@@ -194,9 +194,8 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 			c.Invalidate()
 			return
 		}
-		if p.selectedTokenID != "" {
-			p.selectedTokenID = ""
-			p.draggingTokenID = ""
+		if p.hasSelectedStratTokens() {
+			p.clearStratTokenSelection()
 			c.Invalidate()
 			return
 		}
@@ -276,6 +275,17 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		if c.Shortcut(0, ui.KeyBracketRight) && !c.ShortcutRepeated() {
 			a.selectStratStep(p, p.stratStepIdx+1)
 			c.Invalidate()
+		}
+		if c.Shortcut(ui.Ctrl, ui.KeyD) && !c.ShortcutRepeated() {
+			if p.duplicateSelectedStratTokens() {
+				a.saveStratBoard(p)
+				c.Invalidate()
+			}
+		}
+		if c.Shortcut(ui.Ctrl, ui.KeyA) && !c.ShortcutRepeated() {
+			if p.selectAllStratTokens() {
+				c.Invalidate()
+			}
 		}
 	} else {
 		return

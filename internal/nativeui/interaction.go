@@ -87,10 +87,9 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 			if idx := p.hitTestStratTokenAt(ev.X, ev.Y); idx >= 0 {
 				step := p.currentStratStep()
 				id := step.Tokens[idx].ID
+				p.pushUndo()
 				step.DeleteToken(id)
-				if p.selectedTokenID == id {
-					p.selectedTokenID = ""
-				}
+				p.deselectStratToken(id)
 				p.pendingSave = true
 				return true
 			}
@@ -99,18 +98,52 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 			return p.beginDraw(ev.X, ev.Y)
 		}
 		if p.stratBoard != nil && p.stratArmed != nil {
-			return p.beginStratPlacement(ev.X, ev.Y)
+			return p.beginStratPlacementWithMods(ev.X, ev.Y, ev.Mods&ui.Shift != 0)
 		}
 		if p.stratBoard != nil {
+			if idx, handle := p.hitTestStratTokenHandleAt(ev.X, ev.Y); idx >= 0 {
+				step := p.currentStratStep()
+				world, ok := p.canvasToWorldAt(ev.X, ev.Y)
+				if ok {
+					p.draggingTokenID = step.Tokens[idx].ID
+					p.draggingTokenHandle = handle
+					p.tokenDragLastWorld = world
+					p.tokenDragUndoSnap = p.snapshot()
+					p.tokenDragUndoValid = true
+					p.tokenDragMoved = false
+					p.clearSelection()
+					return true
+				}
+			}
 			if idx := p.hitTestStratTokenAt(ev.X, ev.Y); idx >= 0 {
 				step := p.currentStratStep()
-				p.selectedTokenID = step.Tokens[idx].ID
-				p.draggingTokenID = p.selectedTokenID
-				p.tokenDragMoved = false
+				id := step.Tokens[idx].ID
+				if ev.Mods&ui.Shift != 0 {
+					p.toggleStratTokenSelection(id)
+				} else if !p.isStratTokenSelected(id) {
+					p.selectSingleStratToken(id)
+				} else {
+					p.selectedTokenID = id
+				}
+				if world, ok := p.canvasToWorldAt(ev.X, ev.Y); ok {
+					p.draggingTokenID = id
+					p.draggingTokenHandle = 0
+					p.tokenDragLastWorld = world
+					p.tokenDragUndoSnap = p.snapshot()
+					p.tokenDragUndoValid = true
+					p.tokenDragMoved = false
+				}
 				p.clearSelection()
 				return true
 			}
-			p.selectedTokenID = ""
+			if ev.Mods&ui.Shift != 0 {
+				p.marqueeActive = true
+				p.marqueeStartX, p.marqueeStartY = ev.X, ev.Y
+				p.marqueeEndX, p.marqueeEndY = ev.X, ev.Y
+				p.clearSelection()
+				return true
+			}
+			p.clearStratTokenSelection()
 		}
 		// A press on an existing drawing selects it and starts moving it, as the
 		// WebView's pan tool does: the map pans (and the player under the
@@ -145,13 +178,29 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 		if p.tool != toolPan {
 			return p.moveDraw(ev)
 		}
+		if p.marqueeActive {
+			p.marqueeEndX, p.marqueeEndY = ev.X, ev.Y
+			return true
+		}
 		if p.draggingTokenID != "" {
 			world, ok := p.canvasToWorldAt(ev.X, ev.Y)
 			if !ok {
 				return false
 			}
 			if step := p.currentStratStep(); step != nil {
-				step.MoveToken(p.draggingTokenID, world[0], world[1])
+				switch p.draggingTokenHandle {
+				case 1:
+					step.MoveTokenStart(p.draggingTokenID, world[0], world[1])
+				case 2:
+					step.MoveTokenEnd(p.draggingTokenID, world[0], world[1])
+				default:
+					dx := world[0] - p.tokenDragLastWorld[0]
+					dy := world[1] - p.tokenDragLastWorld[1]
+					for _, id := range p.selectedStratTokenIDs() {
+						step.MoveTokenBy(id, dx, dy)
+					}
+				}
+				p.tokenDragLastWorld = world
 				p.tokenDragMoved = true
 			}
 			return true
@@ -178,12 +227,24 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 		if p.stratPlacing {
 			return p.endStratPlacement(ev.Canceled)
 		}
+		if p.marqueeActive {
+			p.marqueeActive = false
+			if !ev.Canceled {
+				p.selectStratTokensInMarquee()
+			}
+			return true
+		}
 		if p.draggingTokenID != "" {
 			p.draggingTokenID = ""
+			p.draggingTokenHandle = 0
 			if p.tokenDragMoved {
+				if p.tokenDragUndoValid {
+					p.pushUndoWith(p.tokenDragUndoSnap)
+				}
 				p.tokenDragMoved = false
 				p.pendingSave = true
 			}
+			p.tokenDragUndoValid = false
 			return true
 		}
 		if p.tool != toolPan {

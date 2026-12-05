@@ -57,6 +57,7 @@ type AgentAsset struct {
 	DeveloperName string                  `json:"developerName"`
 	Role          string                  `json:"role"`
 	RoleColor     string                  `json:"roleColor"`
+	RoleIconPath  *string                 `json:"roleIconPath,omitempty"`
 	IconPath      *string                 `json:"iconPath"`
 	KillfeedPath  *string                 `json:"killfeedPath"`
 	Abilities     map[string]AbilityAsset `json:"abilities"`

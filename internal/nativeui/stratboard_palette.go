@@ -87,6 +87,58 @@ func (a *App) stratAbilityBitmap(agentUUID, slot, name, iconPath string) *ui.Bit
 	return a.abilityIcons[key]
 }
 
+func (a *App) stratRoleBitmap(role string) *ui.Bitmap {
+	if role == "" || a.meta == nil {
+		return nil
+	}
+	if a.roleIcons == nil {
+		a.roleIcons = map[string]*ui.Bitmap{}
+	}
+	if a.roleIconMisses == nil {
+		a.roleIconMisses = map[string]bool{}
+	}
+	if bm, ok := a.roleIcons[role]; ok {
+		return bm
+	}
+	if a.roleIconMisses[role] {
+		return nil
+	}
+	for _, ag := range a.meta.AgentsByUuid {
+		if strings.EqualFold(ag.Role, role) && ag.RoleIconPath != nil && strings.HasPrefix(*ag.RoleIconPath, "/assets/") {
+			if bm := a.loadAssetBitmap(*ag.RoleIconPath); bm != nil {
+				a.roleIcons[role] = bm
+				return bm
+			}
+		}
+	}
+	a.roleIconMisses[role] = true
+	return nil
+}
+
+func drawQuickUtilGlyph(pt *ui.Painter, r ui.Rect, kind string, col ui.Color) {
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	switch kind {
+	case tactical.TokenSmoke:
+		fillCircle(pt, cx, cy, 7.5, col.Alpha(0.28))
+		strokeCircle(pt, cx, cy, 7.5, 1.8, col)
+	case tactical.TokenWall:
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-7, cy+6).LineTo(cx+7, cy-6), 2.8, col)
+		fillCircle(pt, cx-7, cy+6, 2.2, col)
+		fillCircle(pt, cx+7, cy-6, 2.2, col)
+	case tactical.TokenMolly:
+		fillCircle(pt, cx, cy, 7, col.Alpha(0.22))
+		strokeCircle(pt, cx, cy, 7, 1.5, col)
+		fillCircle(pt, cx, cy, 2.8, col)
+	case tactical.TokenFlash:
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-7, cy).LineTo(cx+7, cy), 1.6, col)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx, cy-7).LineTo(cx, cy+7), 1.6, col)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-4.5, cy-4.5).LineTo(cx+4.5, cy+4.5), 1.3, col)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-4.5, cy+4.5).LineTo(cx+4.5, cy-4.5), 1.3, col)
+	case tactical.TokenSpike:
+		drawSpikeGlyph(pt, cx, cy, 7, col, ui.Hex(colorBGDeep))
+	}
+}
+
 // stratRosterAgents returns all cached agents sorted by role then display name,
 // optionally filtered by roleFilter ("" for all).
 func (a *App) stratRosterAgents(roleFilter string) []assets.AgentAsset {
@@ -194,13 +246,13 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 	}
 
 	w, _ := c.Size()
-	panelW := float32(216)
+	panelW := float32(236)
 	cols := 4
-	tileSize := float32(40)
+	tileSize := float32(48)
 	if w < 1040 {
-		panelW = 188
+		panelW = 200
 		cols = 4
-		tileSize = 36
+		tileSize = 40
 	}
 
 	panel := ui.Column(c).Width(panelW).FillHeight().Gap(6).Padding(8).
@@ -259,13 +311,33 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 				{"Sentinel", "S", "センチネル"},
 			} {
 				active := p.stratRoleFilter == rf.role
-				btn := ui.Button(c.Key("strat-role-"+rf.label), rf.label).
-					Grow(1).Height(22).Padding(0, 2).
+				rbm := a.stratRoleBitmap(rf.role)
+				textLbl := rf.label
+				if rbm != nil {
+					textLbl = ""
+				}
+				btn := ui.Button(c.Key("strat-role-"+rf.label), textLbl).
+					Grow(1).Height(28).Padding(0, 2).
 					Tooltip(rf.tip).Label("ロール絞り込み: " + rf.tip)
 				if active {
 					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
 						Border(1, ui.Hex(colorAccent)).
 						TextColor(ui.Hex(colorAccentStrong))
+				}
+				if rbm != nil {
+					btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+						bg := ui.Hex(colorBGCard)
+						borderCol := ui.Hex(colorBorderDecorative)
+						if active {
+							bg = ui.Hex(colorAccent).Alpha(0.22)
+							borderCol = ui.Hex(colorAccent)
+						}
+						pt.Fill(r, bg, 5)
+						pt.Stroke(r, borderCol, 5, 1)
+						sz := float32(16)
+						ir := ui.Rect{X: r.X + (r.W-sz)/2, Y: r.Y + (r.H-sz)/2, W: sz, H: sz}
+						pt.Image(rbm, ir, ui.Contain)
+					})
 				}
 				if btn.Clicked() {
 					p.stratRoleFilter = rf.role
@@ -292,7 +364,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						}
 					}
 					if inComp {
-						if ui.Button(c.Key("strat-comp-rm"), "編成解除").Height(18).Padding(0, 5).Clicked() {
+						if ui.Button(c.Key("strat-comp-rm"), "− 編成から外す").Height(22).Padding(0, 6).Clicked() {
 							kept := make([]string, 0, len(*compPtr))
 							for _, id := range *compPtr {
 								if id != p.stratSelectedAgent {
@@ -304,7 +376,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 							c.Invalidate()
 						}
 					} else if len(*compPtr) < 5 {
-						if ui.Button(c.Key("strat-comp-add"), "＋編成").Height(18).Padding(0, 5).Clicked() {
+						if ui.Button(c.Key("strat-comp-add"), "＋ 編成に追加").Height(22).Padding(0, 6).Clicked() {
 							*compPtr = append(*compPtr, p.stratSelectedAgent)
 							a.saveStratBoard(p)
 							c.Invalidate()
@@ -321,7 +393,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						}
 						bm := a.agentIcon(ag.UUID)
 						sel := p.stratSelectedAgent == ag.UUID
-						btn := ui.Button(c.Key("strat-comp-ag-"+ag.UUID), "").Width(32).Height(32).Padding(0, 0).
+						btn := ui.Button(c.Key("strat-comp-ag-"+ag.UUID), "").Width(38).Height(38).Padding(0, 0).
 							Tooltip(ag.DisplayName + "（編成スロット）")
 						btn.Draw(func(pt *ui.Painter, r ui.Rect) {
 							pt.Fill(r, ui.Hex(colorBGDeep), 5)
@@ -496,29 +568,26 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 								tip += "（マップをクリックして配置）"
 							}
 							btn := ui.Button(c.Key("strat-ab-"+ag.UUID+"-"+ab.Slot), "").
-								Grow(1).Height(38).Padding(0, 0).
+								Grow(1).Height(44).Padding(0, 0).
 								Label(ag.DisplayName + " " + ab.DisplayName).
 								Tooltip(tip)
 							btn.Draw(func(pt *ui.Painter, r ui.Rect) {
 								bg := ui.Hex(colorBGDeep)
-								borderCol := ui.Hex(spec.Color).Alpha(0.55)
+								borderCol := ui.Hex(colorBorderDecorative)
 								if armedAb {
-									bg = ui.Hex(spec.Color).Alpha(0.26)
+									bg = ui.Hex(spec.Color).Alpha(0.24)
 									borderCol = ui.Hex(spec.Color)
 								}
-								pt.Fill(r, bg, 5)
-								pt.Stroke(r, borderCol, 5, 1.4)
+								pt.Fill(r, bg, 6)
+								pt.Stroke(r, borderCol, 6, 1.4)
 								if bm != nil {
-									sz := min(r.W, r.H) - 10
+									sz := min(r.W, r.H) - 12
 									ir := ui.Rect{
 										X: r.X + (r.W-sz)/2,
-										Y: r.Y + (r.H-sz)/2 - 2,
+										Y: r.Y + (r.H-sz)/2,
 										W: sz, H: sz,
 									}
 									pt.Image(bm, ir, ui.Contain)
-									if spec.ShortBadge != "" {
-										pt.Text(r.X+r.W-12, r.Y+r.H-12, spec.ShortBadge, 8, ui.Hex(spec.Color))
-									}
 								} else {
 									pt.Text(r.X+(r.W-12)/2, r.Y+(r.H-12)/2, spec.ShortBadge, 12, ui.Hex(spec.Color))
 								}
@@ -560,15 +629,21 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 				} {
 					util := util
 					armed := p.stratArmed != nil && p.stratArmed.agentUUID == "" && p.stratArmed.kind == util.kind
-					btn := ui.Button(c.Key("strat-"+util.key), util.label).
-						Grow(1).Height(28).Padding(0, 2).
+					btn := ui.Button(c.Key("strat-"+util.key), "").
+						Grow(1).Height(32).Padding(0, 0).
 						Label("ユーティリティを配置: " + util.name).
 						Tooltip(util.tip)
-					if armed {
-						btn.Background(ui.Hex(util.col).Alpha(0.28)).
-							Border(1, ui.Hex(util.col)).
-							TextColor(ui.Hex(util.col))
-					}
+					btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+						bg := ui.Hex(colorBGCard)
+						borderCol := ui.Hex(colorBorderDecorative)
+						if armed {
+							bg = ui.Hex(util.col).Alpha(0.24)
+							borderCol = ui.Hex(util.col)
+						}
+						pt.Fill(r, bg, 6)
+						pt.Stroke(r, borderCol, 6, 1.2)
+						drawQuickUtilGlyph(pt, r, util.kind, ui.Hex(util.col))
+					})
 					if btn.Clicked() {
 						a.armStratPlacement(p, &stratPlacement{
 							kind:        util.kind,

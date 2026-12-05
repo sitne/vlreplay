@@ -36,9 +36,45 @@ const (
 
 	// RulerMeleeMPS and RulerRifleMPS are the travel speeds the read-out divides
 	// the measured distance by (MAP-27), in metres per second.
-	RulerMeleeMPS = 6.73
-	RulerRifleMPS = 5.4
+	RulerMeleeMPS    = 6.73
+	RulerPistolMPS   = 5.73
+	RulerRifleMPS    = 5.4
+	RulerOperatorMPS = 5.13
+	RulerWalkMPS     = 3.75
+	RulerNeonMPS     = 9.11
 )
+
+type RulerWeapon struct {
+	ID    string
+	Label string
+	MPS   float64
+}
+
+var RulerWeapons = []RulerWeapon{
+	{ID: "both", Label: "近接/ライフル", MPS: 0},
+	{ID: "melee", Label: "ナイフ", MPS: RulerMeleeMPS},
+	{ID: "pistol", Label: "ピストル/SMG", MPS: RulerPistolMPS},
+	{ID: "rifle", Label: "ライフル", MPS: RulerRifleMPS},
+	{ID: "operator", Label: "オペレーター", MPS: RulerOperatorMPS},
+	{ID: "walk", Label: "歩き", MPS: RulerWalkMPS},
+	{ID: "neon", Label: "ネオン走", MPS: RulerNeonMPS},
+}
+
+func RulerLabelForWeapon(start, end [2]float64, weaponID string) string {
+	if weaponID == "" || weaponID == "both" {
+		return RulerLabel(start, end)
+	}
+	meters := RulerLengthCm(start, end) / 100
+	if math.IsNaN(meters) || math.IsInf(meters, 0) || meters < 0 {
+		meters = 0
+	}
+	for _, w := range RulerWeapons {
+		if w.ID == weaponID && w.MPS > 0 {
+			return fmt.Sprintf("%.1f m  (%s %.1fs)", meters, w.Label, meters/w.MPS)
+		}
+	}
+	return RulerLabel(start, end)
+}
 
 // RulerLengthCm returns the Euclidean distance between two world points in
 // centimetres, the session's unit.

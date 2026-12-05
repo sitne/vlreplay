@@ -54,6 +54,15 @@ type BoardToken struct {
 	EndY        float64 `json:"endY,omitempty"`
 	RadiusCm    float64 `json:"radiusCm,omitempty"`
 	Color       string  `json:"color,omitempty"`
+	ShowRange   *bool   `json:"showRange,omitempty"`
+}
+
+func (tok BoardToken) RangeVisible() bool {
+	if tok.ShowRange != nil {
+		return *tok.ShowRange
+	}
+	return tok.Shape == ShapeCircle || tok.Shape == ShapeCone ||
+		tok.Kind == TokenSmoke || tok.Kind == TokenMolly || tok.Kind == TokenCone
 }
 
 // IsTwoPoint reports whether the token is defined by a start and end world point
@@ -74,14 +83,17 @@ type StratStep struct {
 
 // StratBoard is a standalone, replay-independent tactical playbook for one map.
 type StratBoard struct {
-	ID        string      `json:"id"`
-	Title     string      `json:"title"`
-	MapKey    string      `json:"mapKey"`
-	MapName   string      `json:"mapName"`
-	Side      string      `json:"side,omitempty"`
-	CreatedAt time.Time   `json:"createdAt"`
-	UpdatedAt time.Time   `json:"updatedAt"`
-	Steps     []StratStep `json:"steps"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	MapKey      string      `json:"mapKey"`
+	MapName     string      `json:"mapName"`
+	Side        string      `json:"side,omitempty"`
+	MapTheme    string      `json:"mapTheme,omitempty"`
+	AttackComp  []string    `json:"attackComp,omitempty"`
+	DefenseComp []string    `json:"defenseComp,omitempty"`
+	CreatedAt   time.Time   `json:"createdAt"`
+	UpdatedAt   time.Time   `json:"updatedAt"`
+	Steps       []StratStep `json:"steps"`
 }
 
 // StratBoardSummary is lightweight metadata for listing saved strat boards.
@@ -331,7 +343,7 @@ func (b *StratBoard) AddStep(name string, cloneFrom int) int {
 	}
 	if cloneFrom >= 0 && cloneFrom < len(b.Steps) {
 		src := b.Steps[cloneFrom]
-		step.Tokens = append([]BoardToken(nil), src.Tokens...)
+		step.Tokens = CloneTokens(src.Tokens)
 		step.Annotations = make([]session.TacticalAnnotation, len(src.Annotations))
 		for i, a := range src.Annotations {
 			cp := a
@@ -356,6 +368,260 @@ func (b *StratBoard) DeleteStep(idx int) bool {
 		return false
 	}
 	b.Steps = append(b.Steps[:idx], b.Steps[idx+1:]...)
+	b.UpdatedAt = time.Now().UTC()
+	return true
+}
+
+func CloneTokens(src []BoardToken) []BoardToken {
+	if src == nil {
+		return nil
+	}
+	out := make([]BoardToken, len(src))
+	for i, tok := range src {
+		cp := tok
+		if tok.ShowRange != nil {
+			v := *tok.ShowRange
+			cp.ShowRange = &v
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func (s *StratStep) FindToken(id string) *BoardToken {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			return &s.Tokens[i]
+		}
+	}
+	return nil
+}
+
+func (s *StratStep) MoveTokenBy(id string, dx, dy float64) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			s.Tokens[i].X += dx
+			s.Tokens[i].Y += dy
+			if s.Tokens[i].IsTwoPoint() {
+				s.Tokens[i].EndX += dx
+				s.Tokens[i].EndY += dy
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) MoveTokenStart(id string, wx, wy float64) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			s.Tokens[i].X = wx
+			s.Tokens[i].Y = wy
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) MoveTokenEnd(id string, wx, wy float64) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			s.Tokens[i].EndX = wx
+			s.Tokens[i].EndY = wy
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) BringTokenToFront(id string) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			if i == len(s.Tokens)-1 {
+				return false
+			}
+			tok := s.Tokens[i]
+			copy(s.Tokens[i:], s.Tokens[i+1:])
+			s.Tokens[len(s.Tokens)-1] = tok
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) SendTokenToBack(id string) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			if i == 0 {
+				return false
+			}
+			tok := s.Tokens[i]
+			copy(s.Tokens[1:i+1], s.Tokens[:i])
+			s.Tokens[0] = tok
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) MoveTokenForward(id string) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			if i >= len(s.Tokens)-1 {
+				return false
+			}
+			s.Tokens[i], s.Tokens[i+1] = s.Tokens[i+1], s.Tokens[i]
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) MoveTokenBackward(id string) bool {
+	for i := range s.Tokens {
+		if s.Tokens[i].ID == id {
+			if i <= 0 {
+				return false
+			}
+			s.Tokens[i], s.Tokens[i-1] = s.Tokens[i-1], s.Tokens[i]
+			return true
+		}
+	}
+	return false
+}
+
+func (s *StratStep) SetTokenShowRange(id string, show bool) bool {
+	tok := s.FindToken(id)
+	if tok == nil {
+		return false
+	}
+	v := show
+	tok.ShowRange = &v
+	return true
+}
+
+func (s *StratStep) SetTokenColor(id, color string) bool {
+	tok := s.FindToken(id)
+	if tok == nil || strings.TrimSpace(color) == "" {
+		return false
+	}
+	tok.Color = strings.TrimSpace(color)
+	return true
+}
+
+func (s *StratStep) SetTokenTeam(id, team string) bool {
+	tok := s.FindToken(id)
+	if tok == nil {
+		return false
+	}
+	tok.Team = team
+	if tok.Kind == TokenAgent {
+		tok.Color = DefaultTokenColor(TokenAgent, team)
+	}
+	return true
+}
+
+func (s *StratStep) DuplicateTokens(ids []string, offsetCm float64) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var added []string
+	origLen := len(s.Tokens)
+	for i := 0; i < origLen; i++ {
+		tok := s.Tokens[i]
+		if !want[tok.ID] {
+			continue
+		}
+		cp := tok
+		cp.ID = NewBoardID("tok")
+		if tok.ShowRange != nil {
+			v := *tok.ShowRange
+			cp.ShowRange = &v
+		}
+		cp.X += offsetCm
+		cp.Y += offsetCm
+		if cp.IsTwoPoint() {
+			cp.EndX += offsetCm
+			cp.EndY += offsetCm
+		}
+		s.Tokens = append(s.Tokens, cp)
+		added = append(added, cp.ID)
+	}
+	return added
+}
+
+func HitTestTokenHandle(
+	tokens []BoardToken,
+	selectedID string,
+	project func(wx, wy float64) (float64, float64),
+	x, y, radiusDIP float64,
+) (int, int) {
+	if project == nil || selectedID == "" || radiusDIP <= 0 {
+		return -1, 0
+	}
+	for i := len(tokens) - 1; i >= 0; i-- {
+		tok := tokens[i]
+		if tok.ID != selectedID || !tok.IsTwoPoint() {
+			continue
+		}
+		sx, sy := project(tok.X, tok.Y)
+		ex, ey := project(tok.EndX, tok.EndY)
+		if math.Hypot(x-ex, y-ey) <= radiusDIP {
+			return i, 2
+		}
+		if math.Hypot(x-sx, y-sy) <= radiusDIP {
+			return i, 1
+		}
+	}
+	return -1, 0
+}
+
+func HitTestTokensInRect(
+	tokens []BoardToken,
+	project func(wx, wy float64) (float64, float64),
+	minX, minY, maxX, maxY float64,
+) []string {
+	if project == nil {
+		return nil
+	}
+	if minX > maxX {
+		minX, maxX = maxX, minX
+	}
+	if minY > maxY {
+		minY, maxY = maxY, minY
+	}
+	var out []string
+	for _, tok := range tokens {
+		tx, ty := project(tok.X, tok.Y)
+		in := tx >= minX && tx <= maxX && ty >= minY && ty <= maxY
+		if !in && tok.IsTwoPoint() {
+			ex, ey := project(tok.EndX, tok.EndY)
+			mx, my := (tx+ex)/2, (ty+ey)/2
+			in = (ex >= minX && ex <= maxX && ey >= minY && ey <= maxY) ||
+				(mx >= minX && mx <= maxX && my >= minY && my <= maxY)
+		}
+		if in {
+			out = append(out, tok.ID)
+		}
+	}
+	return out
+}
+
+func (b *StratBoard) MoveStep(from, to int) bool {
+	if from < 0 || from >= len(b.Steps) || to < 0 || to >= len(b.Steps) || from == to {
+		return false
+	}
+	step := b.Steps[from]
+	if from < to {
+		copy(b.Steps[from:to], b.Steps[from+1:to+1])
+	} else {
+		copy(b.Steps[to+1:from+1], b.Steps[to:from])
+	}
+	b.Steps[to] = step
 	b.UpdatedAt = time.Now().UTC()
 	return true
 }

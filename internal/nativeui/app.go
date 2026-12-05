@@ -501,8 +501,21 @@ type replaySession struct {
 	stratBoard            *tactical.StratBoard
 	stratStepIdx          int
 	selectedTokenID       string
+	selectedTokenIDs      map[string]bool
 	draggingTokenID       string
+	draggingTokenHandle   int
+	tokenDragLastWorld    [2]float64
+	tokenDragUndoSnap     drawSnapshot
+	tokenDragUndoValid    bool
 	tokenDragMoved        bool
+	marqueeActive         bool
+	marqueeStartX         float32
+	marqueeStartY         float32
+	marqueeEndX           float32
+	marqueeEndY           float32
+	rulerWeapon           string
+	stratShowGhost        bool
+	stratStepDelConfirm   int
 	stratTeam             string
 	stratRoleFilter       string
 	stratSelectedAgent    string

@@ -326,15 +326,15 @@ func TestStratBoardKeyboardShortcuts(t *testing.T) {
 	tt.Key(0, toolKey(toolPan)) // back to pan
 	tt.Frame()
 	a.armStratPlacement(p, &stratPlacement{
-		kind:  tactical.TokenAgent,
-		shape: tactical.ShapePoint,
-		team:  "attacker",
-		label: "Jett",
+		kind:     tactical.TokenSmoke,
+		shape:    tactical.ShapeCircle,
+		radiusCm: tactical.DefaultSmokeRadiusCm,
+		label:    "煙",
 	})
 	tt.ClickAt(mb.X+mb.W*0.5, mb.Y+mb.H*0.5)
 	tt.Frame()
 	if p.selectedTokenID == "" || p.stratArmed == nil {
-		t.Fatalf("expected token selected and placement still armed")
+		t.Fatalf("expected smoke token selected and placement still armed")
 	}
 	tt.Key(0, ui.KeyEscape) // disarms placement
 	tt.Frame()
@@ -345,5 +345,98 @@ func TestStratBoardKeyboardShortcuts(t *testing.T) {
 	tt.Frame()
 	if p.selectedTokenID != "" || a.screen != screenReplay {
 		t.Fatalf("second Esc should clear selected token and stay on strat board")
+	}
+}
+
+func TestStratBoardTactiValCoreFeatures(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	board, err := a.CreateAndOpenStratBoard("TactiVal Core", "ascent", tactical.SideAttack)
+	if err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	if p == nil || p.stratBoard.ID != board.ID {
+		t.Fatalf("board not opened")
+	}
+	tt := ui.NewTester(a.View, 1200, 800)
+	tt.Frame()
+	mb := p.mapBounds
+
+	a.armStratPlacement(p, &stratPlacement{
+		kind:  tactical.TokenAgent,
+		shape: tactical.ShapePoint,
+		team:  "attacker",
+		label: "Jett",
+	})
+	tt.ClickAt(mb.X+mb.W*0.4, mb.Y+mb.H*0.4)
+	tt.Frame()
+	if p.stratArmed != nil {
+		t.Fatalf("agent placement should auto-disarm after click")
+	}
+	if got := len(p.currentStratStep().Tokens); got != 1 {
+		t.Fatalf("tokens = %d, want 1", got)
+	}
+
+	tt.Key(ui.Ctrl, ui.KeyZ)
+	tt.Frame()
+	if got := len(p.currentStratStep().Tokens); got != 0 {
+		t.Fatalf("after Ctrl+Z: tokens = %d, want 0", got)
+	}
+	tt.Key(ui.Ctrl, ui.KeyY)
+	tt.Frame()
+	if got := len(p.currentStratStep().Tokens); got != 1 {
+		t.Fatalf("after Ctrl+Y: tokens = %d, want 1", got)
+	}
+
+	tt.Key(ui.Ctrl, ui.KeyA)
+	tt.Frame()
+	tt.Key(ui.Ctrl, ui.KeyD)
+	tt.Frame()
+	if got := len(p.currentStratStep().Tokens); got != 2 {
+		t.Fatalf("after Ctrl+D: tokens = %d, want 2", got)
+	}
+
+	step := p.currentStratStep()
+	smoke := step.AddToken(tactical.BoardToken{
+		Kind:     tactical.TokenSmoke,
+		Shape:    tactical.ShapeCircle,
+		Label:    "煙",
+		X:        100,
+		Y:        200,
+		RadiusCm: tactical.DefaultSmokeRadiusCm,
+	})
+	if !smoke.RangeVisible() {
+		t.Fatalf("smoke should show range by default")
+	}
+	step.SetTokenShowRange(smoke.ID, false)
+	if step.FindToken(smoke.ID).RangeVisible() {
+		t.Fatalf("smoke range should be hidden after SetTokenShowRange(false)")
+	}
+	if !step.SendTokenToBack(smoke.ID) || step.Tokens[0].ID != smoke.ID {
+		t.Fatalf("SendTokenToBack failed")
+	}
+	if !step.BringTokenToFront(smoke.ID) || step.Tokens[len(step.Tokens)-1].ID != smoke.ID {
+		t.Fatalf("BringTokenToFront failed")
+	}
+
+	wall := step.AddToken(tactical.BoardToken{
+		Kind:  tactical.TokenWall,
+		Shape: tactical.ShapeWall,
+		Label: "壁",
+		X:     0,
+		Y:     0,
+		EndX:  1000,
+		EndY:  0,
+	})
+	step.MoveTokenBy(wall.ID, 50, -30)
+	gotWall := step.FindToken(wall.ID)
+	if gotWall.X != 50 || gotWall.Y != -30 || gotWall.EndX != 1050 || gotWall.EndY != -30 {
+		t.Fatalf("MoveTokenBy wall = %+v", gotWall)
+	}
+	step.MoveTokenEnd(wall.ID, 1200, 400)
+	if gotWall.EndX != 1200 || gotWall.EndY != 400 {
+		t.Fatalf("MoveTokenEnd wall = %+v", gotWall)
 	}
 }

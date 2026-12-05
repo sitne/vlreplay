@@ -7,6 +7,8 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
+	"sort"
+	"strings"
 
 	_ "golang.org/x/image/webp"
 
@@ -115,13 +117,135 @@ func LoadMapIcon(store *assets.Store, mapSlug string) (image.Image, error) {
 	if store == nil {
 		return nil, errors.New("minimap: nil asset store")
 	}
-	if mapSlug == "" {
+	if strings.TrimSpace(mapSlug) == "" {
 		return nil, errors.New("minimap: empty map slug")
 	}
-	return decodeFirst(store, []string{
-		"v2t/maps/" + mapSlug + ".webp",
-		"v2t/maps/" + mapSlug + ".png",
-	})
+	return decodeFirst(store, mapAssetKeys(store, mapSlug))
+}
+
+func normalizeAssetSlug(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func assetURLToKey(p *string) string {
+	if p == nil {
+		return ""
+	}
+	s := strings.TrimSpace(*p)
+	if !strings.HasPrefix(s, "/assets/") {
+		return ""
+	}
+	return strings.TrimPrefix(s, "/assets/")
+}
+
+func appendUniqueKeys(dst []string, src ...string) []string {
+	seen := make(map[string]struct{}, len(dst)+len(src))
+	for _, k := range dst {
+		seen[k] = struct{}{}
+	}
+	for _, k := range src {
+		if k == "" {
+			continue
+		}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		dst = append(dst, k)
+	}
+	return dst
+}
+
+func lastPathSegment(raw string) string {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if idx := strings.LastIndex(raw, "/"); idx >= 0 {
+		return raw[idx+1:]
+	}
+	return raw
+}
+
+func mapAssetKeys(store *assets.Store, mapSlug string) []string {
+	var keys []string
+	target := normalizeAssetSlug(mapSlug)
+	if meta, err := store.GetMetadata(); err == nil && meta != nil && target != "" {
+		var metaKeys []string
+		for _, m := range meta.MapsByUrl {
+			if normalizeAssetSlug(m.DisplayName) != target &&
+				normalizeAssetSlug(lastPathSegment(m.MapURL)) != target &&
+				normalizeAssetSlug(m.MapURL) != target {
+				continue
+			}
+			if k := assetURLToKey(m.DisplayIconPath); k != "" {
+				metaKeys = append(metaKeys, k)
+			}
+		}
+		sort.Strings(metaKeys)
+		keys = appendUniqueKeys(keys, metaKeys...)
+	}
+	trimmed := strings.TrimSpace(mapSlug)
+	keys = appendUniqueKeys(keys,
+		"v2t/maps/"+trimmed+".webp",
+		"v2t/maps/"+trimmed+".png",
+	)
+	if lower := strings.ToLower(trimmed); lower != trimmed {
+		keys = appendUniqueKeys(keys,
+			"v2t/maps/"+lower+".webp",
+			"v2t/maps/"+lower+".png",
+		)
+	}
+	return keys
+}
+
+func agentAssetKeys(meta *assets.Metadata, slug string) []string {
+	var keys []string
+	target := normalizeAssetSlug(slug)
+	if meta != nil && target != "" {
+		var iconKeys, killfeedKeys []string
+		collect := func(a assets.AgentAsset) {
+			if normalizeAssetSlug(a.DisplayName) != target &&
+				normalizeAssetSlug(a.DeveloperName) != target {
+				return
+			}
+			if k := assetURLToKey(a.IconPath); k != "" {
+				iconKeys = append(iconKeys, k)
+			}
+			if k := assetURLToKey(a.KillfeedPath); k != "" {
+				killfeedKeys = append(killfeedKeys, k)
+			}
+		}
+		for _, a := range meta.AgentsByUuid {
+			collect(a)
+		}
+		for _, a := range meta.AgentsByDev {
+			collect(a)
+		}
+		sort.Strings(iconKeys)
+		sort.Strings(killfeedKeys)
+		keys = appendUniqueKeys(keys, iconKeys...)
+		keys = appendUniqueKeys(keys, killfeedKeys...)
+	}
+	trimmed := strings.TrimSpace(slug)
+	keys = appendUniqueKeys(keys,
+		"v2t/agents/"+trimmed+".webp",
+		"v2t/agents/"+trimmed+".png",
+		"v2t/agents/"+trimmed+"_killfeed.webp",
+		"v2t/agents/"+trimmed+"_killfeed.png",
+	)
+	if lower := strings.ToLower(trimmed); lower != trimmed {
+		keys = appendUniqueKeys(keys,
+			"v2t/agents/"+lower+".webp",
+			"v2t/agents/"+lower+".png",
+			"v2t/agents/"+lower+"_killfeed.webp",
+			"v2t/agents/"+lower+"_killfeed.png",
+		)
+	}
+	return keys
 }
 
 func decodeFirst(store *assets.Store, keys []string) (image.Image, error) {

@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/hudocr"
@@ -594,8 +595,20 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 		// A nil or empty frame is left for Analyze to reject: reading a HUD
 		// rectangle out of it would divide nothing but would panic on a nil
 		// image.
+		if s.hud.gameEnded() {
+			return errGameEnd
+		}
+		var ocrDone chan struct{}
 		if frame.Image != nil && !frame.Image.Bounds().Empty() {
-			s.hud.observe(ctx, frame.TMs, frame.Image)
+			ocrDone = make(chan struct{})
+			go func() {
+				defer close(ocrDone)
+				s.hud.observe(ctx, frame.TMs, frame.Image)
+			}()
+		}
+		yieldErr := yield(frame)
+		if ocrDone != nil {
+			<-ocrDone
 		}
 		done++
 		total := 0
@@ -603,13 +616,13 @@ func (s *observingSource) Frames(ctx context.Context, yield func(vodanalyze.Sour
 			total = s.total()
 		}
 		s.report.report(StageOCR, done, total)
+		if yieldErr != nil {
+			return yieldErr
+		}
+		s.report.report(StageDetect, done, total)
 		if s.hud.gameEnded() {
 			return errGameEnd
 		}
-		if err := yield(frame); err != nil {
-			return err
-		}
-		s.report.report(StageDetect, done, total)
 		return nil
 	})
 	if errors.Is(err, errGameEnd) {
@@ -643,6 +656,7 @@ func roundsWithoutResult(estimated []rounds.Round) int {
 
 // warningList collects run warnings, dropping duplicates in insertion order.
 type warningList struct {
+	mu    sync.Mutex
 	items []string
 	seen  map[string]bool
 }
@@ -653,6 +667,8 @@ func (w *warningList) add(format string, args ...any) {
 		return
 	}
 	message := fmt.Sprintf(format, args...)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.seen == nil {
 		w.seen = make(map[string]bool)
 	}
@@ -672,7 +688,12 @@ func (w *warningList) addAll(other []string) {
 
 // list returns the recorded warnings, or nil.
 func (w *warningList) list() []string {
-	if w == nil || len(w.items) == 0 {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.items) == 0 {
 		return nil
 	}
 	out := make([]string, len(w.items))

@@ -211,23 +211,101 @@ type streamingWindowSource struct {
 	windowCount  int
 }
 
+type prefetchedWindow struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	sec    *vod.FetchedSection
+	err    error
+}
+
+func (p *prefetchedWindow) abort() {
+	if p == nil {
+		return
+	}
+	p.cancel()
+	<-p.done
+	if p.sec != nil {
+		p.sec.Close()
+	}
+}
+
+func (s *streamingWindowSource) startPrefetch(ctx context.Context, w frameWindow) *prefetchedWindow {
+	pctx, cancel := context.WithCancel(ctx)
+	pf := &prefetchedWindow{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(pf.done)
+		pf.sec, pf.err = vod.FetchSection(pctx, s.windowExtractOptions(w, false))
+	}()
+	return pf
+}
+
+func (s *streamingWindowSource) windowExtractOptions(w frameWindow, reportProgress bool) vod.ExtractOptions {
+	c := s.cfg
+	total := len(s.windows)
+	opts := vod.ExtractOptions{
+		URL:        c.url,
+		StartSec:   w.startSec,
+		EndSec:     w.endSec,
+		FPS:        c.fps,
+		Tools:      s.provider.tools,
+		ToolStderr: c.toolStderr,
+		Warn:       func(message string) { c.warnings.add("%s", message) },
+	}
+	if reportProgress {
+		opts.Progress = func(_ vod.Stage, fraction float64) {
+			percent := (w.index*100 + extractPercent(fraction)) / total
+			c.progress.report(StageExtract, percent, 100)
+		}
+	}
+	return opts
+}
+
 func (s *streamingWindowSource) Frames(ctx context.Context, yield func(vodanalyze.SourceFrame) error) error {
-	for _, w := range s.windows {
+	var nextPrefetch *prefetchedWindow
+	defer func() {
+		nextPrefetch.abort()
+	}()
+
+	for idx, w := range s.windows {
 		if s.sampler.gameEnded() {
 			break
 		}
 		s.cfg.progress.report(StageWindow, w.index, len(s.windows))
 		if s.provider.source == nil && s.cfg.extractFrames == nil {
-			if err := s.streamRealWindow(ctx, w, yield); err != nil {
-				if errors.Is(err, errGameEnd) {
+			var (
+				sec *vod.FetchedSection
+				err error
+			)
+			if nextPrefetch != nil {
+				<-nextPrefetch.done
+				sec, err = nextPrefetch.sec, nextPrefetch.err
+				nextPrefetch = nil
+			} else {
+				s.cfg.progress.report(StageExtract, w.index*100/len(s.windows), 100)
+				sec, err = vod.FetchSection(ctx, s.windowExtractOptions(w, true))
+			}
+			if err != nil {
+				return fmt.Errorf("vodpipeline: extract VOD frames: %w", err)
+			}
+			if idx+1 < len(s.windows) && !s.sampler.gameEnded() {
+				nextPrefetch = s.startPrefetch(ctx, s.windows[idx+1])
+			}
+			streamErr := s.decodeFetchedWindow(ctx, w, sec, yield)
+			sec.Close()
+			if streamErr != nil {
+				if errors.Is(streamErr, errGameEnd) {
+					nextPrefetch.abort()
+					nextPrefetch = nil
 					s.cfg.progress.report(StageWindow, w.index+1, len(s.windows))
 					return errGameEnd
 				}
-				return err
+				return streamErr
 			}
 			s.windowCount++
 			s.cfg.progress.report(StageWindow, w.index+1, len(s.windows))
 			if s.sampler.gameEnded() {
+				nextPrefetch.abort()
+				nextPrefetch = nil
 				break
 			}
 			continue
@@ -268,10 +346,9 @@ func (s *streamingWindowSource) Frames(ctx context.Context, yield func(vodanalyz
 	return nil
 }
 
-func (s *streamingWindowSource) streamRealWindow(ctx context.Context, w frameWindow, yield func(vodanalyze.SourceFrame) error) error {
+func (s *streamingWindowSource) decodeFetchedWindow(ctx context.Context, w frameWindow, sec *vod.FetchedSection, yield func(vodanalyze.SourceFrame) error) error {
 	c := s.cfg
 	total := len(s.windows)
-	c.progress.report(StageExtract, w.index*100/total, 100)
 	offset := w.offsetMs(c.startSec)
 	if s.frameTotal == 0 {
 		s.effectiveFPS = c.fps
@@ -283,19 +360,7 @@ func (s *streamingWindowSource) streamRealWindow(ctx context.Context, w frameWin
 	if c.fps > s.maxWindowFPS {
 		s.maxWindowFPS = c.fps
 	}
-	result, err := vod.StreamFrames(ctx, vod.ExtractOptions{
-		URL:        c.url,
-		StartSec:   w.startSec,
-		EndSec:     w.endSec,
-		FPS:        c.fps,
-		Tools:      s.provider.tools,
-		ToolStderr: c.toolStderr,
-		Warn:       func(message string) { c.warnings.add("%s", message) },
-		Progress: func(_ vod.Stage, fraction float64) {
-			percent := (w.index*100 + extractPercent(fraction)) / total
-			c.progress.report(StageExtract, percent, 100)
-		},
-	}, func(_ int, tMs int64, img image.Image) error {
+	result, err := sec.StreamDecode(ctx, func(_ int, tMs int64, img image.Image) error {
 		return yield(vodanalyze.SourceFrame{TMs: tMs + offset, Image: img})
 	})
 	if result != nil {

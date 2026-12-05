@@ -135,6 +135,7 @@ func (a *App) replayView(c *ui.Context) {
 					a.drawerPanel(c, p, false)
 				}
 			})
+			a.drawToolContextBar(c, p)
 			a.replayControls(c, p, now)
 		})
 	})

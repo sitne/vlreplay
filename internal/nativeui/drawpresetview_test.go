@@ -86,9 +86,9 @@ func TestPresetApplySwitchesColorAndStyle(t *testing.T) {
 		t.Fatalf("click フリー: %v", err)
 	}
 	tt.Frame()
-	if p.drawStyle != nil || p.drawWidth != 0 || p.drawPreset != "" {
-		t.Errorf("the フリー tool kept the 直線 look: style=%+v width=%v preset=%q",
-			p.drawStyle, p.drawWidth, p.drawPreset)
+	if p.drawStyle == nil || p.drawWidth != 3 {
+		t.Errorf("the フリー tool should preserve unified line style: style=%+v width=%v",
+			p.drawStyle, p.drawWidth)
 	}
 }
 
@@ -153,11 +153,8 @@ func TestPresetStylesTheCommittedMark(t *testing.T) {
 		t.Fatalf("%d annotations after drawing with フリー, want 2", len(p.annotations))
 	}
 	free := p.annotations[1]
-	if free.Style == nil || free.Style.Dash != session.DashSolid || free.Style.EndCap != session.CapNone {
-		t.Errorf("freehand mark style = %+v, want the tool's solid, uncapped default", free.Style)
-	}
-	if free.PresetID != "" {
-		t.Errorf("freehand mark preset = %q, want none", free.PresetID)
+	if free.Style == nil || free.Style.Dash != session.DashDashed {
+		t.Errorf("freehand mark style = %+v, want preserved dashed style", free.Style)
 	}
 }
 

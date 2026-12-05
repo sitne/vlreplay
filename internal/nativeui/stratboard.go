@@ -792,58 +792,6 @@ func (a *App) stratBoardControls(c *ui.Context, p *replaySession) {
 			})
 		}
 
-		if p.tool == toolArrow || p.tool == toolPen || p.selected.valid() {
-			st, w := p.activeLineStyle()
-			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).
-				Padding(3, 8).Radius(4).Background(ui.Hex(colorBGCard)).
-				Border(1, ui.Hex(colorBorderDecorative)).Children(func() {
-				a.drawLineStyleRow(c, p, "dock-", st, w)
-			})
-		}
-
-		if p.tool == toolRuler {
-			ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).
-				Padding(3, 8).Radius(4).Background(ui.Hex(colorBGCard)).Children(func() {
-				for _, rm := range []struct {
-					free bool
-					lbl  string
-				}{
-					{false, "直線"},
-					{true, "フリー"},
-				} {
-					on := p.rulerFreehand == rm.free
-					btn := ui.Button(c.Key("ruler-mode-"+rm.lbl), rm.lbl).Height(22).Padding(0, 7)
-					if on {
-						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
-							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
-					}
-					if btn.Clicked() {
-						p.rulerFreehand = rm.free
-						c.Invalidate()
-					}
-				}
-				ui.Text(c, "ローテート速度").FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorTextMuted))
-				curW := p.rulerWeapon
-				if curW == "" {
-					curW = "both"
-				}
-				for _, w := range session.RulerWeapons {
-					w := w
-					active := curW == w.ID
-					btn := ui.Button(c.Key("ruler-w-"+w.ID), w.Label).Height(22).Padding(0, 7)
-					if active {
-						btn.Background(ui.Hex(colorSelection).Alpha(0.22)).
-							Border(1, ui.Hex(colorSelection)).
-							TextColor(ui.Hex(colorSelection))
-					}
-					if btn.Clicked() {
-						p.rulerWeapon = w.ID
-						c.Invalidate()
-					}
-				}
-			})
-		}
-
 		if selIDs := p.selectedStratTokenIDs(); len(selIDs) > 0 {
 			step := p.currentStratStep()
 			primary := step.FindToken(p.selectedTokenID)

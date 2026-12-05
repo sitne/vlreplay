@@ -139,13 +139,6 @@ jobs:
           $version = "${{ steps.ver.outputs.version }}"
           $cleanVer = "${{ steps.ver.outputs.installer_version }}"
 
-          # 0. The committed Go WASM viewer must match cmd/wasm; otherwise the
-          #    release would ship a stale engine under a fresh exe.
-          go generate ./internal/web
-          if ($LASTEXITCODE -ne 0) { throw "go generate ./internal/web failed with exit code $LASTEXITCODE" }
-          git diff --exit-code -- internal/web/static
-          if ($LASTEXITCODE -ne 0) { throw "internal/web/static is stale; run 'go generate ./internal/web' and commit the result" }
-
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
 
           function Sign-VlreplayFile([string]$Path) {

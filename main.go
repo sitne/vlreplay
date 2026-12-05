@@ -8,12 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -25,10 +22,6 @@ import (
 	"github.com/sitne/vlreplay/internal/nativeui"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/scouting"
-	"github.com/sitne/vlreplay/internal/service"
-	"github.com/sitne/vlreplay/internal/session"
-	"github.com/sitne/vlreplay/internal/videoexport"
-	"github.com/sitne/vlreplay/internal/web"
 )
 
 // versionFile is the committed VERSION file, the single source of truth for
@@ -67,7 +60,7 @@ func main() {
 			return
 		case "mcp":
 			paths := bootstrapPaths()
-			if err := mcp.RunStdio(paths); err != nil {
+			if err := mcp.RunStdio(paths, appVersion); err != nil {
 				log.Fatal(err)
 			}
 			return
@@ -86,8 +79,6 @@ func main() {
 			return
 		}
 	}
-	webMode := flag.Bool("web", false, "run as a standalone HTTP web server instead of the desktop app")
-	addr := flag.String("addr", "127.0.0.1:8765", "HTTP listen address in --web mode")
 	printVersion := flag.Bool("version", false, "print the vlreplay version and exit")
 
 	// Desktop startup hooks (used by smoke tests and screenshot automation).
@@ -104,13 +95,6 @@ func main() {
 
 	if *printVersion {
 		fmt.Println(versionString())
-		return
-	}
-
-	if *webMode {
-		if err := runWebServer(*addr); err != nil {
-			log.Fatal(err)
-		}
 		return
 	}
 
@@ -179,50 +163,6 @@ func bootstrapPaths() config.Paths {
 		log.Printf("warning: failed to create the user data directory %s: %v", paths.DataDir, err)
 	}
 	return paths
-}
-
-// runWebServer serves the embedded Pure Go + WASM web viewer and the shared
-// HTTP API (`--web` mode). Returning an error instead of calling log.Fatal
-// ensures deferred cleanup (such as exportsMgr.Shutdown) always runs.
-func runWebServer(addr string) error {
-	paths := bootstrapPaths()
-	libStore := library.NewStore(paths)
-	assetStore := assets.NewStore(paths)
-	syncCtx, syncCancel := context.WithCancel(context.Background())
-	defer syncCancel()
-	assetStore.StartBackgroundSync(syncCtx, 1*time.Second, 24*time.Hour)
-	sessionStore := session.NewStore(paths.DataDir)
-	ingestMgr := ingest.NewManager(paths)
-	ingestMgr.CleanupStaleUploads(7 * 24 * time.Hour)
-	exportsMgr := videoexport.NewManager(filepath.Join(paths.DataDir, "exports"))
-	exportsMgr.CleanupStale()
-	defer exportsMgr.Shutdown()
-
-	svc := service.NewReplayService(paths, libStore, assetStore, sessionStore, ingestMgr, exportsMgr, "web", appVersion, nil, nil)
-	mux := web.NewMux(svc, libStore, assetStore, ingestMgr, exportsMgr, "")
-
-	log.Printf("vlreplay %s web server listening at http://%s (embedded Go WASM frontend)", appVersion, addr)
-	log.Printf("data: dir=%s local_assets=%s", paths.DataDir, paths.LocalAssetsDir)
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	}()
-
-	err := srv.ListenAndServe()
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
 }
 
 func runScoutingCLI(args []string) error {

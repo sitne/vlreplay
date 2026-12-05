@@ -482,17 +482,6 @@ func (a *App) paletteActions() []paletteAction {
 			},
 		},
 		{
-			// The replay and library screens build their browser-viewer button
-			// only on the wide ladder, where the wrapping top bar has room
-			// (UI-1); the palette is how the action stays reachable at 960.
-			id:       "open-web-ui",
-			label:    "ブラウザ版を開く",
-			keywords: "web ui browser wasm ブラウザ 共有 share ブラウザ版",
-			run: func(a *App, _ *ui.Context) {
-				a.openWebUI()
-			},
-		},
-		{
 			id:       "settings",
 			label:    "設定を開く",
 			keywords: "settings preferences 設定 環境 レイヤー アイコン",

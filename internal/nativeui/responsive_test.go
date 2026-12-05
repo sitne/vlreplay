@@ -199,11 +199,6 @@ func TestReplayTopBarKeepsMapHeightAtMinimumWindow(t *testing.T) {
 		t.Errorf("960x600: the top bar still shows the wide-only ブラウザ版を開く button; texts: %q",
 			narrow.Texts())
 	}
-	// The action the narrow ladder drops is still reachable through the command
-	// palette.
-	if !hasPaletteAction(a, "open-web-ui") {
-		t.Error("the command palette does not offer the ブラウザ版を開く action the narrow ladder relies on")
-	}
 
 	wide := ui.NewTester(a.View, 1440, 900)
 	wide.Frame()
@@ -252,9 +247,6 @@ func TestLibraryToolbarAtSmallWindow(t *testing.T) {
 	if tt.HasText("ブラウザ版を開く") {
 		t.Errorf("%dx%d: the toolbar still shows the wide-only ブラウザ版を開く button; texts: %q",
 			w, h, tt.Texts())
-	}
-	if !hasPaletteAction(a, "open-web-ui") {
-		t.Error("the command palette does not offer the ブラウザ版を開く action the narrow header relies on")
 	}
 
 	wide := ui.NewTester(a.View, 1440, 900)

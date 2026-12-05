@@ -20,7 +20,7 @@
     "internal/infer/model.go": 12,
     "internal/infer/runtime.go": 62,
     "internal/infer/runtime_other.go": 8,
-    "internal/ingest/ingest.go": 54,
+    "internal/ingest/ingest.go": 52,
     "internal/ingest/rib.go": 10,
     "internal/ingest/vlr.go": 71,
     "internal/ingest/vod_job.go": 85,
@@ -72,7 +72,7 @@
     "internal/nativeui/mapview.go": 2,
     "internal/nativeui/markpaint.go": 8,
     "internal/nativeui/openasync.go": 133,
-    "internal/nativeui/palette.go": 119,
+    "internal/nativeui/palette.go": 116,
     "internal/nativeui/picker.go": 76,
     "internal/nativeui/picker_import.go": 76,
     "internal/nativeui/picker_jobs.go": 73,
@@ -101,7 +101,6 @@
     "internal/nativeui/vision.go": 55,
     "internal/nativeui/visual.go": 231,
     "internal/nativeui/warnings.go": 11,
-    "internal/nativeui/webbridge.go": 6,
     "internal/procutil/hidewindow_other.go": 3,
     "internal/procutil/hidewindow_windows.go": 4,
     "internal/replay/analytics_text.go": 36,
@@ -203,12 +202,7 @@
     "internal/vrf/spike.go": 19,
     "internal/vrf/status.go": 12,
     "internal/vrf/util.go": 7,
-    "internal/vrf/vrfkit.go": 30,
-    "internal/web/server.go": 45,
-    "internal/web/static.go": 2,
-    "internal/web/static_handler.go": 23,
-    "internal/web/wasmbuild/main.go": 19,
-    "internal/webcanvas/labels.go": 49
+    "internal/vrf/vrfkit.go": 30
   },
   "violations": {
     "internal/assets/sync.go": {

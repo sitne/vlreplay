@@ -91,6 +91,14 @@ func (a *App) drawMapFrame(p *replaySession, pt *ui.Painter, r ui.Rect) {
 			pt.Transform(ui.Rotation(float32(p.rotation)), float32(vp.centerX), float32(vp.centerY), func() {
 				pt.Image(p.bitmap, vp.rect(), ui.FillBox)
 			})
+			if p.stratBoard != nil {
+				switch p.stratBoard.MapTheme {
+				case "dim":
+					pt.Fill(vp.rect(), ui.Hex(colorBGDeep).Alpha(0.32), 0)
+				case "dark":
+					pt.Fill(vp.rect(), ui.Hex(colorBGDeep).Alpha(0.55), 0)
+				}
+			}
 		default:
 			pt.Fill(vp.rect(), ui.Hex(colorBGCard), 8)
 			pt.Text(float32(vp.centerX)-84, float32(vp.centerY)-6, "マップ画像が見つかりません", 12, ui.Hex(colorTextMuted))

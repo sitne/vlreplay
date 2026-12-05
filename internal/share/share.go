@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/sitne/vlreplay/internal/session"
+	"github.com/sitne/vlreplay/internal/tactical"
 )
 
 const (
@@ -50,10 +51,13 @@ const roomAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 // Snapshot is the board state a spectator sees: which replay (or strat board)
 // it belongs to, the round (or step) showing, and every round's drawings.
 type Snapshot struct {
-	ReplayID  string                          `json:"replayId"`
-	Round     int                             `json:"round"`
-	Drawings  map[string]session.RoundDrawing `json:"drawings"`
-	UpdatedAt string                          `json:"updatedAt"`
+	ReplayID  string                           `json:"replayId"`
+	Round     int                              `json:"round"`
+	Drawings  map[string]session.RoundDrawing  `json:"drawings"`
+	Tokens    map[string][]tactical.BoardToken `json:"tokens,omitempty"`
+	StepNames map[string]string                `json:"stepNames,omitempty"`
+	StepNotes map[string]string                `json:"stepNotes,omitempty"`
+	UpdatedAt string                           `json:"updatedAt"`
 }
 
 // clone deep-copies the snapshot, so a published state can never change after
@@ -78,6 +82,24 @@ func (s Snapshot) clone() Snapshot {
 			cp.Ruler = &ruler
 		}
 		out.Drawings[key] = cp
+	}
+	if len(s.Tokens) > 0 {
+		out.Tokens = make(map[string][]tactical.BoardToken, len(s.Tokens))
+		for key, toks := range s.Tokens {
+			out.Tokens[key] = tactical.CloneTokens(toks)
+		}
+	}
+	if len(s.StepNames) > 0 {
+		out.StepNames = make(map[string]string, len(s.StepNames))
+		for k, v := range s.StepNames {
+			out.StepNames[k] = v
+		}
+	}
+	if len(s.StepNotes) > 0 {
+		out.StepNotes = make(map[string]string, len(s.StepNotes))
+		for k, v := range s.StepNotes {
+			out.StepNotes[k] = v
+		}
 	}
 	return out
 }

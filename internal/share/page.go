@@ -198,41 +198,76 @@ const pageHTML = `<!doctype html>
     svg.appendChild(group);
   }
 
-  function bounds(anns) {
+  function bounds(anns, toks) {
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    function pushPt(x, y) {
+      if (!isFinite(x) || !isFinite(y)) { return; }
+      minX = Math.min(minX, x); minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+    }
     anns.forEach(function (ann) {
-      (ann.points || []).forEach(function (p) {
-        if (!isFinite(p[0]) || !isFinite(p[1])) { return; }
-        minX = Math.min(minX, p[0]);
-        minY = Math.min(minY, p[1]);
-        maxX = Math.max(maxX, p[0]);
-        maxY = Math.max(maxY, p[1]);
-      });
+      (ann.points || []).forEach(function (p) { pushPt(p[0], p[1]); });
+    });
+    (toks || []).forEach(function (t) {
+      pushPt(t.x, t.y);
+      if (t.shape === "wall" || t.shape === "cone" || t.kind === "wall" || t.kind === "cone") {
+        pushPt(t.endX, t.endY);
+      }
     });
     if (!isFinite(minX)) { return null; }
     return { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
   }
 
+  function drawToken(tok, project, scale) {
+    var col = tok.color || "#38bdf8";
+    var p1 = project([tok.x, tok.y]);
+    var showRange = tok.showRange !== false;
+    var g = node("g", {});
+    if (tok.shape === "wall" || tok.kind === "wall") {
+      var p2 = project([tok.endX, tok.endY]);
+      g.appendChild(node("line", { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], stroke: col, "stroke-width": 5, "stroke-linecap": "round" }));
+    } else if ((tok.shape === "cone" || tok.kind === "cone") && showRange) {
+      var p2 = project([tok.endX, tok.endY]);
+      g.appendChild(node("line", { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], stroke: col, "stroke-width": 2.5, "stroke-dasharray": "6 4" }));
+    } else if ((tok.shape === "circle" || tok.kind === "smoke" || tok.kind === "molly") && showRange) {
+      var r = Math.max(16, (tok.radiusCm || 400) * scale);
+      g.appendChild(node("circle", { cx: p1[0], cy: p1[1], r: r, fill: col, "fill-opacity": 0.22, stroke: col, "stroke-width": 2 }));
+    }
+    g.appendChild(node("circle", { cx: p1[0], cy: p1[1], r: 14, fill: "#0f172a", stroke: col, "stroke-width": 2.4 }));
+    var txt = node("text", { x: p1[0], y: p1[1] + 4, fill: "#f8fafc", "font-size": 11, "text-anchor": "middle" });
+    txt.textContent = (tok.label || tok.abilityName || tok.kind || "").slice(0, 4);
+    g.appendChild(txt);
+    svg.appendChild(g);
+  }
+
   function render(state) {
     while (svg.firstChild) { svg.removeChild(svg.firstChild); }
     var drawings = state.drawings || {};
+    var tokensMap = state.tokens || {};
+    var stepNames = state.stepNames || {};
+    var stepNotes = state.stepNotes || {};
     var key = String(state.round);
     var drawing = drawings[key] || {};
     var anns = drawing.annotations || [];
+    var toks = tokensMap[key] || [];
 
     replayEl.textContent = state.replayId || "";
-    roundEl.textContent = "ラウンド " + (Number(state.round) + 1);
+    var titleText = stepNames[key] || ("ラウンド " + (Number(state.round) + 1));
+    if (stepNotes[key]) { titleText += " — " + stepNotes[key]; }
+    roundEl.textContent = titleText;
     var at = new Date(state.updatedAt);
     updatedEl.textContent = isNaN(at.getTime()) ? "" : "更新 " + at.toLocaleTimeString();
-    document.title = "vlreplay 共有 — ラウンド " + (Number(state.round) + 1);
-    empty.hidden = anns.length > 0;
+    document.title = "vlreplay 共有 — " + (stepNames[key] || ("ラウンド " + (Number(state.round) + 1)));
+    empty.hidden = anns.length > 0 || toks.length > 0;
 
-    var box = bounds(anns);
+    var box = bounds(anns, toks);
     svg.setAttribute("viewBox", "0 0 " + VIEW + " " + VIEW);
     if (!box) {
       return;
     }
     var project = projection(box);
+    var scale = 900 / Math.max(Math.max(1, box.maxX - box.minX), Math.max(1, box.maxY - box.minY));
+    toks.forEach(function (tok) { drawToken(tok, project, scale); });
     anns.forEach(function (ann) { drawMark(ann, project); });
   }
 

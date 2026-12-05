@@ -440,3 +440,33 @@ func TestStratBoardTactiValCoreFeatures(t *testing.T) {
 		t.Fatalf("MoveTokenEnd wall = %+v", gotWall)
 	}
 }
+
+func TestStratBoardShareSnapshotIncludesTokensAndNotes(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	board, err := a.CreateAndOpenStratBoard("Share Strat", "ascent", tactical.SideAttack)
+	if err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	p.currentStratStep().Notes = "A main split"
+	p.currentStratStep().AddToken(tactical.BoardToken{
+		Kind:     tactical.TokenSmoke,
+		Shape:    tactical.ShapeCircle,
+		Label:    "煙",
+		X:        100,
+		Y:        200,
+		RadiusCm: tactical.DefaultSmokeRadiusCm,
+	})
+	snap := a.shareSnapshot(p)
+	if snap.ReplayID != board.ID {
+		t.Fatalf("ReplayID = %q, want %q", snap.ReplayID, board.ID)
+	}
+	if len(snap.Tokens["0"]) != 1 {
+		t.Fatalf("Tokens[0] = %d, want 1", len(snap.Tokens["0"]))
+	}
+	if snap.StepNotes["0"] != "A main split" {
+		t.Fatalf("StepNotes[0] = %q, want A main split", snap.StepNotes["0"])
+	}
+}

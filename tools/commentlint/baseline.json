@@ -172,7 +172,7 @@
     "internal/vodanalyze/roster.go": 96,
     "internal/vodanalyze/source.go": 14,
     "internal/vodanalyze/track.go": 93,
-    "internal/vodanalyze/vodanalyze.go": 237,
+    "internal/vodanalyze/vodanalyze.go": 235,
     "internal/vodanalyze/windows.go": 11,
     "internal/vodpipeline/doc.go": 67,
     "internal/vodpipeline/framesource.go": 4,

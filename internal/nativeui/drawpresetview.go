@@ -11,9 +11,11 @@ package nativeui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/session"
+	"github.com/sitne/vlreplay/internal/tactical"
 )
 
 // drawPresetState is the popover's transient state: whether it is open, the two
@@ -44,10 +46,8 @@ const (
 // drawPresetPanel is the popover's content.
 func (a *App) drawPresetPanel(c *ui.Context, p *replaySession) {
 	ui.Column(c).Width(drawPresetPopoverWidth).Gap(spaceS).Children(func() {
-		ui.Text(c, "色と線").FontSize(fontSizeBody).Bold().
+		ui.Text(c, "パレットとプリセット").FontSize(fontSizeBody).Bold().
 			TextColor(ui.Hex(colorText)).Role(ui.RoleHeading).Level(2)
-		a.drawLineStyleBuilder(c, p)
-		dividerLine(c)
 		a.drawPaletteSection(c, p)
 		dividerLine(c)
 		a.drawPresetSection(c, p)
@@ -395,25 +395,6 @@ func (a *App) applyLineStyleEdit(p *replaySession, mutate func(*session.Annotati
 	p.drawPreset = ""
 }
 
-func (a *App) drawLineStyleBuilder(c *ui.Context, p *replaySession) {
-	if p == nil {
-		return
-	}
-	st, w := p.activeLineStyle()
-	col := p.drawColor
-	if col == "" {
-		col = defaultDrawColor
-	}
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Box(c).FillWidth().Height(26).Radius(5).Background(ui.Hex(colorBGDeep)).Draw(func(pt *ui.Painter, r ui.Rect) {
-			midY := r.Y + r.H/2
-			pts := [][2]float32{{r.X + 18, midY}, {r.X + r.W - 18, midY}}
-			paintMarkDIPs(pt, pts, ui.Hex(col), float32(w), st, ui.Color{})
-		})
-		a.drawLineStyleRow(c, p, "pop-", st, w)
-	})
-}
-
 func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string, st session.AnnotationStyle, w float64) {
 	capChoices := []struct{ id, lbl, tip string }{
 		{session.CapNone, "—", "なし"},
@@ -435,34 +416,43 @@ func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string
 		{5, "太"},
 	}
 
-	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		if p.tool == toolArrow || p.tool == toolPen {
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				for _, mode := range []struct {
-					tool tacticalTool
-					lbl  string
-				}{
-					{toolArrow, "直線"},
-					{toolPen, "フリー"},
-				} {
-					on := p.tool == mode.tool
-					btn := ui.Button(c.Key(keyPrefix+"mode-"+mode.lbl), mode.lbl).Height(22).Padding(0, 7)
-					if on {
-						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
-							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
-					}
-					if btn.Clicked() {
+	isRuler := p.tool == toolRuler
+	if p.tool == toolArrow || p.tool == toolPen || isRuler {
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			for _, mode := range []struct {
+				free bool
+				lbl  string
+			}{
+				{false, "直線"},
+				{true, "フリー"},
+			} {
+				on := (isRuler && p.rulerFreehand == mode.free) || (!isRuler && (p.tool == toolPen) == mode.free)
+				btn := ui.Button(c.Key(keyPrefix+"mode-"+mode.lbl), mode.lbl).Height(22).Padding(0, 7)
+				if on {
+					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+						Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+				}
+				if btn.Clicked() {
+					if isRuler {
+						p.rulerFreehand = mode.free
+					} else {
 						curSt, curW := p.activeLineStyle()
-						p.setTool(mode.tool)
+						if mode.free {
+							p.setTool(toolPen)
+						} else {
+							p.setTool(toolArrow)
+						}
 						stCopy := curSt
 						p.drawStyle = &stCopy
 						p.drawWidth = curW
-						c.Invalidate()
 					}
+					c.Invalidate()
 				}
-			})
-		}
+			}
+		})
+	}
 
+	if !isRuler {
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "始点").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
 			for _, ch := range capChoices {
@@ -533,92 +523,208 @@ func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string
 				}
 			}
 		})
-	})
+	}
+
+	distOn := isRuler || p.lineShowDist
+	if p.selected.valid() {
+		for i := range p.annotations {
+			if p.annotations[i].ID == p.selected.id {
+				distOn = p.annotations[i].Label != ""
+				break
+			}
+		}
+	}
+	distBtn := ui.Button(c.Key(keyPrefix+"dist"), "距離").Height(22).Padding(0, 8).
+		Tooltip("線に距離・移動時間を表示 (定規統合)")
+	if distOn {
+		distBtn.Background(ui.Hex(colorSelection).Alpha(0.22)).
+			Border(1, ui.Hex(colorSelection)).TextColor(ui.Hex(colorSelection))
+	}
+	if distBtn.Clicked() {
+		if p.selected.valid() {
+			for i := range p.annotations {
+				if p.annotations[i].ID == p.selected.id {
+					p.pushUndo()
+					if p.annotations[i].Label != "" {
+						p.annotations[i].Label = ""
+					} else {
+						p.annotations[i].Label = session.RulerLabelForPoints(p.annotations[i].Points, p.rulerWeapon)
+					}
+					p.commitDrawing()
+					break
+				}
+			}
+		} else if isRuler {
+			p.lineShowDist = false
+			if p.rulerFreehand {
+				p.setTool(toolPen)
+			} else {
+				p.setTool(toolArrow)
+			}
+		} else {
+			p.lineShowDist = !p.lineShowDist
+		}
+		c.Invalidate()
+	}
+
+	if distOn && len(session.RulerWeapons) > 0 {
+		curW := p.rulerWeapon
+		if curW == "" {
+			curW = "both"
+		}
+		curIdx := 0
+		for i, rw := range session.RulerWeapons {
+			if rw.ID == curW {
+				curIdx = i
+				break
+			}
+		}
+		curLabel := session.RulerWeapons[curIdx].Label
+		btn := ui.Button(c.Key(keyPrefix+"rw-cycle"), curLabel+" ▾").Height(22).Padding(0, 8).
+			Tooltip("クリックで移動速度プリセットを切替（近接/ライフル・ナイフ・ピストル/SMG・ライフル・オペレーター・歩き・ネオン走）").
+			Background(ui.Hex(colorSelection).Alpha(0.16)).
+			Border(1, ui.Hex(colorSelection).Alpha(0.7)).TextColor(ui.Hex(colorSelection))
+		if btn.Clicked() {
+			next := session.RulerWeapons[(curIdx+1)%len(session.RulerWeapons)]
+			p.rulerWeapon = next.ID
+			if p.selected.valid() {
+				for i := range p.annotations {
+					if p.annotations[i].ID == p.selected.id && p.annotations[i].Label != "" {
+						p.pushUndo()
+						p.annotations[i].Label = session.RulerLabelForPoints(p.annotations[i].Points, p.rulerWeapon)
+						p.commitDrawing()
+						break
+					}
+				}
+			}
+			c.Invalidate()
+		}
+	}
 }
 
-func (a *App) drawToolContextBar(c *ui.Context, p *replaySession) {
+func (a *App) mapFloatingContextOverlay(c *ui.Context, p *replaySession) {
 	if p == nil {
 		return
 	}
-	isLine := p.tool == toolArrow || p.tool == toolPen
-	isRuler := p.tool == toolRuler
+	selIDs := p.selectedStratTokenIDs()
+	hasTokens := p.stratBoard != nil && len(selIDs) > 0
+	isLine := p.tool == toolArrow || p.tool == toolPen || p.tool == toolRuler
 	hasSelectedLine := p.selected.valid()
-	if !isLine && !isRuler && !hasSelectedLine {
+	if !hasTokens && !isLine && !hasSelectedLine {
 		return
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).
-		Padding(4, 10).Radius(6).Background(ui.Hex(colorBGPanel)).
-		Border(1, ui.Hex(colorBorderDecorative)).Children(func() {
-		if isLine || isRuler {
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				for _, kind := range []struct {
-					ruler bool
-					lbl   string
-				}{
-					{false, "描画"},
-					{true, "定規"},
-				} {
-					on := isRuler == kind.ruler
-					btn := ui.Button(c.Key("ctx-kind-"+kind.lbl), kind.lbl).Height(22).Padding(0, 8)
-					if on {
-						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
-							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
-					}
-					if btn.Clicked() {
-						if kind.ruler {
-							p.setTool(toolRuler)
-						} else if p.rulerFreehand {
-							p.setTool(toolPen)
-						} else {
-							p.setTool(toolArrow)
-						}
-						c.Invalidate()
-					}
-				}
-			})
+
+	ui.Row(c).Absolute().Left(12).Right(12).Bottom(12).Justify(ui.Center).Children(func() {
+		borderCol := ui.Hex(colorBorderDecorative)
+		if hasTokens {
+			borderCol = ui.Hex(colorSelection).Alpha(0.55)
 		}
-		if isRuler {
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				for _, rm := range []struct {
-					free bool
-					lbl  string
-				}{
-					{false, "直線"},
-					{true, "フリー"},
-				} {
-					on := p.rulerFreehand == rm.free
-					btn := ui.Button(c.Key("ctx-rmode-"+rm.lbl), rm.lbl).Height(22).Padding(0, 7)
-					if on {
-						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
-							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
-					}
-					if btn.Clicked() {
-						p.rulerFreehand = rm.free
-						c.Invalidate()
-					}
-				}
-			})
-			ui.Text(c, "速度").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
-			curW := p.rulerWeapon
-			if curW == "" {
-				curW = "both"
+		ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).
+			Padding(5, 10).Radius(8).
+			Background(ui.Hex(colorBGPanel).Alpha(0.94)).
+			Border(1, borderCol).Children(func() {
+			if hasTokens {
+				a.drawFloatingTokenInspector(c, p, selIDs)
+				return
 			}
-			for _, w := range session.RulerWeapons {
-				w := w
-				active := curW == w.ID
-				btn := ui.Button(c.Key("ctx-rw-"+w.ID), w.Label).Height(22).Padding(0, 7)
-				if active {
-					btn.Background(ui.Hex(colorSelection).Alpha(0.22)).
-						Border(1, ui.Hex(colorSelection)).TextColor(ui.Hex(colorSelection))
-				}
-				if btn.Clicked() {
-					p.rulerWeapon = w.ID
+			st, w := p.activeLineStyle()
+			a.drawLineStyleRow(c, p, "ctx-", st, w)
+		})
+	})
+}
+
+func (a *App) drawFloatingTokenInspector(c *ui.Context, p *replaySession, selIDs []string) {
+	step := p.currentStratStep()
+	if step == nil {
+		return
+	}
+	primary := step.FindToken(p.selectedTokenID)
+	if len(selIDs) > 1 {
+		ui.Textf(c, "%d件", len(selIDs)).FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorSelection))
+	}
+	if primary != nil && (primary.Shape == tactical.ShapeCircle || primary.Shape == tactical.ShapeCone ||
+		primary.Kind == tactical.TokenSmoke || primary.Kind == tactical.TokenMolly || primary.Kind == tactical.TokenCone) {
+		vis := primary.RangeVisible()
+		rLbl := "範囲"
+		btn := ui.Button(c.Key("tok-range"), rLbl).Height(22).Padding(0, 7).
+			Tooltip("スキル範囲円の表示 / アイコンのみ表示を切替")
+		if vis {
+			btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+				Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+		}
+		if btn.Clicked() {
+			p.pushUndo()
+			for _, id := range selIDs {
+				step.SetTokenShowRange(id, !vis)
+			}
+			a.saveStratBoard(p)
+			c.Invalidate()
+		}
+	}
+	if primary != nil && primary.Kind == tactical.TokenAgent {
+		curTeam := "ATK"
+		nextTeam := "defender"
+		if primary.Team == "defender" {
+			curTeam = "DEF"
+			nextTeam = "attacker"
+		}
+		if ui.Button(c.Key("tok-team"), curTeam+"切替").Height(22).Padding(0, 7).Clicked() {
+			p.pushUndo()
+			for _, id := range selIDs {
+				step.SetTokenTeam(id, nextTeam)
+			}
+			a.saveStratBoard(p)
+			c.Invalidate()
+		}
+	}
+	if len(selIDs) == 1 && primary != nil {
+		for _, zop := range []struct {
+			k, lbl, tip string
+			fn          func(string) bool
+		}{
+			{"z-top", "最前面", "最前面へ移動", step.BringTokenToFront},
+			{"z-up", "▲", "1つ前面へ", step.MoveTokenForward},
+			{"z-dn", "▼", "1つ背面へ", step.MoveTokenBackward},
+			{"z-bot", "最背面", "最背面へ移動", step.SendTokenToBack},
+		} {
+			if ui.Button(c.Key(zop.k), zop.lbl).Height(22).Padding(0, 6).Tooltip(zop.tip).Clicked() {
+				snap := p.snapshot()
+				if zop.fn(primary.ID) {
+					p.pushUndoWith(snap)
+					a.saveStratBoard(p)
 					c.Invalidate()
 				}
 			}
-			return
 		}
-		st, w := p.activeLineStyle()
-		a.drawLineStyleRow(c, p, "ctx-", st, w)
-	})
+	}
+	colors := a.activePalette().Colors
+	for _, hex := range colors {
+		hex := hex
+		sw := ui.Button(c.Key("tok-col-"+hex), "").Width(18).Height(18).Padding(0, 0).Tooltip("色を変更: " + hex)
+		sw.Draw(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(r, ui.Hex(hex), 4)
+			if primary != nil && strings.EqualFold(primary.Color, hex) {
+				pt.Stroke(r, ui.Hex(colorText), 4, 1.8)
+			}
+		})
+		if sw.Clicked() {
+			p.pushUndo()
+			for _, id := range selIDs {
+				step.SetTokenColor(id, hex)
+			}
+			a.saveStratBoard(p)
+			c.Invalidate()
+		}
+	}
+	if ui.Button(c.Key("tok-dup"), "複製").Height(22).Padding(0, 7).Tooltip("選択駒を複製 (Ctrl+D)").Clicked() {
+		if p.duplicateSelectedStratTokens() {
+			a.saveStratBoard(p)
+			c.Invalidate()
+		}
+	}
+	if ui.Button(c.Key("tok-del"), "削除").Height(22).Padding(0, 7).Label("選択駒を削除").Tooltip("選択中の駒を削除 (Delete)").Clicked() {
+		p.deleteSelectedStratToken()
+		a.saveStratBoard(p)
+		c.Invalidate()
+	}
 }

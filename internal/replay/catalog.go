@@ -98,3 +98,22 @@ func KnownMapDoors(mapURL string) map[string]KnownDoorSpec {
 	}
 	return embeddedMapDoors.Maps[mapURL]
 }
+
+func LookupAbilityByName(name string) (ActorAbilityRule, bool) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	if want == "" {
+		return ActorAbilityRule{}, false
+	}
+	var best ActorAbilityRule
+	found := false
+	for _, r := range embeddedActorCatalog.ExactRules {
+		if !strings.EqualFold(strings.TrimSpace(r.Name), want) {
+			continue
+		}
+		if !found || r.RadiusCm > best.RadiusCm || (r.RadiusCm == best.RadiusCm && r.LOSOccluded && !best.LOSOccluded) {
+			best = r
+			found = true
+		}
+	}
+	return best, found
+}

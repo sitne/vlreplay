@@ -255,6 +255,7 @@ func (p *replaySession) beginStratPlacementWithMods(localX, localY float32, keep
 		Y:           world[1],
 		RadiusCm:    sp.radiusCm,
 		Color:       sp.color,
+		LOSOccluded: sp.losOccluded,
 	})
 	p.selectSingleStratToken(tok.ID)
 	if sp.kind == tactical.TokenAgent && !keepArmed {
@@ -312,6 +313,7 @@ func (p *replaySession) endStratPlacement(canceled bool) bool {
 		EndY:        ey,
 		RadiusCm:    sp.radiusCm,
 		Color:       sp.color,
+		LOSOccluded: sp.losOccluded,
 	})
 	p.selectSingleStratToken(tok.ID)
 	p.pendingSave = true
@@ -644,19 +646,47 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 
 	case tok.Shape == tactical.ShapeCircle || tok.Kind == tactical.TokenSmoke || tok.Kind == tactical.TokenMolly:
 		if tok.RangeVisible() {
-			rPx := float32(cmToUvRadius(tok.RadiusCm, p.mapAsset) * vp.size)
-			if rPx < 14 {
-				rPx = 14
-			}
 			fillAlpha := float32(0.26)
 			if tok.Kind == tactical.TokenAbility {
-				fillAlpha = 0.14
+				fillAlpha = 0.16
 			}
-			fillCircle(pt, x, y, rPx, col.Alpha(fillAlpha*alphaScale))
-			if selected {
-				strokeCircle(pt, x, y, rPx, 3.0, ui.Hex(colorSelection))
-			} else {
-				strokeCircle(pt, x, y, rPx, 1.8, col.Alpha(0.9*alphaScale))
+			drewLOS := false
+			if tok.LOSOccluded && p.wallMask != nil && !p.display.ignoreWalls && tok.RadiusCm >= 400 {
+				rangeUv := cmToUvRadius(tok.RadiusCm, p.mapAsset)
+				origin := worldToRawUV(tok.X, tok.Y, p.mapAsset)
+				if poly := computeRadialLosUV(origin.u, origin.v, rangeUv, p.wallMask, nil, losRayCount); len(poly) >= 3 {
+					path := &ui.Path{}
+					for i := range poly {
+						ruv := rotateUV(poly[i], p.rotation)
+						px := float32(vp.originX + ruv.u*vp.size)
+						py := float32(vp.originY + ruv.v*vp.size)
+						if i == 0 {
+							path.MoveTo(px, py)
+						} else {
+							path.LineTo(px, py)
+						}
+					}
+					path.Close()
+					pt.FillPath(path, col.Alpha(fillAlpha*alphaScale))
+					if selected {
+						pt.StrokePath(path, 2.8, ui.Hex(colorSelection))
+					} else {
+						pt.StrokePath(path, 1.6, col.Alpha(0.85*alphaScale))
+					}
+					drewLOS = true
+				}
+			}
+			if !drewLOS {
+				rPx := float32(cmToUvRadius(tok.RadiusCm, p.mapAsset) * vp.size)
+				if rPx < 14 {
+					rPx = 14
+				}
+				fillCircle(pt, x, y, rPx, col.Alpha(fillAlpha*alphaScale))
+				if selected {
+					strokeCircle(pt, x, y, rPx, 3.0, ui.Hex(colorSelection))
+				} else {
+					strokeCircle(pt, x, y, rPx, 1.8, col.Alpha(0.9*alphaScale))
+				}
 			}
 		}
 		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)

@@ -28,8 +28,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"math"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/minimap"
@@ -390,6 +393,13 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		analysis.Transform = transformRecord(transform)
 	}
 
+	var pool *detectPool
+	defer func() {
+		if pool != nil {
+			_ = pool.close()
+		}
+	}()
+
 	frameIndex := 0
 	err = source.Frames(ctx, func(frame SourceFrame) error {
 		if err := ctx.Err(); err != nil {
@@ -420,13 +430,11 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			}
 			switch {
 			case bestOK && best.Score >= cfg.acceptAlign:
-				// Good enough: start the analysis on this frame.
 			case attempts > cfg.alignSkip:
 				if !bestOK {
 					return cfg.alignFailure(attempts, lastAlignErr, bestSeen)
 				}
 			default:
-				// One of the skipped leading frames.
 				return nil
 			}
 			classical, err := cfg.newDetector(best)
@@ -444,6 +452,19 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			searching = false
 		}
 
+		if pool == nil {
+			if _, safe := detector.(*minimap.ClassicalDetector); safe && runtime.NumCPU() > 1 {
+				pool = startDetectPool(detector, roi, transform, tracker, analysis)
+			}
+		}
+		if pool != nil {
+			if submitErr := pool.submit(frameIndex, frame.TMs, frame.Image); submitErr != nil {
+				return submitErr
+			}
+			frameIndex++
+			return nil
+		}
+
 		candidates, err := detector.Detect(frame.Image, roi)
 		if err != nil {
 			return fmt.Errorf("vodanalyze: detect at %d ms: %w", frame.TMs, err)
@@ -455,8 +476,16 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		frameIndex++
 		return nil
 	})
+	var poolErr error
+	if pool != nil {
+		poolErr = pool.close()
+		pool = nil
+	}
 	if err != nil {
 		return nil, err
+	}
+	if poolErr != nil {
+		return nil, poolErr
 	}
 	if searching && attempts > 0 {
 		// The source ended inside the alignment window: report the alignment
@@ -745,4 +774,122 @@ func transformRecord(t minimap.Transform) Transform {
 		Size:  t.Size,
 		Score: roundScore(t.Score),
 	}
+}
+
+type detectSlot struct {
+	idx        int
+	tMs        int64
+	img        image.Image
+	candidates []minimap.Candidate
+	err        error
+	done       chan struct{}
+}
+
+type detectPool struct {
+	roi      image.Rectangle
+	jobs     chan *detectSlot
+	ordered  chan *detectSlot
+	colDone  chan struct{}
+	mu       sync.Mutex
+	firstErr error
+	closed   bool
+	wg       sync.WaitGroup
+}
+
+func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform minimap.Transform, tracker *tracker, analysis *Analysis) *detectPool {
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 2 {
+		workers = 2
+	}
+	p := &detectPool{
+		roi:     roi,
+		jobs:    make(chan *detectSlot, workers*2),
+		ordered: make(chan *detectSlot, workers*2),
+		colDone: make(chan struct{}),
+	}
+	for i := 0; i < workers; i++ {
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			for slot := range p.jobs {
+				if p.err() == nil {
+					slot.candidates, slot.err = detector.Detect(slot.img, roi)
+				}
+				slot.img = nil
+				close(slot.done)
+			}
+		}()
+	}
+	go func() {
+		defer close(p.colDone)
+		for slot := range p.ordered {
+			<-slot.done
+			if p.err() != nil {
+				continue
+			}
+			if slot.err != nil {
+				p.setErr(fmt.Errorf("vodanalyze: detect at %d ms: %w", slot.tMs, slot.err))
+				continue
+			}
+			analysis.Frames = append(analysis.Frames, Frame{
+				TMs:    slot.tMs,
+				Agents: tracker.update(slot.idx, slot.candidates, transform),
+			})
+		}
+	}()
+	return p
+}
+
+func (p *detectPool) err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.firstErr
+}
+
+func (p *detectPool) setErr(err error) {
+	p.mu.Lock()
+	if p.firstErr == nil {
+		p.firstErr = err
+	}
+	p.mu.Unlock()
+}
+
+func (p *detectPool) submit(idx int, tMs int64, src image.Image) error {
+	if err := p.err(); err != nil {
+		return err
+	}
+	slot := &detectSlot{
+		idx:  idx,
+		tMs:  tMs,
+		img:  cropROIImage(src, p.roi),
+		done: make(chan struct{}),
+	}
+	p.jobs <- slot
+	p.ordered <- slot
+	return p.err()
+}
+
+func (p *detectPool) close() error {
+	if p.closed {
+		return p.err()
+	}
+	p.closed = true
+	close(p.jobs)
+	close(p.ordered)
+	p.wg.Wait()
+	<-p.colDone
+	return p.err()
+}
+
+func cropROIImage(src image.Image, roi image.Rectangle) image.Image {
+	b := roi.Intersect(src.Bounds())
+	if b.Empty() {
+		return src
+	}
+	dst := image.NewRGBA(b)
+	draw.Draw(dst, b, src, b.Min, draw.Src)
+	return dst
 }

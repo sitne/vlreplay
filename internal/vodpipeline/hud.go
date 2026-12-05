@@ -32,6 +32,13 @@ type hudSampler struct {
 	streakStart int64
 	streakEnd   int64
 	streakLen   int
+
+	lastScoreLeft  []uint8
+	lastScoreRight []uint8
+	lastScoreAtk   int
+	lastScoreDef   int
+	haveLastScore  bool
+	scoreCacheHits int
 }
 
 // newHUDSampler builds a sampler for one run.
@@ -89,9 +96,32 @@ func (h *hudSampler) readTimer(ctx context.Context, frame image.Image) (int, boo
 // Both sides must be read: internal/rounds votes the pair, never one side on
 // its own.
 func (h *hudSampler) readScore(ctx context.Context, frame image.Image) (int, int, bool) {
-	left, leftOK := h.read(ctx, frame, h.layout.LeftScore)
-	right, rightOK := h.read(ctx, frame, h.layout.RightScore)
-	if !leftOK || !rightOK {
+	leftBounds := h.layout.LeftScore.Bounds(frame.Bounds())
+	rightBounds := h.layout.RightScore.Bounds(frame.Bounds())
+	if leftBounds.Empty() || rightBounds.Empty() {
+		return 0, 0, false
+	}
+	leftCrop := crop(frame, leftBounds)
+	rightCrop := crop(frame, rightBounds)
+	leftLuma, leftContrast := lumaFingerprint(leftCrop)
+	rightLuma, rightContrast := lumaFingerprint(rightCrop)
+
+	if h.haveLastScore && h.scoreCacheHits < 20 &&
+		leftContrast >= 16 && rightContrast >= 16 &&
+		lumaMeanAbsDiff(leftLuma, h.lastScoreLeft) < 1.5 &&
+		lumaMeanAbsDiff(rightLuma, h.lastScoreRight) < 1.5 {
+		h.scoreCacheHits++
+		return h.lastScoreAtk, h.lastScoreDef, true
+	}
+
+	left, err := h.reader.Read(ctx, leftCrop)
+	if err != nil {
+		h.haveLastScore = false
+		return 0, 0, false
+	}
+	right, err := h.reader.Read(ctx, rightCrop)
+	if err != nil {
+		h.haveLastScore = false
 		return 0, 0, false
 	}
 	combined := hudocr.Raw{
@@ -100,9 +130,52 @@ func (h *hudSampler) readScore(ctx context.Context, frame image.Image) (int, int
 	}
 	value, ok := hudocr.Interpret(combined, hudocr.KindScore)
 	if !ok {
+		h.haveLastScore = false
 		return 0, 0, false
 	}
+	h.lastScoreLeft = leftLuma
+	h.lastScoreRight = rightLuma
+	h.lastScoreAtk = value.Left
+	h.lastScoreDef = value.Right
+	h.haveLastScore = true
+	h.scoreCacheHits = 0
 	return value.Left, value.Right, true
+}
+
+func lumaFingerprint(img image.Image) ([]uint8, uint8) {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	out := make([]uint8, 0, w*h)
+	var minL, maxL uint8 = 255, 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			l := uint8((299*(r>>8) + 587*(g>>8) + 114*(bl>>8)) / 1000)
+			out = append(out, l)
+			if l < minL {
+				minL = l
+			}
+			if l > maxL {
+				maxL = l
+			}
+		}
+	}
+	return out, maxL - minL
+}
+
+func lumaMeanAbsDiff(a, b []uint8) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 255
+	}
+	var sum int
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
+		}
+		sum += d
+	}
+	return float64(sum) / float64(len(a))
 }
 
 // read crops one HUD rectangle and runs OCR on it.

@@ -34,10 +34,10 @@ func mergeSyncedMetadata(meta, synced *Metadata) {
 		existing.YScalarToAdd = local.YScalarToAdd
 		// Keep the locally decoded images; only take the remote fallback when
 		// there is nothing local to show.
-		if existing.DisplayIconPath == nil || remoteAssetURL(existing.DisplayIconPath) {
+		if shouldReplaceAsset(existing.DisplayIconPath, local.DisplayIconPath) {
 			existing.DisplayIconPath = local.DisplayIconPath
 		}
-		if existing.ListViewIconPath == nil || remoteAssetURL(existing.ListViewIconPath) {
+		if shouldReplaceAsset(existing.ListViewIconPath, local.ListViewIconPath) {
 			existing.ListViewIconPath = local.ListViewIconPath
 		}
 		meta.MapsByUrl[url] = existing
@@ -55,10 +55,10 @@ func mergeSyncedMetadata(meta, synced *Metadata) {
 		existing.DeveloperName = local.DeveloperName
 		existing.Role = local.Role
 		existing.RoleColor = local.RoleColor
-		if existing.IconPath == nil || remoteAssetURL(existing.IconPath) {
+		if shouldReplaceAsset(existing.IconPath, local.IconPath) {
 			existing.IconPath = local.IconPath
 		}
-		if existing.KillfeedPath == nil || remoteAssetURL(existing.KillfeedPath) {
+		if shouldReplaceAsset(existing.KillfeedPath, local.KillfeedPath) {
 			existing.KillfeedPath = local.KillfeedPath
 		}
 		for slot, localAbility := range local.Abilities {
@@ -68,7 +68,7 @@ func mergeSyncedMetadata(meta, synced *Metadata) {
 				continue
 			}
 			existingAbility.DisplayName = localAbility.DisplayName
-			if existingAbility.IconPath == nil || remoteAssetURL(existingAbility.IconPath) {
+			if shouldReplaceAsset(existingAbility.IconPath, localAbility.IconPath) {
 				existingAbility.IconPath = localAbility.IconPath
 			}
 			existing.Abilities[slot] = existingAbility
@@ -90,14 +90,24 @@ func mergeSyncedMetadata(meta, synced *Metadata) {
 		if local.AssetPath != "" {
 			existing.AssetPath = local.AssetPath
 		}
-		if existing.DisplayIconPath == nil || remoteAssetURL(existing.DisplayIconPath) {
+		if shouldReplaceAsset(existing.DisplayIconPath, local.DisplayIconPath) {
 			existing.DisplayIconPath = local.DisplayIconPath
 		}
-		if existing.KillStreamIconPath == nil || remoteAssetURL(existing.KillStreamIconPath) {
+		if shouldReplaceAsset(existing.KillStreamIconPath, local.KillStreamIconPath) {
 			existing.KillStreamIconPath = local.KillStreamIconPath
 		}
 		meta.WeaponsByName[name] = existing
 	}
+}
+
+func shouldReplaceAsset(existing, incoming *string) bool {
+	if incoming == nil || strings.TrimSpace(*incoming) == "" {
+		return false
+	}
+	if existing == nil || remoteAssetURL(existing) {
+		return true
+	}
+	return strings.HasPrefix(*existing, "/assets/bundled/") && strings.HasPrefix(*incoming, "/assets/local/")
 }
 
 func remoteAssetURL(path *string) bool {

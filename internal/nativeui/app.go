@@ -165,6 +165,7 @@ func New(paths config.Paths) *App {
 
 	exportsDir := filepath.Join(dataDirOf(paths), "exports")
 	exports := videoexport.NewManager(exportsDir)
+	exports.SetToolsDir(filepath.Join(dataDirOf(paths), "tools"))
 	exports.CleanupStale()
 	a.exports = exports
 	a.exportAPI = exports

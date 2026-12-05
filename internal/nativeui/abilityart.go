@@ -60,8 +60,10 @@ func (a *App) abilityIconAssetPaths(iconPath, ownerAgentUUID, abilitySlot, name 
 		case strings.HasPrefix(raw, "/assets/"):
 			add(raw)
 		case strings.HasPrefix(raw, "/api/assets/image/"):
-			add("local/" + strings.TrimPrefix(raw, "/api/assets/image/"))
-			add("vlrr/" + strings.TrimPrefix(raw, "/api/assets/image/"))
+			suffix := strings.TrimPrefix(raw, "/api/assets/image/")
+			add("local/" + suffix)
+			add("bundled/" + suffix)
+			add("vlrr/" + suffix)
 		default:
 			// A bundle may carry the cache's relative key directly.
 			add(raw)

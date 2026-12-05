@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,7 +176,8 @@ type session struct {
 // Manager owns the export directory and the (at most one) live ffmpeg session.
 // Its zero value is not usable; call NewManager.
 type Manager struct {
-	dir string
+	dir      string
+	toolsDir string
 
 	mu            sync.Mutex
 	sessions      map[string]*session
@@ -206,10 +208,51 @@ func FindFFmpeg() string {
 	return p
 }
 
+func FindFFmpegIn(dirs ...string) string {
+	if p := FindFFmpeg(); p != "" {
+		return p
+	}
+	bin := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		bin = "ffmpeg.exe"
+	}
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, bin)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
+
+func (m *Manager) SetToolsDir(dir string) {
+	m.mu.Lock()
+	m.toolsDir = strings.TrimSpace(dir)
+	m.mu.Unlock()
+}
+
+func (m *Manager) findFFmpeg() string {
+	m.mu.Lock()
+	toolsDir := m.toolsDir
+	m.mu.Unlock()
+	var dirs []string
+	if toolsDir != "" {
+		dirs = append(dirs, toolsDir)
+	}
+	if strings.TrimSpace(m.dir) != "" {
+		dirs = append(dirs, filepath.Join(filepath.Dir(m.dir), "tools"))
+	}
+	return FindFFmpegIn(dirs...)
+}
+
 // Capabilities reports whether ffmpeg is available plus the accepted sizes,
 // frame rates, quality presets, and batch limit.
 func (m *Manager) Capabilities() Capabilities {
-	path := FindFFmpeg()
+	path := m.findFFmpeg()
 	sizes := make([]Size, 0, len(allowedSizes))
 	for _, s := range allowedSizes {
 		sizes = append(sizes, Size{Width: s[0], Height: s[1]})
@@ -311,7 +354,7 @@ func (m *Manager) Start(width, height, fps int, quality, filenameHint string) (*
 	if !ok {
 		return nil, statusError(400, "unsupported quality preset")
 	}
-	ffmpegBin := FindFFmpeg()
+	ffmpegBin := m.findFFmpeg()
 	if ffmpegBin == "" {
 		return nil, statusError(503, "ffmpeg was not found on PATH")
 	}

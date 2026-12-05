@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -44,6 +45,9 @@ func Run(paths config.Paths, opts LaunchOptions) error {
 	mygo.App.SetName("vlreplay")
 	app := New(paths)
 	app.appVersion = opts.AppVersion
+	if app.svc != nil && strings.TrimSpace(opts.AppVersion) != "" {
+		app.svc.SetVersion(opts.AppVersion)
+	}
 	defer app.shutdown()
 
 	// Startup gate (BOOT-1/BOOT-5): the desktop window opens on a loading panel

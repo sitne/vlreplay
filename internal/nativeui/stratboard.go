@@ -533,7 +533,7 @@ func (a *App) drawStratTokens(p *replaySession, pt *ui.Painter, vp mapViewport) 
 					x2, y2 := vp.worldToCanvas(p.mapAsset, p.rotation, curTok.X, curTok.Y)
 					if math.Hypot(x2-x1, y2-y1) > 10 {
 						col := ui.Hex(curTok.Color).Alpha(0.55)
-						pt.Line(float32(x1), float32(y1), float32(x2), float32(y2), 2.0, col)
+						pt.StrokePath((&ui.Path{}).MoveTo(float32(x1), float32(y1)).LineTo(float32(x2), float32(y2)).Dash(0, 6, 4), 2.0, col)
 					}
 					break
 				}
@@ -588,13 +588,14 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 	case tok.Shape == tactical.ShapeWall || tok.Kind == tactical.TokenWall:
 		ex, ey := vp.worldToCanvas(p.mapAsset, p.rotation, tok.EndX, tok.EndY)
 		x2, y2 := float32(ex), float32(ey)
+		wallPath := (&ui.Path{}).MoveTo(x, y).LineTo(x2, y2)
 		if selected {
-			pt.Line(x, y, x2, y2, 11, ui.Hex(colorSelection).Alpha(0.55))
+			pt.StrokePath(wallPath, 11, ui.Hex(colorSelection).Alpha(0.55))
 		}
 		// Outer tactical barrier glow + dark contrast core + bright wall beam.
-		pt.Line(x, y, x2, y2, 9, col.Alpha(0.26*alphaScale))
-		pt.Line(x, y, x2, y2, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alphaScale))
-		pt.Line(x, y, x2, y2, 2.6, col.Alpha(0.95*alphaScale))
+		pt.StrokePath(wallPath, 9, col.Alpha(0.26*alphaScale))
+		pt.StrokePath(wallPath, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alphaScale))
+		pt.StrokePath(wallPath, 2.6, col.Alpha(0.95*alphaScale))
 		// Endpoint caps.
 		if selected && !ghost {
 			fillCircle(pt, x, y, 6, ui.Hex(colorSelection))
@@ -633,7 +634,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 			} else {
 				pt.StrokePath(cone, 1.4, col.Alpha(0.85*alphaScale))
 			}
-			pt.Line(x, y, x2, y2, 1.6, col.Alpha(0.9*alphaScale))
+			pt.StrokePath((&ui.Path{}).MoveTo(x, y).LineTo(x2, y2), 1.6, col.Alpha(0.9*alphaScale))
 			if selected && !ghost {
 				fillCircle(pt, x2, y2, 6, ui.Hex(colorSelection))
 				strokeCircle(pt, x2, y2, 6, 1.5, ui.Hex(colorBGDeep))

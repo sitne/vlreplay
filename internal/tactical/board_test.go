@@ -110,3 +110,24 @@ func TestResolveAbilitySpecAndTwoPointTokens(t *testing.T) {
 		t.Fatalf("moved wall = %+v, want (150,200)->(350,200)", moved)
 	}
 }
+
+func TestResolveAbilitySpecUsesActorCatalogRadii(t *testing.T) {
+	cases := []struct {
+		agent, slot, name string
+		wantRadius        float64
+		wantLOS           bool
+	}{
+		{"Sova", "Ability2", "Recon Bolt", 2900, true},
+		{"Fade", "Ability2", "Haunt", 2500, true},
+		{"KAY/O", "Ability2", "ZERO/point", 1500, false},
+		{"Killjoy", "Ultimate", "Lockdown", 3250, false},
+		{"Omen", "Ability2", "Dark Cover", 410, false},
+	}
+	for _, tc := range cases {
+		got := ResolveAbilitySpec(tc.agent, tc.slot, tc.name)
+		if got.RadiusCm != tc.wantRadius || got.LOSOccluded != tc.wantLOS {
+			t.Fatalf("ResolveAbilitySpec(%s, %s) = {RadiusCm:%v LOS:%v}, want {RadiusCm:%v LOS:%v}",
+				tc.agent, tc.name, got.RadiusCm, got.LOSOccluded, tc.wantRadius, tc.wantLOS)
+		}
+	}
+}

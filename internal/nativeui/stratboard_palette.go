@@ -42,6 +42,7 @@ type stratPlacement struct {
 	iconPath    string
 	radiusCm    float64
 	color       string
+	losOccluded bool
 }
 
 func (sp *stratPlacement) isTwoPoint() bool {
@@ -604,6 +605,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 									iconPath:    iconPath,
 									radiusCm:    spec.RadiusCm,
 									color:       spec.Color,
+									losOccluded: spec.LOSOccluded,
 								})
 								c.Invalidate()
 							}

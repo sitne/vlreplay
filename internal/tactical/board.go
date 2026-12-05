@@ -55,6 +55,7 @@ type BoardToken struct {
 	RadiusCm    float64 `json:"radiusCm,omitempty"`
 	Color       string  `json:"color,omitempty"`
 	ShowRange   *bool   `json:"showRange,omitempty"`
+	LOSOccluded bool    `json:"losOccluded,omitempty"`
 }
 
 func (tok BoardToken) RangeVisible() bool {

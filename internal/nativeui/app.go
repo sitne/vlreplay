@@ -515,6 +515,7 @@ type replaySession struct {
 	marqueeEndY           float32
 	rulerWeapon           string
 	rulerFreehand         bool
+	lastDrawTool          tacticalTool
 	stratShowGhost        bool
 	stratStepDelConfirm   int
 	stratTeam             string

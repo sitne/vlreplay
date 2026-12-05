@@ -535,3 +535,90 @@ func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string
 		})
 	})
 }
+
+func (a *App) drawToolContextBar(c *ui.Context, p *replaySession) {
+	if p == nil {
+		return
+	}
+	isLine := p.tool == toolArrow || p.tool == toolPen
+	isRuler := p.tool == toolRuler
+	hasSelectedLine := p.selected.valid()
+	if !isLine && !isRuler && !hasSelectedLine {
+		return
+	}
+	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).
+		Padding(4, 10).Radius(6).Background(ui.Hex(colorBGPanel)).
+		Border(1, ui.Hex(colorBorderDecorative)).Children(func() {
+		if isLine || isRuler {
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				for _, kind := range []struct {
+					ruler bool
+					lbl   string
+				}{
+					{false, "描画"},
+					{true, "定規"},
+				} {
+					on := isRuler == kind.ruler
+					btn := ui.Button(c.Key("ctx-kind-"+kind.lbl), kind.lbl).Height(22).Padding(0, 8)
+					if on {
+						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+					}
+					if btn.Clicked() {
+						if kind.ruler {
+							p.setTool(toolRuler)
+						} else if p.rulerFreehand {
+							p.setTool(toolPen)
+						} else {
+							p.setTool(toolArrow)
+						}
+						c.Invalidate()
+					}
+				}
+			})
+		}
+		if isRuler {
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				for _, rm := range []struct {
+					free bool
+					lbl  string
+				}{
+					{false, "直線"},
+					{true, "フリー"},
+				} {
+					on := p.rulerFreehand == rm.free
+					btn := ui.Button(c.Key("ctx-rmode-"+rm.lbl), rm.lbl).Height(22).Padding(0, 7)
+					if on {
+						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
+							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+					}
+					if btn.Clicked() {
+						p.rulerFreehand = rm.free
+						c.Invalidate()
+					}
+				}
+			})
+			ui.Text(c, "速度").FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+			curW := p.rulerWeapon
+			if curW == "" {
+				curW = "both"
+			}
+			for _, w := range session.RulerWeapons {
+				w := w
+				active := curW == w.ID
+				btn := ui.Button(c.Key("ctx-rw-"+w.ID), w.Label).Height(22).Padding(0, 7)
+				if active {
+					btn.Background(ui.Hex(colorSelection).Alpha(0.22)).
+						Border(1, ui.Hex(colorSelection)).TextColor(ui.Hex(colorSelection))
+				}
+				if btn.Clicked() {
+					p.rulerWeapon = w.ID
+					c.Invalidate()
+				}
+			}
+			return
+		}
+		st, w := p.activeLineStyle()
+		a.drawLineStyleRow(c, p, "ctx-", st, w)
+	})
+}

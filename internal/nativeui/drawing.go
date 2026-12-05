@@ -755,6 +755,9 @@ func (p *replaySession) setTool(tool tacticalTool) {
 	p.cancelGesture()
 	p.clearSelection()
 	p.tool = tool
+	if tool == toolArrow || tool == toolPen || tool == toolRuler {
+		p.lastDrawTool = tool
+	}
 	p.eraseHover = drawHit{}
 	p.dragging = false
 	if tool != toolPan {

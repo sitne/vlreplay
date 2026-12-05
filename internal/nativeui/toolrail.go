@@ -72,9 +72,9 @@ func (a *App) toolRail(c *ui.Context, p *replaySession) {
 			a.toolRailFold(c, true)
 			return
 		}
-		for _, spec := range tacticalTools {
-			a.toolRailToolButton(c, p, spec)
-		}
+		a.toolRailToolButton(c, p, tacticalTools[0])
+		a.toolRailUnifiedLineButton(c, p)
+		a.toolRailToolButton(c, p, tacticalTools[4])
 		toolRailDivider(c)
 		a.toolRailHistory(c, p)
 		a.toolRailDestructive(c, p)
@@ -168,13 +168,17 @@ func (a *App) toolRailDestructive(c *ui.Context, p *replaySession) {
 	deleteBtn.Children(func() {
 		ui.Icon(c, uiIconTrash).Size(toolRailIconSize, toolRailIconSize)
 	})
-	deleteBtn = disabledControl(deleteBtn, !p.selected.valid(),
-		"選択中の描画を削除 (Delete / Backspace)", "選択中の描画がありません")
-	if p.selected.valid() {
+	hasSel := p.selected.valid() || p.hasSelectedStratTokens()
+	deleteBtn = disabledControl(deleteBtn, !hasSel,
+		"選択中の要素を削除 (Delete / Backspace)", "選択中の要素がありません")
+	if hasSel {
 		deleteBtn.TextColor(ui.Hex(colorDanger))
 	}
 	if deleteBtn.Clicked() {
-		if p.deleteSelected() {
+		if p.deleteSelected() || p.deleteSelectedStratToken() {
+			if p.stratBoard != nil {
+				a.saveStratBoard(p)
+			}
 			c.Invalidate()
 		}
 	}
@@ -305,6 +309,49 @@ func (a *App) toolRailFold(c *ui.Context, collapsed bool) {
 	if button.Clicked() {
 		a.settings.toolRailCollapsed = !collapsed
 		a.saveNativeState()
+		c.Invalidate()
+	}
+}
+
+func (a *App) toolRailUnifiedLineButton(c *ui.Context, p *replaySession) {
+	active := p.tool == toolArrow || p.tool == toolPen || p.tool == toolRuler
+	icon := drawToolIcons[toolArrow]
+	switch p.tool {
+	case toolPen:
+		icon = drawToolIcons[toolPen]
+	case toolRuler:
+		icon = drawToolIcons[toolRuler]
+	default:
+		if p.lastDrawTool == toolPen || p.lastDrawTool == toolRuler {
+			icon = drawToolIcons[p.lastDrawTool]
+		}
+	}
+	button := ui.Button(c.Key("tool-line"), "").
+		Size(controlHitSize, controlHitSize).
+		Padding(0).
+		Role(ui.RoleToggleButton).
+		Checked(active).
+		KeyShortcuts(0, ui.KeyA).
+		TextColor(ui.Hex(colorTextMuted))
+	button.Children(func() {
+		ui.Icon(c, icon).Size(toolRailIconSize, toolRailIconSize)
+	})
+	if active {
+		button.Background(ui.Hex(colorAccent).Alpha(0.22)).
+			Border(1, ui.Hex(colorAccent)).
+			TextColor(ui.Hex(colorAccentStrong))
+	}
+	button.Tooltip("線・距離計測 (A: 直線 / D: フリー / M: 定規) · もう一度押すと移動に戻る").Label("線")
+	if button.Clicked() {
+		if active {
+			a.clickTool(p, toolPan)
+		} else {
+			target := p.lastDrawTool
+			if target != toolArrow && target != toolPen && target != toolRuler {
+				target = toolArrow
+			}
+			a.clickTool(p, target)
+		}
 		c.Invalidate()
 	}
 }

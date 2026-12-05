@@ -186,8 +186,8 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 	}
 
 	// 8. Draw a tactical arrow using the left tool rail (automatically disarms placement).
-	if err := tt.Click("直線"); err != nil {
-		t.Fatalf("click 直線 tool: %v", err)
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("click 線 tool: %v", err)
 	}
 	tt.Frame()
 	if p.stratArmed != nil {

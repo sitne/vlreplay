@@ -54,7 +54,6 @@ type App struct {
 	api pickerAPI
 
 	artCache
-	webBridge  webBridge
 	appVersion string
 	update     updateState
 	fileIO     fileIOState

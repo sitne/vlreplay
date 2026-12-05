@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -389,4 +391,18 @@ func (a *App) spawnUIJob(work func() func()) {
 			a.deferToUI(apply)
 		}
 	})
+}
+
+func openExternalURL(a *App, target string) error {
+	if a != nil && a.openPath != nil {
+		return a.openPath(target)
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
+	case "darwin":
+		return exec.Command("open", target).Start()
+	default:
+		return exec.Command("xdg-open", target).Start()
+	}
 }

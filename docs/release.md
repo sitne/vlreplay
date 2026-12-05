@@ -5,7 +5,6 @@
 ## 1. リリースを切る
 
 1. `VERSION`・`mygo.json`（`version`）・`packaging/vlreplay.iss`（`AppVersion`）を新しい `MAJOR.MINOR.PATCH` に揃えて PR をマージする。
-   - `cmd/wasm`・`internal/replay`・`internal/assets` を変更した場合は先に `go generate ./internal/web` の差分もコミットする。
 2. `main` からリリースワークフローを起動する（または一致する `v<version>` タグを push）:
    ```bash
    gh workflow run release.yml --ref main -f tag=v0.6.3

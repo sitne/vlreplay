@@ -1,7 +1,6 @@
 package ingest
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -12,19 +11,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/config"
-	"github.com/sitne/vlreplay/internal/procutil"
 	"github.com/sitne/vlreplay/internal/vrf"
 )
 
@@ -598,97 +594,8 @@ func (m *Manager) updateJob(jobID, status string, progress float64, message, err
 func (m *Manager) defaultRunVRF(vrfPath string, onProgress func(progress float64, msg string)) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-
-	// Prefer the built-in Pure Go + vrfkit pipeline (zero Python / uv required).
-	if vrf.FindVRFKit(m.paths) != "" || runtime.GOOS == "windows" {
-		meta, _ := assets.NewStore(m.paths).GetMetadata()
-		return vrf.ParseVRF(ctx, m.paths, vrfPath, meta, onProgress)
-	}
-
-	var cmd *exec.Cmd
-	rootValid := false
-	if m.paths.VLRRRootDir != "" {
-		if info, err := os.Stat(m.paths.VLRRRootDir); err == nil && info.IsDir() {
-			rootValid = true
-		}
-	}
-
-	if rootValid {
-		vlrrExe := filepath.Join(m.paths.VLRRRootDir, ".venv", "Scripts", "vlrr.exe")
-		if st, err := os.Stat(vlrrExe); err == nil && !st.IsDir() {
-			cmd = exec.CommandContext(ctx, vlrrExe, "parse", vrfPath)
-		} else if _, err := exec.LookPath("uv"); err == nil {
-			cmd = exec.CommandContext(ctx, "uv", "run", "--project", m.paths.VLRRRootDir, "vlrr", "parse", vrfPath)
-		}
-		if cmd != nil {
-			cmd.Dir = m.paths.VLRRRootDir
-		}
-	}
-	if cmd == nil {
-		if globalVLRR, err := exec.LookPath("vlrr"); err == nil {
-			cmd = exec.CommandContext(ctx, globalVLRR, "parse", vrfPath)
-		}
-	}
-	if cmd == nil {
-		return "", errors.New("vrfkit バイナリが見つかりません（環境変数 VRFKIT_BIN にパスを指定するか、実行ファイルと同じフォルダに vrfkit を配置してください）")
-	}
-	// The app is a GUI process: never flash a console window for the parser.
-	procutil.HideWindow(cmd)
-
-	pr, pw := io.Pipe()
-	cmd.Stdout = pw
-	cmd.Stderr = pw
-	if err := cmd.Start(); err != nil {
-		_ = pw.Close()
-		_ = pr.Close()
-		return "", fmt.Errorf("vlrr 実行の起動に失敗しました: %w", err)
-	}
-
-	var parsedID string
-	var tailLines []string
-	scanDone := make(chan struct{})
-	go func() {
-		defer close(scanDone)
-		sc := bufio.NewScanner(pr)
-		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
-			}
-			tailLines = append(tailLines, line)
-			if len(tailLines) > 12 {
-				tailLines = tailLines[len(tailLines)-12:]
-			}
-			if pm := progressLineRe.FindStringSubmatch(line); len(pm) == 3 {
-				if pct, convErr := strconv.Atoi(pm[1]); convErr == nil {
-					onProgress(float64(pct)/100.0, strings.TrimSpace(pm[2]))
-				}
-			}
-			if bm := bundleReadyRe.FindStringSubmatch(line); len(bm) == 2 {
-				bundleDir := strings.TrimSpace(bm[1])
-				parsedID = filepath.Base(filepath.Dir(bundleDir))
-			}
-		}
-		if err := sc.Err(); err != nil {
-			tailLines = append(tailLines, "scanner error: "+err.Error())
-			_, _ = io.Copy(io.Discard, pr)
-		}
-	}()
-
-	waitErr := cmd.Wait()
-	_ = pw.Close()
-	<-scanDone
-	_ = pr.Close()
-
-	if waitErr != nil {
-		detail := strings.Join(tailLines, " | ")
-		if detail != "" {
-			return "", fmt.Errorf("%v: %s", waitErr, detail)
-		}
-		return "", waitErr
-	}
-	return parsedID, nil
+	meta, _ := assets.NewStore(m.paths).GetMetadata()
+	return vrf.ParseVRF(ctx, m.paths, vrfPath, meta, onProgress)
 }
 
 // GetJob returns the latest snapshot of an ingest job (polling v2t for active remote jobs).

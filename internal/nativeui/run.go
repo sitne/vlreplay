@@ -164,6 +164,5 @@ func mainWindowOptions(app *App) mygo.WindowOptions {
 func (a *App) shutdown() {
 	if a.exports != nil {
 		a.exports.Shutdown()
-		a.webBridge.close()
 	}
 }

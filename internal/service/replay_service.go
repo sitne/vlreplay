@@ -330,3 +330,9 @@ func (s *ReplayService) ImportRIBURL(ctx context.Context, rawURL string) (librar
 	filename := fmt.Sprintf("rib_%s_%s.json", parsed.MatchID, parsed.MapID)
 	return s.library.ImportReplayBytes(filename, raw)
 }
+
+func (s *ReplayService) SetVersion(v string) {
+	if trimmed := strings.TrimSpace(v); trimmed != "" {
+		s.version = trimmed
+	}
+}

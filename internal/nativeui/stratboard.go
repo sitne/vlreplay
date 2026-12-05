@@ -33,6 +33,7 @@ type stratPickerState struct {
 	err      string
 	scroll   ui.ScrollState
 	deleteID string
+	query    string
 }
 
 func (a *App) stratBoardStore() *tactical.BoardStore {
@@ -1118,10 +1119,11 @@ func (a *App) stratBoardModal(c *ui.Context) {
 			})
 
 			// Saved boards list.
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
 				ui.Textf(c, "保存済みの戦術ボード (%d)", len(a.stratPicker.boards)).
 					FontSize(fontSizeBody).Bold().TextColor(ui.Hex(colorText))
-				ui.Spacer(c)
+				ui.TextInput(c.Key("strat-search"), &a.stratPicker.query).
+					Grow(1).Label("ボード検索").Placeholder("タイトル・マップ名で絞り込み…")
 				if ui.Button(c.Key("strat-json-import"), "JSON読込").MinHeight(hitSize).Padding(4, 10).Clicked() {
 					a.importStratBoardJSON()
 					c.Invalidate()
@@ -1136,8 +1138,13 @@ func (a *App) stratBoardModal(c *ui.Context) {
 			scroll.TrackScroll(&a.stratPicker.scroll)
 			scroll.Children(func() {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					q := strings.ToLower(strings.TrimSpace(a.stratPicker.query))
 					for _, sb := range a.stratPicker.boards {
 						sb := sb
+						if q != "" && !strings.Contains(strings.ToLower(sb.Title), q) &&
+							!strings.Contains(strings.ToLower(sb.MapName), q) {
+							continue
+						}
 						ui.Row(c).FillWidth().Gap(8).Padding(6, 10).
 							Background(ui.Hex(colorBGCard)).Radius(6).
 							Border(1, ui.Hex(colorBorderDecorative)).
@@ -1158,6 +1165,21 @@ func (a *App) stratBoardModal(c *ui.Context) {
 									a.stratPicker.err = err.Error()
 								} else {
 									a.OpenStratBoard(loaded)
+								}
+								c.Invalidate()
+							}
+							if ui.Button(c.Key("strat-dup-"+sb.ID), "複製").
+								MinHeight(hitSize).Label("戦術ボードを複製: " + sb.Title).Clicked() {
+								if loaded, err := a.stratBoardStore().Load(sb.ID); err != nil {
+									a.stratPicker.err = err.Error()
+								} else {
+									loaded.ID = tactical.NewBoardID("board")
+									loaded.Title = loaded.Title + " (コピー)"
+									if err := a.stratBoardStore().Save(loaded); err != nil {
+										a.stratPicker.err = err.Error()
+									} else {
+										a.refreshStratBoards()
+									}
 								}
 								c.Invalidate()
 							}

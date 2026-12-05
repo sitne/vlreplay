@@ -39,6 +39,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/session"
 	"github.com/sitne/vlreplay/internal/share"
+	"github.com/sitne/vlreplay/internal/tactical"
 )
 
 // shareState is the app's sharing session: nil until the 共有 pill is pressed,
@@ -176,10 +177,17 @@ func (a *App) shareSnapshot(p *replaySession) share.Snapshot {
 	if p.stratBoard != nil {
 		snap.ReplayID = p.stratBoard.ID
 		snap.Round = p.stratStepIdx
+		snap.Tokens = make(map[string][]tactical.BoardToken, len(p.stratBoard.Steps))
+		snap.StepNames = make(map[string]string, len(p.stratBoard.Steps))
+		snap.StepNotes = make(map[string]string, len(p.stratBoard.Steps))
 		for i := range p.stratBoard.Steps {
-			snap.Drawings[strconv.Itoa(i)] = session.RoundDrawing{
+			k := strconv.Itoa(i)
+			snap.Drawings[k] = session.RoundDrawing{
 				Annotations: p.stratBoard.Steps[i].Annotations,
 			}
+			snap.Tokens[k] = tactical.CloneTokens(p.stratBoard.Steps[i].Tokens)
+			snap.StepNames[k] = p.stratBoard.Steps[i].Name
+			snap.StepNotes[k] = p.stratBoard.Steps[i].Notes
 		}
 		return snap
 	}

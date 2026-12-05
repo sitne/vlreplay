@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/tactical"
@@ -270,6 +271,87 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 					p.stratRoleFilter = rf.role
 					c.Invalidate()
 				}
+			}
+		})
+
+		compPtr := &p.stratBoard.AttackComp
+		if p.stratTeam == "defender" {
+			compPtr = &p.stratBoard.DefenseComp
+		}
+		ui.Column(c).FillWidth().Gap(3).Padding(4, 5).Radius(5).
+			Background(ui.Hex(colorBGCard)).Border(1, ui.Hex(colorBorderDecorative)).Children(func() {
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Textf(c, "編成 (%d/5)", len(*compPtr)).FontSize(fontSizeMeta).Bold().
+					TextColor(ui.Hex(colorTextMuted)).Grow(1)
+				if p.stratSelectedAgent != "" {
+					inComp := false
+					for _, id := range *compPtr {
+						if id == p.stratSelectedAgent {
+							inComp = true
+							break
+						}
+					}
+					if inComp {
+						if ui.Button(c.Key("strat-comp-rm"), "編成解除").Height(18).Padding(0, 5).Clicked() {
+							kept := make([]string, 0, len(*compPtr))
+							for _, id := range *compPtr {
+								if id != p.stratSelectedAgent {
+									kept = append(kept, id)
+								}
+							}
+							*compPtr = kept
+							a.saveStratBoard(p)
+							c.Invalidate()
+						}
+					} else if len(*compPtr) < 5 {
+						if ui.Button(c.Key("strat-comp-add"), "＋編成").Height(18).Padding(0, 5).Clicked() {
+							*compPtr = append(*compPtr, p.stratSelectedAgent)
+							a.saveStratBoard(p)
+							c.Invalidate()
+						}
+					}
+				}
+			})
+			if len(*compPtr) > 0 && a.meta != nil {
+				ui.Row(c).FillWidth().Gap(3).AlignItems(ui.Center).Children(func() {
+					for _, uuid := range *compPtr {
+						ag, ok := a.meta.AgentsByUuid[uuid]
+						if !ok {
+							continue
+						}
+						bm := a.agentIcon(ag.UUID)
+						sel := p.stratSelectedAgent == ag.UUID
+						btn := ui.Button(c.Key("strat-comp-ag-"+ag.UUID), "").Width(32).Height(32).Padding(0, 0).
+							Tooltip(ag.DisplayName + "（編成スロット）")
+						btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+							pt.Fill(r, ui.Hex(colorBGDeep), 5)
+							if bm != nil {
+								inner := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}
+								pt.Clip(inner, 4, func() { pt.Image(bm, inner, ui.FillBox) })
+							} else {
+								initText := agentInitials(ag.DisplayName)
+								pt.Text(r.X+(r.W-labelWidth(initText, 10))/2, r.Y+(r.H-10)/2, initText, 10, ui.Hex(colorText))
+							}
+							col := ui.Hex(colorBorderDecorative)
+							if sel {
+								col = ui.Hex(colorAccentStrong)
+							}
+							pt.Stroke(r, col, 5, 1.5)
+						})
+						if btn.Clicked() {
+							p.stratSelectedAgent = ag.UUID
+							a.armStratPlacement(p, &stratPlacement{
+								kind:      tactical.TokenAgent,
+								shape:     tactical.ShapePoint,
+								team:      p.stratTeam,
+								label:     ag.DisplayName,
+								agentUUID: ag.UUID,
+								color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+							})
+							c.Invalidate()
+						}
+					}
+				})
 			}
 		})
 
@@ -597,6 +679,26 @@ func (a *App) stratBoardTopBar(c *ui.Context, p *replaySession, ladder labelLadd
 				a.saveNativeState()
 				c.Invalidate()
 			}
+			themeLabel := "地図: 標準"
+			switch b.MapTheme {
+			case "dim":
+				themeLabel = "地図: 暗め"
+			case "dark":
+				themeLabel = "地図: 極暗"
+			}
+			if topBarTextPill(c, "strat-map-theme", themeLabel,
+				"ミニマップの暗さを切替（スキルを見やすく調整）", b.MapTheme != "").Clicked() {
+				switch b.MapTheme {
+				case "":
+					b.MapTheme = "dim"
+				case "dim":
+					b.MapTheme = "dark"
+				default:
+					b.MapTheme = ""
+				}
+				a.saveStratBoard(p)
+				c.Invalidate()
+			}
 		})
 
 		ui.Spacer(c)
@@ -652,6 +754,18 @@ func (a *App) exportStratBoardPNG(p *replaySession) {
 	}
 	filename := fmt.Sprintf("strat-%s-%s-%s.png", titleSlug, stepSlug, time.Now().Format("20060102-150405"))
 	outPath := filepath.Join(exportsDir, filename)
+	if a.interactive && a.saveDialog != nil {
+		dest, derr := a.saveDialog(mygo.SaveDialogOptions{
+			Parent:      a.win,
+			Title:       "戦術ボードを PNG 保存",
+			DefaultPath: outPath,
+			Filters:     []mygo.FileFilter{{Name: "PNG 画像", Extensions: []string{"png"}}},
+		})
+		if derr != nil || strings.TrimSpace(dest) == "" {
+			return
+		}
+		outPath = dest
+	}
 
 	// Render the map canvas cleanly at 1024×1024 without disturbing live pan/zoom.
 	snap := *p
@@ -664,6 +778,16 @@ func (a *App) exportStratBoardPNG(p *replaySession) {
 		box := ui.Box(c).Fill()
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
 			a.drawMapFrame(&snap, pt, r)
+			header := p.stratBoard.Title
+			if step != nil && step.Name != "" {
+				header += " — " + step.Name
+			}
+			pt.Fill(ui.Rect{X: 0, Y: 0, W: r.W, H: 36}, ui.Hex(colorBGDeep).Alpha(0.78), 0)
+			pt.Text(14, 10, header, 15, ui.Hex(colorText))
+			if step != nil && strings.TrimSpace(step.Notes) != "" {
+				pt.Fill(ui.Rect{X: 0, Y: r.H - 34, W: r.W, H: 34}, ui.Hex(colorBGDeep).Alpha(0.78), 0)
+				pt.Text(14, r.H-24, strings.TrimSpace(step.Notes), 13, ui.Hex(colorTextMuted))
+			}
 		})
 	}, 1024, 1024)
 	tt.Frame()

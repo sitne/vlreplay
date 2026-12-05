@@ -14,6 +14,8 @@ type artCache struct {
 	iconMisses        map[string]bool
 	abilityIcons      map[string]*ui.Bitmap
 	abilityIconMisses map[string]bool
+	roleIcons         map[string]*ui.Bitmap
+	roleIconMisses    map[string]bool
 	feedArt           *killFeedArt
 	wallMasks         map[string]*wallMask
 	wallMaskMisses    map[string]bool

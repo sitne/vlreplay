@@ -257,6 +257,7 @@ func (s *Store) loadValorantAPIDir(meta *Metadata, dir, prefix string) {
 				IsPlayableChar   bool   `json:"isPlayableCharacter"`
 				Role             *struct {
 					DisplayName string `json:"displayName"`
+					DisplayIcon string `json:"displayIcon"`
 				} `json:"role"`
 				Abilities []struct {
 					Slot        string `json:"slot"`
@@ -271,8 +272,17 @@ func (s *Store) loadValorantAPIDir(meta *Metadata, dir, prefix string) {
 					continue
 				}
 				roleName := ""
+				roleIconURL := ""
 				if a.Role != nil {
 					roleName = a.Role.DisplayName
+					roleIconURL = a.Role.DisplayIcon
+				}
+				var roleIcon *string
+				if rs := slugify(roleName); rs != "" {
+					roleIcon = s.pickAssetURL(prefix + "/roles/" + rs + ".png")
+				}
+				if roleIcon == nil && roleIconURL != "" {
+					roleIcon = strPtr(roleIconURL)
 				}
 				roleColor := roleColors[roleName]
 				if roleColor == "" {
@@ -308,6 +318,7 @@ func (s *Store) loadValorantAPIDir(meta *Metadata, dir, prefix string) {
 					DeveloperName: a.DeveloperName,
 					Role:          roleName,
 					RoleColor:     roleColor,
+					RoleIconPath:  roleIcon,
 					IconPath:      icon,
 					KillfeedPath:  kf,
 					Abilities:     abs,
@@ -440,9 +451,11 @@ func downloadLocalAssetImages(ctx context.Context, client *http.Client, localAss
 		dest string
 	}
 	var jobs []job
+	seenDest := map[string]bool{}
 	imagesDir := filepath.Join(localAssetsDir, "images")
 	enqueue := func(u, dest string) {
-		if u != "" && !fileNonEmpty(dest) {
+		if u != "" && !seenDest[dest] && !fileNonEmpty(dest) {
+			seenDest[dest] = true
 			jobs = append(jobs, job{url: u, dest: dest})
 		}
 	}
@@ -474,7 +487,11 @@ func downloadLocalAssetImages(ctx context.Context, client *http.Client, localAss
 				DisplayIcon      string `json:"displayIcon"`
 				KillfeedPortrait string `json:"killfeedPortrait"`
 				IsPlayableChar   bool   `json:"isPlayableCharacter"`
-				Abilities        []struct {
+				Role             *struct {
+					DisplayName string `json:"displayName"`
+					DisplayIcon string `json:"displayIcon"`
+				} `json:"role"`
+				Abilities []struct {
 					Slot        string `json:"slot"`
 					DisplayIcon string `json:"displayIcon"`
 				} `json:"abilities"`
@@ -488,6 +505,11 @@ func downloadLocalAssetImages(ctx context.Context, client *http.Client, localAss
 				id := stableID(a.UUID, a.DisplayName)
 				enqueue(a.DisplayIcon, filepath.Join(imagesDir, "agents", id+"_icon.png"))
 				enqueue(a.KillfeedPortrait, filepath.Join(imagesDir, "agents", id+"_killfeed.png"))
+				if a.Role != nil && a.Role.DisplayIcon != "" {
+					if rs := slugify(a.Role.DisplayName); rs != "" {
+						enqueue(a.Role.DisplayIcon, filepath.Join(imagesDir, "roles", rs+".png"))
+					}
+				}
 				for _, ab := range a.Abilities {
 					if ab.Slot == "" {
 						continue
@@ -521,7 +543,7 @@ func downloadLocalAssetImages(ctx context.Context, client *http.Client, localAss
 		return 0
 	}
 
-	for _, sub := range []string{"maps", "agents", "abilities", "weapons"} {
+	for _, sub := range []string{"maps", "agents", "abilities", "roles", "weapons"} {
 		_ = os.MkdirAll(filepath.Join(imagesDir, sub), 0o755)
 	}
 

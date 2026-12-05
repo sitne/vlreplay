@@ -55,6 +55,9 @@ func mergeSyncedMetadata(meta, synced *Metadata) {
 		existing.DeveloperName = local.DeveloperName
 		existing.Role = local.Role
 		existing.RoleColor = local.RoleColor
+		if shouldReplaceAsset(existing.RoleIconPath, local.RoleIconPath) {
+			existing.RoleIconPath = local.RoleIconPath
+		}
 		if shouldReplaceAsset(existing.IconPath, local.IconPath) {
 			existing.IconPath = local.IconPath
 		}

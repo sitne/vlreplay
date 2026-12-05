@@ -11,7 +11,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -260,27 +263,128 @@ func (p *pipeline) streamDecode(ctx context.Context, source string, yield func(i
 	return count, nil, nil
 }
 
+func CleanupStaleTempDirs(maxAge time.Duration) {
+	if maxAge <= 0 {
+		return
+	}
+	tmpRoot := os.TempDir()
+	entries, err := os.ReadDir(tmpRoot)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "vlreplay-vod-stream-") && !strings.HasPrefix(name, "vlreplay-vodpipeline-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(tmpRoot, name))
+	}
+}
+
+type decodedFrameSlot struct {
+	idx  int
+	raw  []byte
+	img  image.Image
+	err  error
+	done chan struct{}
+}
+
 func decodeMJPEGStream(r io.Reader, yield func(index int, img image.Image) error) (int, error) {
 	br := bufio.NewReaderSize(r, 256<<10)
-	var buf bytes.Buffer
-	count := 0
-	for {
-		buf.Reset()
-		if err := readNextJPEGFrame(br, &buf); err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return count, nil
+	workers := runtime.NumCPU()
+	if workers > 4 {
+		workers = 4
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan *decodedFrameSlot, workers*2)
+	ordered := make(chan *decodedFrameSlot, workers*2)
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopCh) }) }
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for slot := range jobs {
+				select {
+				case <-stopCh:
+				default:
+					slot.img, slot.err = jpeg.Decode(bytes.NewReader(slot.raw))
+				}
+				slot.raw = nil
+				close(slot.done)
 			}
-			return count, err
+		}()
+	}
+
+	var readErr error
+	go func() {
+		defer close(jobs)
+		defer close(ordered)
+		var buf bytes.Buffer
+		idx := 0
+		for {
+			buf.Reset()
+			err := readNextJPEGFrame(br, &buf)
+			if err != nil {
+				if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+					readErr = err
+				}
+				return
+			}
+			raw := make([]byte, buf.Len())
+			copy(raw, buf.Bytes())
+			slot := &decodedFrameSlot{idx: idx, raw: raw, done: make(chan struct{})}
+			idx++
+			select {
+			case <-stopCh:
+				return
+			case jobs <- slot:
+			}
+			select {
+			case <-stopCh:
+				return
+			case ordered <- slot:
+			}
 		}
-		img, err := jpeg.Decode(bytes.NewReader(buf.Bytes()))
-		if err != nil {
-			return count, err
+	}()
+
+	count := 0
+	var firstErr error
+	for slot := range ordered {
+		<-slot.done
+		if firstErr != nil {
+			continue
 		}
-		if err := yield(count, img); err != nil {
-			return count, err
+		if slot.err != nil {
+			firstErr = slot.err
+			stop()
+			continue
+		}
+		if err := yield(slot.idx, slot.img); err != nil {
+			firstErr = err
+			stop()
+			continue
 		}
 		count++
 	}
+	wg.Wait()
+	if firstErr != nil {
+		return count, firstErr
+	}
+	return count, readErr
 }
 
 func readNextJPEGFrame(br *bufio.Reader, out *bytes.Buffer) error {
@@ -301,13 +405,13 @@ func readNextJPEGFrame(br *bufio.Reader, out *bytes.Buffer) error {
 	}
 	inScan := false
 	for {
-		b, err := br.ReadByte()
+		chunk, err := br.ReadSlice(0xFF)
+		out.Write(chunk)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
 		if err != nil {
 			return err
-		}
-		out.WriteByte(b)
-		if b != 0xFF {
-			continue
 		}
 		marker, err := br.ReadByte()
 		if err != nil {

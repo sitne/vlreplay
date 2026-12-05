@@ -145,3 +145,15 @@ func TestUpdateHandoffIgnoresASecondInstall(t *testing.T) {
 		t.Fatal("a second install started during the update handoff")
 	}
 }
+
+func TestOpenExternalURLRejectsNonHTTPS(t *testing.T) {
+	a := &App{openPath: func(string) error { return nil }}
+	for _, bad := range []string{"", "http://example.com", "file:///C:/Windows/calc.exe", "calc.exe", "javascript:alert(1)"} {
+		if err := openExternalURL(a, bad); err == nil {
+			t.Errorf("openExternalURL(%q) = nil, want rejection", bad)
+		}
+	}
+	if err := openExternalURL(a, "https://github.com/sitne/vlreplay/releases"); err != nil {
+		t.Errorf("openExternalURL(https) = %v, want nil", err)
+	}
+}

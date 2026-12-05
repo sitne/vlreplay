@@ -527,7 +527,7 @@ func prepare(opts Options) (*config, error) {
 		voteWindow:     opts.VoteWindow,
 		maxConsecutive: maxConsecutive,
 		progress:       progressReporter(opts.Progress),
-		toolStderr:     opts.ToolStderr,
+		toolStderr:     wrapLockedWriter(opts.ToolStderr),
 	}, nil
 }
 
@@ -699,4 +699,25 @@ func (w *warningList) list() []string {
 	out := make([]string, len(w.items))
 	copy(out, w.items)
 	return out
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func wrapLockedWriter(w io.Writer) io.Writer {
+	if w == nil {
+		return nil
+	}
+	if _, ok := w.(*lockedWriter); ok {
+		return w
+	}
+	return &lockedWriter{w: w}
 }

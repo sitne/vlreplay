@@ -103,11 +103,15 @@ func (a *App) startShare() error {
 		tombstones:  map[string]struct{}{},
 	}
 	room.OnOps(a.handleShareOps)
+	httpSrv := &http.Server{
+		Handler:           server,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	go func() {
 		// Serve only returns when the listener fails; the process owns the
 		// listener for its lifetime and never closes it, so the error has no
 		// recovery here.
-		_ = http.Serve(listener, server)
+		_ = httpSrv.Serve(listener)
 	}()
 	return nil
 }

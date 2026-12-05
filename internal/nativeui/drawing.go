@@ -869,8 +869,20 @@ func (p *replaySession) moveDraw(ev ui.InputEvent) bool {
 		// The measurement keeps exactly two points and the label follows the
 		// pointer, so the read-out on screen is the one that gets saved.
 		if p.draft != nil {
-			p.draft.Points = [][2]float64{p.drawStartWorld, world}
-			p.draft.Label = session.RulerLabelForWeapon(p.drawStartWorld, world, p.rulerWeapon)
+			if p.rulerFreehand {
+				if len(p.draft.Points) == 0 {
+					p.draft.Points = [][2]float64{p.drawStartWorld, world}
+				} else {
+					last := p.draft.Points[len(p.draft.Points)-1]
+					if worldDist(last, world) >= penMinSegmentCm {
+						p.draft.Points = append(p.draft.Points, world)
+					}
+				}
+				p.draft.Label = session.RulerLabelForPoints(p.draft.Points, p.rulerWeapon)
+			} else {
+				p.draft.Points = [][2]float64{p.drawStartWorld, world}
+				p.draft.Label = session.RulerLabelForWeapon(p.drawStartWorld, world, p.rulerWeapon)
+			}
 		}
 		return true
 	case toolArrow:

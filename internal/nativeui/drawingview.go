@@ -157,6 +157,34 @@ func rulerStyleFor(eraseHover, selected bool) rulerStyle {
 // used: the ruler's look is the fixed semantic overlay it always was, and the
 // mark stores the idle cyan only so the model names the colour it is drawn in.
 func drawRulerMark(p *replaySession, pt *ui.Painter, vp mapViewport, ann *session.TacticalAnnotation, eraseHover, selected bool) {
+	if len(ann.Points) > 2 {
+		pts := make([][2]float32, 0, len(ann.Points))
+		for _, wp := range ann.Points {
+			px, py := vp.worldToCanvas(p.mapAsset, p.rotation, wp[0], wp[1])
+			if finite(px) && finite(py) {
+				pts = append(pts, [2]float32{float32(px), float32(py)})
+			}
+		}
+		if len(pts) < 2 {
+			return
+		}
+		st := rulerStyleFor(eraseHover, selected)
+		if eraseHover || selected {
+			pt.StrokePolyline(pts, st.haloWidth, st.halo)
+		}
+		path := (&ui.Path{}).MoveTo(pts[0][0], pts[0][1])
+		for i := 1; i < len(pts); i++ {
+			path.LineTo(pts[i][0], pts[i][1])
+		}
+		pt.StrokePath(path.Dash(0, 6, 4), 2.2, st.line)
+		for _, endpoint := range [][2]float32{pts[0], pts[len(pts)-1]} {
+			fillCircle(pt, endpoint[0], endpoint[1], st.dotRadius, st.dot)
+			strokeCircle(pt, endpoint[0], endpoint[1], st.dotRadius, 1.5, ui.Hex(colorBGDeep))
+		}
+		mid := pts[len(pts)/2]
+		drawRulerLabel(pt, p.mapBounds, mid[0], mid[1], rulerMarkLabel(ann), st.labelBorder)
+		return
+	}
 	start, end, ok := session.RulerMarkEnds(ann)
 	if !ok {
 		return

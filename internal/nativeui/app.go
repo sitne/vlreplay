@@ -515,7 +515,15 @@ type replaySession struct {
 	marqueeEndY           float32
 	rulerWeapon           string
 	rulerFreehand         bool
+	lineShowDist          bool
 	lastDrawTool          tacticalTool
+	stratDragItem         *stratPlacement
+	stratDragStartWin     [2]float32
+	stratDragActive       bool
+	stratDragOverMap      bool
+	stratDragWorld        [2]float64
+	stratDragHandled      bool
+	stratPlaceSeq         int
 	stratShowGhost        bool
 	stratStepDelConfirm   int
 	stratTeam             string

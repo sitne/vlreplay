@@ -44,18 +44,34 @@ var fallbackMaps = []mapChoice{
 // else the fallback list.
 func (a *App) availableMaps() []mapChoice {
 	if a.meta != nil && len(a.meta.MapsByUrl) > 0 {
-		seen := map[string]bool{}
-		out := make([]mapChoice, 0, len(a.meta.MapsByUrl))
-		for url, m := range a.meta.MapsByUrl {
+		urls := make([]string, 0, len(a.meta.MapsByUrl))
+		for url := range a.meta.MapsByUrl {
+			urls = append(urls, url)
+		}
+		sort.Strings(urls)
+		byName := map[string]int{}
+		hasLocal := map[string]bool{}
+		out := make([]mapChoice, 0, len(urls))
+		for _, url := range urls {
+			m := a.meta.MapsByUrl[url]
 			name := strings.TrimSpace(m.DisplayName)
 			if name == "" || m.XMultiplier == 0 || m.YMultiplier == 0 {
 				continue
 			}
 			low := strings.ToLower(name)
-			if seen[low] || strings.Contains(low, "range") || strings.Contains(low, "basic training") {
+			if strings.Contains(low, "range") || strings.Contains(low, "basic training") {
 				continue
 			}
-			seen[low] = true
+			localArt := m.DisplayIconPath != nil && strings.HasPrefix(*m.DisplayIconPath, "/assets/")
+			if idx, exists := byName[low]; exists {
+				if localArt && !hasLocal[low] {
+					out[idx] = mapChoice{key: url, name: name}
+					hasLocal[low] = true
+				}
+				continue
+			}
+			byName[low] = len(out)
+			hasLocal[low] = localArt
 			out = append(out, mapChoice{key: url, name: name})
 		}
 		if len(out) > 0 {

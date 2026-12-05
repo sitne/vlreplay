@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -394,5 +395,28 @@ func TestReaperKillsIdleSession(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(mgr.Dir(), start.ExportID+".part.mp4")); !os.IsNotExist(err) {
 		t.Fatalf("reaped session must remove its part file, stat err=%v", err)
+	}
+}
+
+func TestFindFFmpegInToolsDir(t *testing.T) {
+	t.Setenv("PATH", "")
+	dataDir := t.TempDir()
+	toolsDir := filepath.Join(dataDir, "tools")
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		bin = "ffmpeg.exe"
+	}
+	managed := filepath.Join(toolsDir, bin)
+	if err := os.WriteFile(managed, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(filepath.Join(dataDir, "exports"))
+	m.SetToolsDir(toolsDir)
+	caps := m.Capabilities()
+	if !caps.Available || caps.FFmpegPath != managed {
+		t.Fatalf("Capabilities() = {Available:%v FFmpegPath:%q}, want %q", caps.Available, caps.FFmpegPath, managed)
 	}
 }

@@ -886,3 +886,26 @@ func BenchmarkPoseAtV2T(b *testing.B) {
 		}
 	}
 }
+
+func TestResolveMapAssetPrefersCalibratedLocal(t *testing.T) {
+	localIcon := "/assets/bundled/maps/sunset_display.png"
+	meta := &assets.Metadata{
+		MapsByUrl: map[string]assets.MapAsset{
+			"/Game/Maps/AAA_Uncalibrated/Sunset": {
+				DisplayName: "Sunset",
+				MapURL:      "/Game/Maps/AAA_Uncalibrated/Sunset",
+			},
+			"/Game/Maps/Juliett/Juliett": {
+				DisplayName:     "Sunset",
+				MapURL:          "/Game/Maps/Juliett/Juliett",
+				XMultiplier:     0.000078,
+				YMultiplier:     -0.000078,
+				DisplayIconPath: &localIcon,
+			},
+		},
+	}
+	got := ResolveMapAsset("sunset", meta)
+	if got == nil || got.MapURL != "/Game/Maps/Juliett/Juliett" {
+		t.Fatalf("ResolveMapAsset(sunset) = %+v, want calibrated Juliett", got)
+	}
+}

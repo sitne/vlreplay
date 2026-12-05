@@ -138,7 +138,7 @@ func TestAbilityIconAssetPaths(t *testing.T) {
 		t.Fatalf("v2t path candidates = %q, want the bundle path then the agent's kit", got)
 	}
 	got = a.abilityIconAssetPaths("/api/assets/image/agents/x_ability_ability2.png", "", "", "")
-	if len(got) < 2 || got[0] != "local/agents/x_ability_ability2.png" || got[1] != "vlrr/agents/x_ability_ability2.png" {
+	if len(got) < 3 || got[0] != "local/agents/x_ability_ability2.png" || got[1] != "bundled/agents/x_ability_ability2.png" || got[2] != "vlrr/agents/x_ability_ability2.png" {
 		t.Errorf("vlrr URL candidates = %q, want the vlrr cache key", got)
 	}
 	// No bundle path: the caster's slot (case-insensitively) supplies the icon.
@@ -632,5 +632,19 @@ func TestExportSnapshotPreloadsAbilityArt(t *testing.T) {
 	}
 	if shared == 0 {
 		t.Skip("the snapshot's ability set and the screen's do not overlap")
+	}
+}
+
+func TestAbilityIconAssetPathsIncludesBundled(t *testing.T) {
+	a := &App{}
+	got := a.abilityIconAssetPaths("/api/assets/image/abilities/foo.png", "", "", "")
+	want := []string{"local/abilities/foo.png", "bundled/abilities/foo.png", "vlrr/abilities/foo.png"}
+	if len(got) != len(want) {
+		t.Fatalf("abilityIconAssetPaths = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("abilityIconAssetPaths[%d] = %q, want %q", i, got[i], want[i])
+		}
 	}
 }

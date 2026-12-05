@@ -68,16 +68,30 @@ func resolveMapAsset(mapKey string, meta *assets.Metadata) *assets.MapAsset {
 		return &m
 	}
 	norm := strings.ToLower(strings.TrimSpace(mapKey))
+	var best *assets.MapAsset
+	bestScore := -1
 	for _, url := range sortedKeys(meta.MapsByUrl) {
 		m := meta.MapsByUrl[url]
 		lowerURL := strings.ToLower(m.MapURL)
-		if strings.ToLower(m.DisplayName) == norm ||
-			strings.HasSuffix(lowerURL, "/"+norm) ||
-			lowerURL == norm {
-			return &m
+		if strings.ToLower(m.DisplayName) != norm &&
+			!strings.HasSuffix(lowerURL, "/"+norm) &&
+			lowerURL != norm {
+			continue
+		}
+		score := 0
+		if m.XMultiplier != 0 && m.YMultiplier != 0 {
+			score += 2
+		}
+		if m.DisplayIconPath != nil && strings.HasPrefix(*m.DisplayIconPath, "/assets/") {
+			score++
+		}
+		if score > bestScore {
+			copyM := m
+			best = &copyM
+			bestScore = score
 		}
 	}
-	return nil
+	return best
 }
 
 // ResolveMapAsset resolves a map key — a VOD slug such as "ascent", a display

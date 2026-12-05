@@ -24,12 +24,52 @@ type StreamResult struct {
 	Warnings       []string
 }
 
-func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int, tMs int64, img image.Image) error) (*StreamResult, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+type FetchedSection struct {
+	attempt    pipeline
+	sourcePath string
+	tmpDir     string
+	started    time.Time
+	warnings   []string
+}
+
+func (f *FetchedSection) Close() {
+	if f != nil && f.tmpDir != "" {
+		_ = os.RemoveAll(f.tmpDir)
+		f.tmpDir = ""
+	}
+}
+
+func (f *FetchedSection) StreamDecode(ctx context.Context, yield func(index int, tMs int64, img image.Image) error) (*StreamResult, error) {
+	if f == nil {
+		return nil, errors.New("vod: nil fetched section")
 	}
 	if yield == nil {
 		return nil, errors.New("vod: stream yield callback is required")
+	}
+	count, yieldErr, err := f.attempt.streamDecode(ctx, f.sourcePath, yield)
+	res := &StreamResult{
+		Frames:         count,
+		EffectiveFPS:   f.attempt.fps,
+		ActualStartSec: f.attempt.actualStart,
+		Encoder:        f.attempt.encoder,
+		Elapsed:        time.Since(f.started),
+		Warnings:       append([]string(nil), f.warnings...),
+	}
+	if yieldErr != nil {
+		return res, yieldErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, fmt.Errorf("%w: %.0f–%.0fs produced no frames", ErrNoFrames, f.attempt.start, f.attempt.end)
+	}
+	return res, nil
+}
+
+func FetchSection(ctx context.Context, opts ExtractOptions) (*FetchedSection, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	target, err := validateVODURL(opts.URL)
 	if err != nil {
@@ -66,7 +106,12 @@ func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int
 	if err != nil {
 		return nil, fmt.Errorf("vod: create staging directory: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
 
 	run := opts.runner
 	if run == nil {
@@ -95,11 +140,7 @@ func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int
 	base.selection = selection
 
 	started := time.Now()
-	var (
-		winningAttempt pipeline
-		sourcePath     string
-		tried          []Encoder
-	)
+	var tried []Encoder
 	for _, enc := range attempts {
 		tried = append(tried, enc)
 		attempt := base
@@ -112,9 +153,14 @@ func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int
 			if enc == EncoderCopy {
 				attempt.actualStart = attempt.measureStart(ctx, src)
 			}
-			winningAttempt = attempt
-			sourcePath = src
-			break
+			cleanup = false
+			return &FetchedSection{
+				attempt:    attempt,
+				sourcePath: src,
+				tmpDir:     tmpDir,
+				started:    started,
+				warnings:   append(warnings, append(base.warnings, attempt.warnings...)...),
+			}, nil
 		}
 		if !fallbackAllowed(fetchErr) {
 			return nil, fetchErr
@@ -127,36 +173,16 @@ func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int
 		}
 		base.note("%s", downgradeNote(enc, attempts[len(tried)], fetchErr))
 	}
-	if sourcePath == "" {
-		return nil, errors.New("vod: no encoder strategy was attempted")
-	}
+	return nil, errors.New("vod: no encoder strategy was attempted")
+}
 
-	count, yieldErr, err := winningAttempt.streamDecode(ctx, sourcePath, yield)
-	if yieldErr != nil {
-		return &StreamResult{
-			Frames:         count,
-			EffectiveFPS:   fps,
-			ActualStartSec: winningAttempt.actualStart,
-			Encoder:        winningAttempt.encoder,
-			Elapsed:        time.Since(started),
-			Warnings:       append(warnings, append(base.warnings, winningAttempt.warnings...)...),
-		}, yieldErr
-	}
+func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int, tMs int64, img image.Image) error) (*StreamResult, error) {
+	sec, err := FetchSection(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	if count == 0 {
-		return nil, fmt.Errorf("%w: %.0f–%.0fs produced no frames", ErrNoFrames, start, end)
-	}
-
-	return &StreamResult{
-		Frames:         count,
-		EffectiveFPS:   fps,
-		ActualStartSec: winningAttempt.actualStart,
-		Encoder:        winningAttempt.encoder,
-		Elapsed:        time.Since(started),
-		Warnings:       append(warnings, append(base.warnings, winningAttempt.warnings...)...),
-	}, nil
+	defer sec.Close()
+	return sec.StreamDecode(ctx, yield)
 }
 
 func (p *pipeline) streamPipeArgs(source string) []string {

@@ -341,7 +341,7 @@ func (a *App) toolRailUnifiedLineButton(c *ui.Context, p *replaySession) {
 			Border(1, ui.Hex(colorAccent)).
 			TextColor(ui.Hex(colorAccentStrong))
 	}
-	button.Tooltip("線・距離計測 (A: 直線 / D: フリー / M: 定規) · もう一度押すと移動に戻る").Label("線")
+	button.Tooltip("線引くモード (D) · S で直線↔フリー切替 · G で距離表示 · もう一度 D で選択に戻る").Label("線")
 	if button.Clicked() {
 		if active {
 			a.clickTool(p, toolPan)

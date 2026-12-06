@@ -268,7 +268,7 @@ func TestStratBoardKeyboardShortcuts(t *testing.T) {
 	}
 
 	// Every tool hotkey defined by toolKey must work in strat board mode.
-	for _, want := range []tacticalTool{toolArrow, toolPen, toolRuler, toolEraser, toolPan} {
+	for _, want := range []tacticalTool{toolPen, toolArrow, toolRuler, toolEraser, toolPan} {
 		tt.Key(0, toolKey(want))
 		tt.Frame()
 		if p.tool != want {
@@ -507,5 +507,70 @@ func TestStratBoardZeroLayoutJumpAndUnifiedDistance(t *testing.T) {
 	tt.Frame()
 	if len(p.annotations) != 1 || p.annotations[0].Label == "" {
 		t.Fatalf("expected drawn line with distance label, got %+v", p.annotations)
+	}
+}
+
+func TestLeftHandValoPlantToggleShortcuts(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	tt := ui.NewTester(a.View, 1280, 820)
+	tt.Frame()
+	if err := tt.Click("戦術ボード"); err != nil {
+		t.Fatalf("click 戦術ボード: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Ascent"); err != nil {
+		t.Fatalf("click Ascent: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("ボードを作成して開く"); err != nil {
+		t.Fatalf("click ボードを作成して開く: %v", err)
+	}
+	tt.Frame()
+	p := a.rep
+
+	tt.Key(0, ui.KeyD)
+	tt.Frame()
+	if p.tool != toolPen && p.tool != toolArrow {
+		t.Fatalf("D should enter line mode, got %v", p.tool)
+	}
+	firstLineTool := p.tool
+	tt.Key(0, ui.KeyS)
+	tt.Frame()
+	if p.tool == firstLineTool || (p.tool != toolPen && p.tool != toolArrow) {
+		t.Fatalf("S should toggle straight/freehand, got %v (was %v)", p.tool, firstLineTool)
+	}
+	tt.Key(0, ui.KeyG)
+	tt.Frame()
+	if !p.lineShowDist {
+		t.Fatal("G should toggle lineShowDist ON")
+	}
+	tt.Key(0, ui.KeyD)
+	tt.Frame()
+	if p.tool != toolPan {
+		t.Fatalf("2nd D press should return to Select mode, got %v", p.tool)
+	}
+	tt.Key(0, ui.KeyE)
+	tt.Frame()
+	if p.tool != toolEraser {
+		t.Fatalf("E should enter eraser, got %v", p.tool)
+	}
+	tt.Key(0, ui.KeyE)
+	tt.Frame()
+	if p.tool != toolPan {
+		t.Fatalf("2nd E press should return to Select mode, got %v", p.tool)
+	}
+	if err := tt.Click("エージェントを選択: Jett"); err != nil {
+		t.Fatalf("click Jett: %v", err)
+	}
+	tt.Frame()
+	if len(p.currentStratStep().Tokens) != 1 {
+		t.Fatalf("expected 1 token placed")
+	}
+	tt.Key(0, ui.KeyX)
+	tt.Frame()
+	if len(p.currentStratStep().Tokens) != 0 {
+		t.Fatalf("X should delete selected token, got %d", len(p.currentStratStep().Tokens))
 	}
 }

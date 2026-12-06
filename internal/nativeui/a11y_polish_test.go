@@ -297,8 +297,8 @@ func TestToolKeyDoublePressReturnsToPan(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyD)
 	tt.Frame()
-	if p.tool != toolPen {
-		t.Errorf("a D press 700 ms later left tool=%v, want the pen", p.tool)
+	if p.tool != toolPan {
+		t.Errorf("a second D press 700 ms later left tool=%v, want the pan tool", p.tool)
 	}
 }
 

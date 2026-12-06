@@ -47,15 +47,14 @@ func helpGroups() []shortcutGroup {
 		{
 			title: "ツール・描画",
 			rows: []shortcutRow{
-				{keys: "V", label: "移動・選択（描画をクリックで選択、ドラッグで移動、空クリックで解除）"},
-				{keys: "M", label: "距離計（定規）"},
-				{keys: "D", label: "フリー（フリーハンド）"},
-				{keys: "A", label: "直線（ドラッグで始点と終点を結ぶ）"},
-				{keys: "E", label: "消しゴム"},
-				// The rail's double-click escape hatch is documented for the
-				// keyboard too: the same key twice is the same gesture (I-05).
-				{keys: "同じツールキーを 2 回", label: "移動ツールに戻る（ツールボタンのダブルクリックと同じ）"},
-				{keys: "Delete / Backspace", label: "選択中の描画を削除"},
+				{keys: "V", label: "選択・移動（クリックで選択、ドラッグで移動、空クリックで解除）"},
+				{keys: "D", label: "線引くモード（もう 1 回押すと選択モードに戻る）"},
+				{keys: "S", label: "直線 ↔ フリーハンド切替"},
+				{keys: "G", label: "距離・移動時間表示 ON / OFF"},
+				{keys: "E", label: "消しゴム（もう 1 回押すと選択モードに戻る）"},
+				{keys: "X / Delete", label: "選択中の駒・線を削除"},
+				{keys: "Q / W", label: "前のステップ / 次のステップ（戦術ボード）"},
+				{keys: "1 – 9", label: "パレット色切替（戦術ボード）"},
 				{keys: "Shift + C", label: "すべての描画と定規を消去"},
 				{keys: "Ctrl / Cmd + Z", label: "元に戻す"},
 				{keys: "Ctrl / Cmd + Shift + Z", label: "やり直す"},

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/library"
 	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/session"
 )
 
 // replayView is screen 2: the drawing tool rail on the left, then the top bar,
@@ -269,13 +270,30 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		}
 	} else if p.stratBoard != nil {
 		// [ and ] step backward/forward through strat board steps.
-		if c.Shortcut(0, ui.KeyBracketLeft) && !c.ShortcutRepeated() {
+		if (c.Shortcut(0, ui.KeyBracketLeft) || c.Shortcut(0, ui.KeyQ)) && !c.ShortcutRepeated() {
 			a.selectStratStep(p, p.stratStepIdx-1)
 			c.Invalidate()
 		}
-		if c.Shortcut(0, ui.KeyBracketRight) && !c.ShortcutRepeated() {
+		if (c.Shortcut(0, ui.KeyBracketRight) || c.Shortcut(0, ui.KeyW)) && !c.ShortcutRepeated() {
 			a.selectStratStep(p, p.stratStepIdx+1)
 			c.Invalidate()
+		}
+		colors := a.activePalette().Colors
+		for i := 0; i < 9 && i < len(colors); i++ {
+			if c.Shortcut(0, playerSlotKeys[i]) && !c.ShortcutRepeated() {
+				col := colors[i]
+				a.selectDrawColor(p, col)
+				if selIDs := p.selectedStratTokenIDs(); len(selIDs) > 0 {
+					if step := p.currentStratStep(); step != nil {
+						p.pushUndo()
+						for _, id := range selIDs {
+							step.SetTokenColor(id, col)
+						}
+						a.saveStratBoard(p)
+					}
+				}
+				c.Invalidate()
+			}
 		}
 		if c.Shortcut(ui.Ctrl, ui.KeyD) && !c.ShortcutRepeated() {
 			if p.duplicateSelectedStratTokens() {
@@ -312,8 +330,67 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 	}
 	// Delete and Backspace remove the drawing the pan tool selected, undoably, as
 	// the WebView's deleteSelectedDrawing does.
-	if c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace) {
+	if c.Shortcut(0, ui.KeyS) && !c.ShortcutRepeated() {
+		switch p.tool {
+		case toolArrow:
+			curSt, curW := p.activeLineStyle()
+			p.setTool(toolPen)
+			stCopy := curSt
+			p.drawStyle = &stCopy
+			p.drawWidth = curW
+		case toolPen:
+			curSt, curW := p.activeLineStyle()
+			p.setTool(toolArrow)
+			stCopy := curSt
+			p.drawStyle = &stCopy
+			p.drawWidth = curW
+		case toolRuler:
+			p.rulerFreehand = !p.rulerFreehand
+		default:
+			target := toolArrow
+			if p.lastDrawTool == toolPen {
+				target = toolPen
+			}
+			a.selectTool(p, target)
+		}
+		c.Invalidate()
+	}
+	if c.Shortcut(0, ui.KeyG) && !c.ShortcutRepeated() {
+		if p.selected.valid() {
+			for i := range p.annotations {
+				if p.annotations[i].ID == p.selected.id {
+					p.pushUndo()
+					if p.annotations[i].Label != "" {
+						p.annotations[i].Label = ""
+					} else {
+						p.annotations[i].Label = session.RulerLabelForPoints(p.annotations[i].Points, p.rulerWeapon)
+					}
+					p.commitDrawing()
+					break
+				}
+			}
+		} else if p.tool == toolRuler {
+			p.lineShowDist = false
+			if p.rulerFreehand {
+				p.setTool(toolPen)
+			} else {
+				p.setTool(toolArrow)
+			}
+		} else if p.tool == toolArrow || p.tool == toolPen {
+			p.lineShowDist = !p.lineShowDist
+		} else {
+			p.lineShowDist = true
+			target := toolArrow
+			if p.lastDrawTool == toolPen {
+				target = toolPen
+			}
+			a.selectTool(p, target)
+		}
+		c.Invalidate()
+	}
+	if c.Shortcut(0, ui.KeyDelete) || c.Shortcut(0, ui.KeyBackspace) || (c.Shortcut(0, ui.KeyX) && !c.ShortcutRepeated()) {
 		if p.deleteSelected() || p.deleteSelectedStratToken() {
+			a.saveStratBoard(p)
 			c.Invalidate()
 		}
 	}
@@ -373,16 +450,25 @@ func (a *App) clickTool(p *replaySession, tool tacticalTool) {
 // and the window between the two presses, and it keeps its own last-key state:
 // a pointer double-click and a key double-press are two gestures, not one.
 func (a *App) pressToolKey(p *replaySession, tool tacticalTool, now time.Time) {
-	if tool != toolPan && p.lastToolKey == tool && !p.lastToolKeyAt.IsZero() &&
-		now.Sub(p.lastToolKeyAt) <= toolDoubleClickWindow {
+	if tool == toolPen && (p.tool == toolPen || p.tool == toolArrow) {
 		p.lastToolKey = toolPan
 		p.lastToolKeyAt = time.Time{}
 		a.selectTool(p, toolPan)
 		return
 	}
-	p.lastToolKey = tool
+	if tool != toolPan && p.tool == tool {
+		p.lastToolKey = toolPan
+		p.lastToolKeyAt = time.Time{}
+		a.selectTool(p, toolPan)
+		return
+	}
+	target := tool
+	if tool == toolPen && p.tool == toolPan && p.lastDrawTool == toolArrow {
+		target = toolArrow
+	}
+	p.lastToolKey = target
 	p.lastToolKeyAt = now
-	a.selectTool(p, tool)
+	a.selectTool(p, target)
 }
 
 // selectTool chooses a drawing tool and remembers it as the app state, so the

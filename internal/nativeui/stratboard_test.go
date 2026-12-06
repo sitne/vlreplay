@@ -118,22 +118,20 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 		}
 	}
 
-	// 3. Arm Jett from the agent palette and place directly by clicking on the map.
+	baseMapH := p.mapBounds.H
+	mb := p.mapBounds
+
 	if err := tt.Click("エージェントを選択: Jett"); err != nil {
 		t.Fatalf("click Jett in palette: %v", err)
 	}
 	tt.Frame()
-	if p.stratArmed == nil || p.stratArmed.agentUUID != "ag-jett" {
-		t.Fatalf("expected Jett armed, got %+v", p.stratArmed)
+	if p.stratArmed != nil || p.tool != toolPan {
+		t.Fatalf("click-to-place must stay in Select mode, got tool=%v armed=%+v", p.tool, p.stratArmed)
 	}
-	if !tt.HasText("配置中: Jett") {
-		t.Errorf("placement banner missing for Jett")
+	if p.mapBounds.H != baseMapH {
+		t.Fatalf("selecting token shifted map height: %.1f -> %.1f", baseMapH, p.mapBounds.H)
 	}
-	mb := p.mapBounds
-	tt.ClickAt(mb.X+mb.W*0.38, mb.Y+mb.H*0.58)
-	tt.Frame()
 
-	// 4. Arm Omen Dark Cover (real-scale 410cm smoke) and place on map.
 	if err := tt.Click("エージェントを選択: Omen"); err != nil {
 		t.Fatalf("click Omen in palette: %v", err)
 	}
@@ -142,10 +140,7 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 		t.Fatalf("click Omen Dark Cover: %v", err)
 	}
 	tt.Frame()
-	tt.ClickAt(mb.X+mb.W*0.52, mb.Y+mb.H*0.42)
-	tt.Frame()
 
-	// 5. Arm Viper Toxic Screen (2-point wall) and drag on map to place.
 	if err := tt.Click("エージェントを選択: Viper"); err != nil {
 		t.Fatalf("click Viper in palette: %v", err)
 	}
@@ -154,10 +149,7 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 		t.Fatalf("click Viper Toxic Screen: %v", err)
 	}
 	tt.Frame()
-	drag(p, mb.X+mb.W*0.30, mb.Y+mb.H*0.35, mb.X+mb.W*0.66, mb.Y+mb.H*0.48)
-	tt.Frame()
 
-	// 6. Arm Skye Guiding Light (directional flash cone) and drag on map.
 	if err := tt.Click("エージェントを選択: Skye"); err != nil {
 		t.Fatalf("click Skye in palette: %v", err)
 	}
@@ -166,23 +158,18 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 		t.Fatalf("click Skye Guiding Light: %v", err)
 	}
 	tt.Frame()
-	drag(p, mb.X+mb.W*0.44, mb.Y+mb.H*0.54, mb.X+mb.W*0.55, mb.Y+mb.H*0.45)
-	tt.Frame()
 
-	// 7. Arm Spike from quick utilities and click on map.
 	if err := tt.Click("ユーティリティを配置: スパイク"); err != nil {
 		t.Fatalf("click quick spike: %v", err)
 	}
 	tt.Frame()
-	tt.ClickAt(mb.X+mb.W*0.56, mb.Y+mb.H*0.34)
-	tt.Frame()
 
 	step0 := p.currentStratStep()
-	if step0 == nil || len(step0.Tokens) != 5 {
-		t.Fatalf("tokens after direct placement = %d, want 5", len(step0.Tokens))
+	if step0 == nil || len(step0.Tokens) != 8 {
+		t.Fatalf("tokens after click placement = %d, want 8", len(step0.Tokens))
 	}
-	if step0.Tokens[2].Shape != tactical.ShapeWall || step0.Tokens[3].Shape != tactical.ShapeCone {
-		t.Fatalf("wall/cone shapes = %q / %q", step0.Tokens[2].Shape, step0.Tokens[3].Shape)
+	if step0.Tokens[4].Shape != tactical.ShapeWall || step0.Tokens[6].Shape != tactical.ShapeCone {
+		t.Fatalf("wall/cone shapes = %q / %q", step0.Tokens[4].Shape, step0.Tokens[6].Shape)
 	}
 
 	// 8. Draw a tactical arrow using the left tool rail (automatically disarms placement).
@@ -222,7 +209,7 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 	if len(p.stratBoard.Steps) != 2 || p.stratStepIdx != 1 {
 		t.Fatalf("steps = %d idx = %d, want 2 / 1", len(p.stratBoard.Steps), p.stratStepIdx)
 	}
-	if len(p.stratBoard.Steps[1].Tokens) != 5 || len(p.stratBoard.Steps[1].Annotations) != 1 {
+	if len(p.stratBoard.Steps[1].Tokens) != 8 || len(p.stratBoard.Steps[1].Annotations) != 1 {
 		t.Fatalf("cloned step 2 = %+v", p.stratBoard.Steps[1])
 	}
 
@@ -253,7 +240,7 @@ func TestStratBoardV2EndToEndAndVisualCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BoardStore.Load: %v", err)
 	}
-	if len(loaded.Steps) != 2 || len(loaded.Steps[1].Tokens) != 5 {
+	if len(loaded.Steps) != 2 || len(loaded.Steps[1].Tokens) != 8 {
 		t.Fatalf("persisted board mismatch: %+v", loaded)
 	}
 }
@@ -468,5 +455,57 @@ func TestStratBoardShareSnapshotIncludesTokensAndNotes(t *testing.T) {
 	}
 	if snap.StepNotes["0"] != "A main split" {
 		t.Fatalf("StepNotes[0] = %q, want A main split", snap.StepNotes["0"])
+	}
+}
+
+func TestStratBoardZeroLayoutJumpAndUnifiedDistance(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	tt := ui.NewTester(a.View, 1280, 820)
+	tt.Frame()
+	if err := tt.Click("戦術ボード"); err != nil {
+		t.Fatalf("click 戦術ボード: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Ascent"); err != nil {
+		t.Fatalf("click Ascent: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("ボードを作成して開く"); err != nil {
+		t.Fatalf("click ボードを作成して開く: %v", err)
+	}
+	tt.Frame()
+	p := a.rep
+	baseH := p.mapBounds.H
+	if baseH < 300 {
+		t.Fatalf("unexpected map height %.1f", baseH)
+	}
+	if err := tt.Click("エージェントを選択: Jett"); err != nil {
+		t.Fatalf("click Jett: %v", err)
+	}
+	tt.Frame()
+	if p.mapBounds.H != baseH {
+		t.Fatalf("map height jumped on token select: %.1f -> %.1f", baseH, p.mapBounds.H)
+	}
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("click 線: %v", err)
+	}
+	tt.Frame()
+	if p.mapBounds.H != baseH {
+		t.Fatalf("map height jumped on Line tool: %.1f -> %.1f", baseH, p.mapBounds.H)
+	}
+	if err := tt.Click("距離"); err != nil {
+		t.Fatalf("click 距離 toggle: %v", err)
+	}
+	tt.Frame()
+	if !p.lineShowDist {
+		t.Fatal("expected lineShowDist to be enabled")
+	}
+	mb := p.mapBounds
+	drag(p, mb.X+mb.W*0.30, mb.Y+mb.H*0.60, mb.X+mb.W*0.65, mb.Y+mb.H*0.35)
+	tt.Frame()
+	if len(p.annotations) != 1 || p.annotations[0].Label == "" {
+		t.Fatalf("expected drawn line with distance label, got %+v", p.annotations)
 	}
 }

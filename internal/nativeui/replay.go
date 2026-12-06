@@ -111,6 +111,7 @@ func (a *App) replayView(c *ui.Context) {
 					})
 					canvas.HandleInput(func(ev ui.InputEvent) bool { return p.mapInput(ev) })
 					a.killFeedOverlay(c, p)
+					a.mapFloatingContextOverlay(c, p)
 					if a.drawer.open && overlay {
 						// Narrow window: the drawer floats over the map, which
 						// keeps its full width.
@@ -135,7 +136,6 @@ func (a *App) replayView(c *ui.Context) {
 					a.drawerPanel(c, p, false)
 				}
 			})
-			a.drawToolContextBar(c, p)
 			a.replayControls(c, p, now)
 		})
 	})

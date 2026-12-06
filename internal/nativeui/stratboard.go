@@ -219,6 +219,72 @@ func (a *App) selectStratStep(p *replaySession, idx int) {
 // beginStratPlacement handles a left-click on the map canvas when a strat
 // placement tool is armed. Single-point tokens commit immediately at the click
 // point; 2-point walls and directional cones start an interactive drag preview.
+func stratGhostTokenFor(sp stratPlacement, wx, wy float64) tactical.BoardToken {
+	tok := tactical.BoardToken{
+		Kind:        sp.kind,
+		Shape:       sp.shape,
+		Team:        sp.team,
+		Label:       sp.label,
+		AgentID:     sp.agentUUID,
+		AbilitySlot: sp.abilitySlot,
+		AbilityName: sp.abilityName,
+		X:           wx,
+		Y:           wy,
+		RadiusCm:    sp.radiusCm,
+		Color:       sp.color,
+		LOSOccluded: sp.losOccluded,
+	}
+	if sp.isTwoPoint() {
+		tok.X = wx - 600
+		tok.Y = wy
+		tok.EndX = wx + 600
+		tok.EndY = wy
+	}
+	return tok
+}
+
+func (p *replaySession) placeStratTokenAtWorld(sp stratPlacement, wx, wy float64) *tactical.BoardToken {
+	if p == nil || p.stratBoard == nil {
+		return nil
+	}
+	step := p.currentStratStep()
+	if step == nil {
+		return nil
+	}
+	p.pushUndo()
+	tok := step.AddToken(stratGhostTokenFor(sp, wx, wy))
+	p.selectSingleStratToken(tok.ID)
+	p.stratArmed = nil
+	p.stratPlacing = false
+	if p.tool != toolPan {
+		p.setTool(toolPan)
+	}
+	p.pendingSave = true
+	return &tok
+}
+
+func (p *replaySession) placeStratTokenAtCenter(sp stratPlacement) *tactical.BoardToken {
+	if p == nil || p.stratBoard == nil || p.mapAsset == nil {
+		return nil
+	}
+	cx := p.mapBounds.W / 2
+	cy := p.mapBounds.H / 2
+	if cx <= 0 || cy <= 0 {
+		cx, cy = 400, 300
+	}
+	angle := float64(p.stratPlaceSeq%8) * (math.Pi / 4)
+	rPx := float64((p.stratPlaceSeq/8)%4+1) * 18
+	if p.stratPlaceSeq == 0 {
+		rPx = 0
+	}
+	p.stratPlaceSeq++
+	world, ok := p.canvasToWorldAt(cx+float32(math.Cos(angle)*rPx), cy+float32(math.Sin(angle)*rPx))
+	if !ok {
+		world = [2]float64{0, 0}
+	}
+	return p.placeStratTokenAtWorld(sp, world[0], world[1])
+}
+
 func (p *replaySession) beginStratPlacement(localX, localY float32) bool {
 	return p.beginStratPlacementWithMods(localX, localY, false)
 }
@@ -555,6 +621,11 @@ func (a *App) drawStratTokens(p *replaySession, pt *ui.Painter, vp mapViewport) 
 		pt.Stroke(rect, ui.Hex(colorSelection).Alpha(0.85), 2, 1.4)
 	}
 
+	if p.stratDragActive && p.stratDragOverMap && p.stratDragItem != nil {
+		sp := p.stratDragItem
+		ghost := stratGhostTokenFor(*sp, p.stratDragWorld[0], p.stratDragWorld[1])
+		a.drawOneStratToken(p, pt, vp, ghost, false, true)
+	}
 	// Live 2-point placement ghost while dragging a wall or cone.
 	if p.stratPlacing && p.stratArmed != nil {
 		sp := p.stratArmed
@@ -724,12 +795,6 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 			pt.Text(x-labelWidth(lbl, 10)/2, y-5, lbl, 10, ui.Hex(colorText))
 		}
 		strokeCircle(pt, x, y, r, 2.4, col)
-		if selected && tok.Label != "" {
-			lw := labelWidth(tok.Label, 9) + 8
-			pill := ui.Rect{X: x - lw/2, Y: y + r + 3, W: lw, H: 15}
-			pt.Fill(pill, ui.Hex(colorBGDeep).Alpha(0.88), 3)
-			pt.Text(pill.X+4, pill.Y+2.5, tok.Label, 9, ui.Hex(colorText))
-		}
 
 	default:
 		// Generic point ability / flash badge.
@@ -775,129 +840,6 @@ func (a *App) stratBoardControls(c *ui.Context, p *replaySession) {
 		Border(1, ui.Hex(colorBorderDecorative))
 	dock.Draw(func(pt *ui.Painter, r ui.Rect) { p.dockBounds = r })
 	dock.Children(func() {
-		if p.stratArmed != nil {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).
-				Padding(3, 8).Radius(4).
-				Background(ui.Hex(colorAccent).Alpha(0.14)).
-				Border(1, ui.Hex(colorAccent).Alpha(0.4)).Children(func() {
-				ui.Text(c, p.stratArmed.bannerText()).FontSize(fontSizeMeta).Bold().
-					TextColor(ui.Hex(colorAccentStrong)).Grow(1)
-				if ui.Button(c.Key("strat-disarm"), "解除").
-					Height(22).Padding(0, 8).
-					Tooltip("配置モードを解除 (Esc)").Clicked() {
-					p.stratArmed = nil
-					p.stratPlacing = false
-					c.Invalidate()
-				}
-			})
-		}
-
-		if selIDs := p.selectedStratTokenIDs(); len(selIDs) > 0 {
-			step := p.currentStratStep()
-			primary := step.FindToken(p.selectedTokenID)
-			ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).
-				Padding(3, 8).Radius(4).Background(ui.Hex(colorBGCard)).
-				Border(1, ui.Hex(colorSelection).Alpha(0.45)).Children(func() {
-				if len(selIDs) == 1 && primary != nil {
-					name := primary.AbilityName
-					if name == "" {
-						name = primary.Label
-					}
-					ui.Text(c, name).FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorText))
-				} else {
-					ui.Textf(c, "%d 件選択中", len(selIDs)).FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorSelection))
-				}
-				if primary != nil && (primary.Shape == tactical.ShapeCircle || primary.Shape == tactical.ShapeCone ||
-					primary.Kind == tactical.TokenSmoke || primary.Kind == tactical.TokenMolly || primary.Kind == tactical.TokenCone) {
-					vis := primary.RangeVisible()
-					rLbl := "範囲: OFF"
-					if vis {
-						rLbl = "範囲: ON"
-					}
-					btn := ui.Button(c.Key("tok-range"), rLbl).Height(22).Padding(0, 7).
-						Tooltip("スキル範囲円の表示 / アイコンのみ表示を切替")
-					if vis {
-						btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
-							Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
-					}
-					if btn.Clicked() {
-						p.pushUndo()
-						for _, id := range selIDs {
-							step.SetTokenShowRange(id, !vis)
-						}
-						a.saveStratBoard(p)
-						c.Invalidate()
-					}
-				}
-				if primary != nil && primary.Kind == tactical.TokenAgent {
-					curTeam := "ATK"
-					nextTeam := "defender"
-					if primary.Team == "defender" {
-						curTeam = "DEF"
-						nextTeam = "attacker"
-					}
-					if ui.Button(c.Key("tok-team"), curTeam+"切替").Height(22).Padding(0, 7).Clicked() {
-						p.pushUndo()
-						for _, id := range selIDs {
-							step.SetTokenTeam(id, nextTeam)
-						}
-						a.saveStratBoard(p)
-						c.Invalidate()
-					}
-				}
-				if len(selIDs) == 1 && primary != nil {
-					for _, zop := range []struct {
-						k, lbl, tip string
-						fn          func(string) bool
-					}{
-						{"z-top", "最前面", "最前面へ移動", step.BringTokenToFront},
-						{"z-up", "▲", "1つ前面へ", step.MoveTokenForward},
-						{"z-dn", "▼", "1つ背面へ", step.MoveTokenBackward},
-						{"z-bot", "最背面", "最背面へ移動", step.SendTokenToBack},
-					} {
-						if ui.Button(c.Key(zop.k), zop.lbl).Height(22).Padding(0, 6).Tooltip(zop.tip).Clicked() {
-							snap := p.snapshot()
-							if zop.fn(primary.ID) {
-								p.pushUndoWith(snap)
-								a.saveStratBoard(p)
-								c.Invalidate()
-							}
-						}
-					}
-				}
-				for _, hex := range []string{"#ff5b6e", "#5cc8ff", "#22c55e", "#f97316", "#a78bfa", "#facc15"} {
-					hex := hex
-					sw := ui.Button(c.Key("tok-col-"+hex), "").Width(18).Height(18).Padding(0, 0).Tooltip("色を変更: " + hex)
-					sw.Draw(func(pt *ui.Painter, r ui.Rect) {
-						pt.Fill(r, ui.Hex(hex), 4)
-						if primary != nil && strings.EqualFold(primary.Color, hex) {
-							pt.Stroke(r, ui.Hex(colorText), 4, 1.8)
-						}
-					})
-					if sw.Clicked() {
-						p.pushUndo()
-						for _, id := range selIDs {
-							step.SetTokenColor(id, hex)
-						}
-						a.saveStratBoard(p)
-						c.Invalidate()
-					}
-				}
-				ui.Spacer(c)
-				if ui.Button(c.Key("tok-dup"), "複製").Height(22).Padding(0, 7).Tooltip("選択駒を複製 (Ctrl+D)").Clicked() {
-					if p.duplicateSelectedStratTokens() {
-						a.saveStratBoard(p)
-						c.Invalidate()
-					}
-				}
-				if ui.Button(c.Key("tok-del"), "駒削除").Height(22).Padding(0, 7).Label("選択駒を削除").Tooltip("選択中の駒を削除 (Delete)").Clicked() {
-					p.deleteSelectedStratToken()
-					a.saveStratBoard(p)
-					c.Invalidate()
-				}
-			})
-		}
-
 		// Single compact step & notes row.
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).
 			Role(ui.RoleToolbar).Label("戦術ステップ").Children(func() {

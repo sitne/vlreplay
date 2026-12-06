@@ -17,6 +17,7 @@ package nativeui
 import (
 	"fmt"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -396,7 +397,17 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						sel := p.stratSelectedAgent == ag.UUID
 						btn := ui.Button(c.Key("strat-comp-ag-"+ag.UUID), "").Width(38).Height(38).Padding(0, 0).
 							Tooltip(ag.DisplayName + "（編成スロット）")
-						btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+						compSP := stratPlacement{
+							kind:      tactical.TokenAgent,
+							shape:     tactical.ShapePoint,
+							team:      p.stratTeam,
+							label:     ag.DisplayName,
+							agentUUID: ag.UUID,
+							color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+						}
+						a.wireStratPaletteTile(c, btn, p, compSP, func() {
+							p.stratSelectedAgent = ag.UUID
+						}, func(pt *ui.Painter, r ui.Rect) {
 							pt.Fill(r, ui.Hex(colorBGDeep), 5)
 							if bm != nil {
 								inner := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}
@@ -411,18 +422,6 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 							}
 							pt.Stroke(r, col, 5, 1.5)
 						})
-						if btn.Clicked() {
-							p.stratSelectedAgent = ag.UUID
-							a.armStratPlacement(p, &stratPlacement{
-								kind:      tactical.TokenAgent,
-								shape:     tactical.ShapePoint,
-								team:      p.stratTeam,
-								label:     ag.DisplayName,
-								agentUUID: ag.UUID,
-								color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
-							})
-							c.Invalidate()
-						}
 					}
 				})
 			}
@@ -459,8 +458,18 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 								tile := ui.Button(c.Key("strat-ag-"+ag.UUID), "").
 									Width(tileSize).Height(tileSize).Padding(0, 0).
 									Label("エージェントを選択: " + ag.DisplayName).
-									Tooltip(ag.DisplayName + "（クリックで配置モード＆アビリティ表示）")
-								tile.Draw(func(pt *ui.Painter, r ui.Rect) {
+									Tooltip(ag.DisplayName + "（クリックまたはドラッグで配置）")
+								agSP := stratPlacement{
+									kind:      tactical.TokenAgent,
+									shape:     tactical.ShapePoint,
+									team:      p.stratTeam,
+									label:     ag.DisplayName,
+									agentUUID: ag.UUID,
+									color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+								}
+								a.wireStratPaletteTile(c, tile, p, agSP, func() {
+									p.stratSelectedAgent = ag.UUID
+								}, func(pt *ui.Painter, r ui.Rect) {
 									bg := ui.Hex(colorBGCard)
 									if armedThis {
 										bg = ui.Hex(colorAccent).Alpha(0.28)
@@ -484,18 +493,6 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 									}
 									pt.Stroke(r, ring, 6, strokeW)
 								})
-								if tile.Clicked() {
-									p.stratSelectedAgent = ag.UUID
-									a.armStratPlacement(p, &stratPlacement{
-										kind:      tactical.TokenAgent,
-										shape:     tactical.ShapePoint,
-										team:      p.stratTeam,
-										label:     ag.DisplayName,
-										agentUUID: ag.UUID,
-										color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
-									})
-									c.Invalidate()
-								}
 							}
 						})
 					}
@@ -535,10 +532,10 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, ag.DisplayName).FontSize(fontSizeSmall).Bold().
 							TextColor(ui.Hex(colorText)).Grow(1)
-						if ui.Button(c.Key("strat-arm-agent"), "本体").
+						if ui.Button(c.Key("strat-arm-agent"), "配置").
 							Height(20).Padding(0, 6).
-							Tooltip(ag.DisplayName + " のエージェント駒を配置").Clicked() {
-							a.armStratPlacement(p, &stratPlacement{
+							Tooltip(ag.DisplayName + " をマップに配置").Clicked() {
+							p.placeStratTokenAtCenter(stratPlacement{
 								kind:      tactical.TokenAgent,
 								shape:     tactical.ShapePoint,
 								team:      p.stratTeam,
@@ -546,6 +543,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 								agentUUID: ag.UUID,
 								color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
 							})
+							a.saveStratBoard(p)
 							c.Invalidate()
 						}
 					})
@@ -572,7 +570,20 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 								Grow(1).Height(44).Padding(0, 0).
 								Label(ag.DisplayName + " " + ab.DisplayName).
 								Tooltip(tip)
-							btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+							abSP := stratPlacement{
+								kind:        spec.Kind,
+								shape:       spec.Shape,
+								team:        p.stratTeam,
+								label:       spec.ShortBadge,
+								agentUUID:   ag.UUID,
+								abilitySlot: ab.Slot,
+								abilityName: ab.DisplayName,
+								iconPath:    iconPath,
+								radiusCm:    spec.RadiusCm,
+								color:       spec.Color,
+								losOccluded: spec.LOSOccluded,
+							}
+							a.wireStratPaletteTile(c, btn, p, abSP, nil, func(pt *ui.Painter, r ui.Rect) {
 								bg := ui.Hex(colorBGDeep)
 								borderCol := ui.Hex(colorBorderDecorative)
 								if armedAb {
@@ -593,22 +604,6 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 									pt.Text(r.X+(r.W-12)/2, r.Y+(r.H-12)/2, spec.ShortBadge, 12, ui.Hex(spec.Color))
 								}
 							})
-							if btn.Clicked() {
-								a.armStratPlacement(p, &stratPlacement{
-									kind:        spec.Kind,
-									shape:       spec.Shape,
-									team:        p.stratTeam,
-									label:       spec.ShortBadge,
-									agentUUID:   ag.UUID,
-									abilitySlot: ab.Slot,
-									abilityName: ab.DisplayName,
-									iconPath:    iconPath,
-									radiusCm:    spec.RadiusCm,
-									color:       spec.Color,
-									losOccluded: spec.LOSOccluded,
-								})
-								c.Invalidate()
-							}
 						}
 					})
 				})
@@ -635,7 +630,15 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						Grow(1).Height(32).Padding(0, 0).
 						Label("ユーティリティを配置: " + util.name).
 						Tooltip(util.tip)
-					btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+					uSP := stratPlacement{
+						kind:        util.kind,
+						shape:       util.shape,
+						label:       util.label,
+						abilityName: util.name,
+						radiusCm:    util.radiusCm,
+						color:       util.col,
+					}
+					a.wireStratPaletteTile(c, btn, p, uSP, nil, func(pt *ui.Painter, r ui.Rect) {
 						bg := ui.Hex(colorBGCard)
 						borderCol := ui.Hex(colorBorderDecorative)
 						if armed {
@@ -646,21 +649,98 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						pt.Stroke(r, borderCol, 6, 1.2)
 						drawQuickUtilGlyph(pt, r, util.kind, ui.Hex(util.col))
 					})
-					if btn.Clicked() {
-						a.armStratPlacement(p, &stratPlacement{
-							kind:        util.kind,
-							shape:       util.shape,
-							label:       util.label,
-							abilityName: util.name,
-							radiusCm:    util.radiusCm,
-							color:       util.col,
-						})
-						c.Invalidate()
-					}
 				}
 			})
 		})
 	})
+}
+
+func (a *App) wireStratPaletteTile(c *ui.Context, el ui.Element, p *replaySession, sp stratPlacement, onSelect func(), drawFn func(*ui.Painter, ui.Rect)) {
+	var tileRect ui.Rect
+	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		tileRect = r
+		drawFn(pt, r)
+	})
+	el.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 {
+				return false
+			}
+			spCopy := sp
+			p.stratDragItem = &spCopy
+			p.stratDragStartWin = [2]float32{tileRect.X + ev.X, tileRect.Y + ev.Y}
+			p.stratDragActive = false
+			p.stratDragOverMap = false
+			p.stratDragHandled = false
+			return true
+		case ui.InputPointerMove:
+			if p.stratDragItem == nil {
+				return false
+			}
+			wx, wy := tileRect.X+ev.X, tileRect.Y+ev.Y
+			if !p.stratDragActive {
+				if math.Hypot(float64(wx-p.stratDragStartWin[0]), float64(wy-p.stratDragStartWin[1])) >= 5 {
+					p.stratDragActive = true
+				}
+			}
+			if p.stratDragActive {
+				mb := p.mapBounds
+				if mb.W > 1 && mb.H > 1 && wx >= mb.X && wx <= mb.X+mb.W && wy >= mb.Y && wy <= mb.Y+mb.H {
+					if world, ok := p.canvasToWorldAt(wx-mb.X, wy-mb.Y); ok {
+						p.stratDragOverMap = true
+						p.stratDragWorld = world
+					} else {
+						p.stratDragOverMap = false
+					}
+				} else {
+					p.stratDragOverMap = false
+				}
+			}
+			return true
+		case ui.InputPointerUp:
+			if p.stratDragItem == nil {
+				return false
+			}
+			item := *p.stratDragItem
+			wasDrag := p.stratDragActive
+			overMap := p.stratDragOverMap
+			world := p.stratDragWorld
+			p.stratDragItem = nil
+			p.stratDragActive = false
+			p.stratDragOverMap = false
+			p.stratDragHandled = true
+			if ev.Canceled {
+				return true
+			}
+			if onSelect != nil {
+				onSelect()
+			}
+			if wasDrag {
+				if overMap {
+					p.placeStratTokenAtWorld(item, world[0], world[1])
+					a.saveStratBoard(p)
+				}
+			} else {
+				p.placeStratTokenAtCenter(item)
+				a.saveStratBoard(p)
+			}
+			return true
+		}
+		return false
+	})
+	if el.Clicked() {
+		if p.stratDragHandled {
+			p.stratDragHandled = false
+			return
+		}
+		if onSelect != nil {
+			onSelect()
+		}
+		p.placeStratTokenAtCenter(sp)
+		a.saveStratBoard(p)
+		c.Invalidate()
+	}
 }
 
 // armStratPlacement activates click/drag placement mode on the map canvas and

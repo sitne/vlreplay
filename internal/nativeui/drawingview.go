@@ -98,6 +98,17 @@ func drawAnnotation(p *replaySession, pt *ui.Painter, vp mapViewport, ann *sessi
 	}
 	paint := markPaintFor(ann)
 	paintMarkDIPs(pt, points, color, paint.width, paint.style, halo)
+	if ann.Label != "" && p.showRuler() {
+		var mx, my float32
+		if len(points) == 2 {
+			mx = (points[0][0] + points[1][0]) / 2
+			my = (points[0][1] + points[1][1]) / 2
+		} else {
+			mid := points[len(points)/2]
+			mx, my = mid[0], mid[1]
+		}
+		drawRulerLabel(pt, p.mapBounds, mx, my, ann.Label, color)
+	}
 	if selected && !eraseHover && ann.Kind != annotationKindArrow {
 		// The stroke's ends get the selection's dots, as the WebView draws them.
 		for _, endpoint := range [][2]float32{points[0], points[len(points)-1]} {

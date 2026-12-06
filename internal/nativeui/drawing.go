@@ -748,6 +748,7 @@ func (p *replaySession) setTool(tool tacticalTool) {
 	if tool != toolPan {
 		p.stratArmed = nil
 		p.stratPlacing = false
+		p.clearStratTokenSelection()
 	}
 	if p.tool == tool {
 		return
@@ -828,10 +829,15 @@ func (p *replaySession) beginDraw(localX, localY float32) bool {
 		p.drawActive = true
 		p.drawKind = p.tool
 		p.drawStartWorld = world
+		lbl := ""
+		if p.lineShowDist {
+			lbl = session.RulerLabelForWeapon(world, world, p.rulerWeapon)
+		}
 		p.draft = &session.TacticalAnnotation{
 			ID:       newAnnotationID(),
 			Kind:     kind,
 			Color:    p.drawColor,
+			Label:    lbl,
 			Points:   [][2]float64{world, world},
 			V:        session.AnnotationVersion,
 			Width:    width,
@@ -894,6 +900,9 @@ func (p *replaySession) moveDraw(ev ui.InputEvent) bool {
 		// the committed mark's geometry is the line between its ends.
 		if p.draft != nil {
 			p.draft.Points = [][2]float64{p.drawStartWorld, world}
+			if p.lineShowDist {
+				p.draft.Label = session.RulerLabelForWeapon(p.drawStartWorld, world, p.rulerWeapon)
+			}
 		}
 		return true
 	case toolPen:
@@ -905,6 +914,9 @@ func (p *replaySession) moveDraw(ev ui.InputEvent) bool {
 			return false
 		}
 		p.draft.Points = append(p.draft.Points, world)
+		if p.lineShowDist {
+			p.draft.Label = session.RulerLabelForPoints(p.draft.Points, p.rulerWeapon)
+		}
 		return true
 	}
 	return false
@@ -955,6 +967,9 @@ func (p *replaySession) endDraw(ev ui.InputEvent) bool {
 			// A freehand stroke keeps only the points its shape needs when it
 			// is committed; a straight mark already has exactly its two ends.
 			draft.Points = p.simplifyFreehand(draft.Points)
+		}
+		if p.lineShowDist {
+			draft.Label = session.RulerLabelForPoints(draft.Points, p.rulerWeapon)
 		}
 		first := draft.Points[0]
 		last := draft.Points[len(draft.Points)-1]

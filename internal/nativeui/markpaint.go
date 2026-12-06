@@ -33,11 +33,6 @@ const (
 	markDotOff  = tactical.DotOff
 )
 
-var (
-	markUnderColor     = ui.Hex(colorBGDeep).Alpha(0.6)
-	markHeadUnderColor = ui.Hex(colorBGDeep).Alpha(0.72)
-)
-
 // markPaint is the resolved style and DIP width for one annotation.
 type markPaint struct {
 	style session.AnnotationStyle
@@ -101,7 +96,6 @@ func paintMarkDIPs(pt *ui.Painter, pts [][2]float32, color ui.Color, width float
 	if halo.A != 0 {
 		pt.StrokePath(path, width+tactical.HaloExtra, halo)
 	}
-	pt.StrokePath(path, tactical.OutlineWidth(width), markUnderColor)
 	pt.StrokePath(path, width, color)
 
 	ends := [2]struct {
@@ -131,7 +125,6 @@ func paintMarkCap(pt *ui.Painter, tip, dir [2]float32, cap string, color ui.Colo
 		if halo.A != 0 {
 			pt.StrokePath(path, 5, halo)
 		}
-		pt.StrokePath(path, 2.4, markHeadUnderColor)
 		pt.FillPath(path, color)
 	case session.CapDot:
 		dot := (&ui.Path{}).Circle(tip[0], tip[1], tactical.DotRadius)
@@ -139,14 +132,12 @@ func paintMarkCap(pt *ui.Painter, tip, dir [2]float32, cap string, color ui.Colo
 			fillCircle(pt, tip[0], tip[1], tactical.DotRadius+2.2, halo)
 		}
 		pt.FillPath(dot, color)
-		pt.StrokePath(dot, 1.2, markHeadUnderColor)
 	case session.CapBar:
 		a, b := tactical.BarCapSegment(tip, dir)
 		path := (&ui.Path{}).MoveTo(a[0], a[1]).LineTo(b[0], b[1])
 		if halo.A != 0 {
 			pt.StrokePath(path, width+tactical.HaloExtra, halo)
 		}
-		pt.StrokePath(path, tactical.OutlineWidth(width), markUnderColor)
 		pt.StrokePath(path, width, color)
 	}
 }

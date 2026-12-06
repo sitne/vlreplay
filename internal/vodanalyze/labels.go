@@ -214,7 +214,7 @@ func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int
 			identity := choice.identity
 			alternative := bestUnused(identity)
 			current := profiles.score(identity.id, identity.agent)
-			if alternative.slug == "" || alternative.score < rosterReassignFloor || alternative.score <= current {
+			if alternative.slug == "" || alternative.score < rosterReassignFloor {
 				continue
 			}
 			warnings = append(warnings, fmt.Sprintf(

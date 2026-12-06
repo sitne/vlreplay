@@ -256,14 +256,16 @@ func (s *Segmenter) segment() []Round {
 	buyVoter := newVoter[bool](s.voteWindow)
 
 	var (
-		timerStarts  []boundary
-		lastTimer    int
-		haveTimer    bool
-		buyStarts    []boundary
-		buyRiseSeen  bool
-		events       []scoreEvent
-		accepted     scorePair
-		haveAccepted bool
+		timerStarts     []boundary
+		lastTimer       int
+		haveTimer       bool
+		buyStarts       []boundary
+		buyRiseSeen     bool
+		events          []scoreEvent
+		accepted        scorePair
+		haveAccepted    bool
+		initialAccepted scorePair
+		haveInitial     bool
 	)
 	for _, current := range s.samples {
 		if current.hasTimer {
@@ -285,6 +287,10 @@ func (s *Segmenter) segment() []Round {
 				case update.Initial:
 					accepted = update.Value
 					haveAccepted = true
+					if !haveInitial {
+						initialAccepted = update.Value
+						haveInitial = true
+					}
 				case update.Changed:
 					if !haveAccepted {
 						accepted = update.Value
@@ -313,7 +319,7 @@ func (s *Segmenter) segment() []Round {
 	if len(boundaries) == 0 {
 		return nil
 	}
-	return buildRounds(boundaries, events, s.samples, lastMs, accepted, haveAccepted)
+	return buildRounds(boundaries, events, s.samples, lastMs, initialAccepted, haveInitial)
 }
 
 // hasSignal reports whether any observation carried a usable HUD value. A row
@@ -408,6 +414,14 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 			for _, event := range span[:len(span)-1] {
 				if event.tMs > start.tMs && event.tMs < end {
 					result = append(result, boundary{tMs: event.tMs, kind: boundaryScore})
+				}
+			}
+		} else if buyRiseSeen && end-start.tMs > 165_000 {
+			lastSplit := start.tMs
+			for _, ts := range timerStarts {
+				if ts.tMs-lastSplit >= 45_000 && end-ts.tMs >= 30_000 {
+					result = append(result, ts)
+					lastSplit = ts.tMs
 				}
 			}
 		}

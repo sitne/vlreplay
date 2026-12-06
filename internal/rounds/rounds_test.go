@@ -583,3 +583,64 @@ func TestObserveRejectsOutOfOrderObservations(t *testing.T) {
 		t.Fatalf("Estimate(out of order) error = %v, want ErrObservationOrder", err)
 	}
 }
+
+func TestEstimatePreservesInitialScoreOnFirstRoundWithoutScoreEvent(t *testing.T) {
+	i := func(v int) *int { return &v }
+	obs := []Observation{
+		{TMs: 0, BuyPhase: true, RoundTimer: i(29), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 500, BuyPhase: true, RoundTimer: i(29), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 1000, BuyPhase: true, RoundTimer: i(28), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 30000, BuyPhase: false, RoundTimer: i(100), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 30500, BuyPhase: false, RoundTimer: i(100), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 31000, BuyPhase: false, RoundTimer: i(99), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 90000, BuyPhase: true, RoundTimer: i(29), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 90500, BuyPhase: true, RoundTimer: i(29), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 91000, BuyPhase: true, RoundTimer: i(28), ScoreAtk: i(0), ScoreDef: i(0)},
+		{TMs: 150000, BuyPhase: false, RoundTimer: i(40), ScoreAtk: i(1), ScoreDef: i(0)},
+		{TMs: 150500, BuyPhase: false, RoundTimer: i(40), ScoreAtk: i(1), ScoreDef: i(0)},
+		{TMs: 151000, BuyPhase: false, RoundTimer: i(39), ScoreAtk: i(1), ScoreDef: i(0)},
+	}
+	got, err := Estimate(obs, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) < 2 {
+		t.Fatalf("got %d rounds, want >= 2: %+v", len(got), got)
+	}
+	if got[0].Number != 1 || got[0].ScoreAtk != 0 || got[0].ScoreDef != 0 {
+		t.Fatalf("R1 = %+v, want Number=1 Score=0-0", got[0])
+	}
+}
+
+func TestEstimateSplitsLongGluedSpanOnTimerReset(t *testing.T) {
+	i := func(v int) *int { return &v }
+	var obs []Observation
+	for step := 0; step <= 440; step++ {
+		tMs := int64(step) * 500
+		sec := step / 2
+		buy := (sec >= 2 && sec < 15)
+		timer := 100 - (sec - 15)
+		if sec < 15 {
+			timer = 29 - sec
+		} else if sec >= 115 {
+			timer = 100 - (sec - 115)
+		}
+		if timer < 0 {
+			timer = 0
+		}
+		obs = append(obs, Observation{
+			TMs:        tMs,
+			BuyPhase:   buy,
+			RoundTimer: i(timer),
+			ScoreAtk:   i(0),
+			ScoreDef:   i(0),
+		})
+	}
+	got, err := Estimate(obs, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) < 2 {
+		t.Fatalf("expected long 220s span to split on timer reset, got %d round(s): %+v", len(got), got)
+	}
+}

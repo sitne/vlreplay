@@ -60,7 +60,7 @@ func TestNormToWorldFallbacks(t *testing.T) {
 func TestSampleTrackAt(t *testing.T) {
 	points := []trackPoint{
 		{tMs: 0, u: 0, v: 0},
-		{tMs: 1000, u: 1, v: 0.5},
+		{tMs: 1000, u: 0.06, v: 0.03},
 		{tMs: 5000, u: 0, v: 1},
 	}
 	cases := []struct {
@@ -73,13 +73,13 @@ func TestSampleTrackAt(t *testing.T) {
 	}{
 		{name: "before the first sample", tMs: -100, maxGapMs: 500, wantU: 0, wantV: 0, wantFound: true},
 		{name: "far before the first sample", tMs: -600, maxGapMs: 500, wantFound: false},
-		{name: "on a sample", tMs: 1000, maxGapMs: 500, wantU: 1, wantV: 0.5, wantFound: true},
-		{name: "interpolated half way", tMs: 500, maxGapMs: 1000, wantU: 0.5, wantV: 0.25, wantFound: true},
+		{name: "on a sample", tMs: 1000, maxGapMs: 500, wantU: 0.06, wantV: 0.03, wantFound: true},
+		{name: "interpolated half way", tMs: 500, maxGapMs: 1000, wantU: 0.03, wantV: 0.015, wantFound: true},
 		{name: "after the last sample", tMs: 5400, maxGapMs: 500, wantU: 0, wantV: 1, wantFound: true},
 		{name: "far after the last sample", tMs: 5600, maxGapMs: 500, wantFound: false},
 		// A 4 s hole is wider than the gap budget: the nearer sample still
 		// wins while it is itself inside the budget, otherwise nothing.
-		{name: "inside a hole near its start", tMs: 1400, maxGapMs: 500, wantU: 1, wantV: 0.5, wantFound: true},
+		{name: "inside a hole near its start", tMs: 1400, maxGapMs: 500, wantU: 0.06, wantV: 0.03, wantFound: true},
 		{name: "inside a hole away from both ends", tMs: 3000, maxGapMs: 500, wantFound: false},
 		{name: "inside a hole near its end", tMs: 4600, maxGapMs: 500, wantU: 0, wantV: 1, wantFound: true},
 	}
@@ -169,6 +169,103 @@ func TestEncodeMovementBinaryRejectsBadHeader(t *testing.T) {
 				t.Fatal("encodeMovementBinary accepted an invalid header")
 			}
 		})
+	}
+}
+
+// TestMovementBinaryKeepsRespawnAtRoundStart replays a track whose previous
+// round ended far from the next round's spawn: the respawn must survive the
+// round window's sanitize, or the player pops into the round late.
+func TestMovementBinaryKeepsRespawnAtRoundStart(t *testing.T) {
+	m := &assets.MapAsset{XMultiplier: 8e-5, YMultiplier: -8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	track := []trackPoint{
+		{tMs: 1_000, u: 0.85, v: 0.85},
+		{tMs: 2_000, u: 0.85, v: 0.85},
+		{tMs: 19_000, u: 0.85, v: 0.85},
+		{tMs: 30_000, u: 0.15, v: 0.15},
+		{tMs: 32_000, u: 0.23, v: 0.15},
+		{tMs: 34_000, u: 0.31, v: 0.15},
+	}
+	cfg := buildConfig{mapAsset: m, frameStep: 40, maxGap: 2500}
+	round := replay.Round{Index: 1, ResetMs: 30_000, EndMs: 36_000}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("replay rejected the encoded binary: %v", err)
+	}
+
+	first := bundle.PoseAtMs(0, round.ResetMs)[0]
+	if !first.Valid {
+		t.Fatal("the respawn frame is not valid: the previous round's tail swallowed it")
+	}
+	if math.Abs(first.X-4375) > 1 || math.Abs(first.Y-(-4375)) > 1 {
+		t.Errorf("respawn frame = (%v, %v), want (4375, -4375)", first.X, first.Y)
+	}
+	for _, tMs := range []int64{30_040, 30_080} {
+		if pose := bundle.PoseAtMs(0, tMs)[0]; !pose.Valid {
+			t.Errorf("frame at %d ms is not valid", tMs)
+		}
+	}
+}
+
+func TestMovementBinarySuppressesHalfSecondTeleports(t *testing.T) {
+	m := &assets.MapAsset{XMultiplier: 6.5e-5, YMultiplier: -6.5e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	track := []trackPoint{
+		{tMs: 0, u: 0.20, v: 0.20},
+		{tMs: 400, u: 0.33, v: 0.20},
+		{tMs: 600, u: 0.33, v: 0.20},
+		{tMs: 800, u: 0.33, v: 0.20},
+		{tMs: 1_000, u: 0.33, v: 0.20},
+		{tMs: 1_400, u: 0.20, v: 0.20},
+		{tMs: 1_600, u: 0.20, v: 0.20},
+		{tMs: 1_800, u: 0.20, v: 0.20},
+		{tMs: 2_000, u: 0.20, v: 0.20},
+		{tMs: 2_400, u: 0.33, v: 0.20},
+		{tMs: 2_600, u: 0.33, v: 0.20},
+		{tMs: 2_800, u: 0.33, v: 0.20},
+		{tMs: 3_000, u: 0.33, v: 0.20},
+	}
+	cfg := buildConfig{mapAsset: m, frameStep: 40, maxGap: 2500}
+	round := replay.Round{Index: 3, ResetMs: 0, EndMs: 4_000}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	numFrames := int64(binary.LittleEndian.Uint32(raw[0:4]))
+	startMs := int64(binary.LittleEndian.Uint32(raw[4:8]))
+	stepMs := int64(binary.LittleEndian.Uint32(raw[8:12]))
+	numPlayers := int64(binary.LittleEndian.Uint32(raw[12:16]))
+	if numPlayers != 1 {
+		t.Fatalf("binary has %d player slots, want 1", numPlayers)
+	}
+	lastF := int64(-1)
+	lastX, lastY := 0.0, 0.0
+	teleports := 0
+	validFrames := 0
+	for f := int64(0); f < numFrames; f++ {
+		off := movementHeaderBytes + int(f*numPlayers*movementSampleFloats)*4
+		flags := int32(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+16 : off+20])))
+		if flags&flagValid == 0 {
+			continue
+		}
+		x := float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off : off+4])))
+		y := float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[off+4 : off+8])))
+		distance := math.Hypot(x-lastX, y-lastY)
+		if lastF >= 0 && (f-lastF)*stepMs <= 500 && distance > 1500 {
+			teleports++
+			t.Errorf("valid frames at %d ms and %d ms are %.0f cm apart",
+				startMs+lastF*stepMs, startMs+f*stepMs, distance)
+		}
+		lastF, lastX, lastY = f, x, y
+		validFrames++
+	}
+	if validFrames < 20 {
+		t.Fatalf("binary has %d valid frames, want a live track", validFrames)
+	}
+	if teleports != 0 {
+		t.Fatalf("found %d teleports between valid frames within 500 ms", teleports)
 	}
 }
 

@@ -350,6 +350,7 @@ func parseVLRMapBlock(block *html.Node, mapIndex int, fallbackName, headerTeamA,
 	display := fallbackName
 	scoreA, scoreB := 0, 0
 	swapped := false
+	teamAFirstHalfSide := ""
 
 	if header := findElement(block, "div", "vm-stats-game-header"); header != nil {
 		if nameNode := findElement(header, "div", "map-name"); nameNode != nil {
@@ -378,6 +379,12 @@ func parseVLRMapBlock(block *html.Node, mapIndex int, fallbackName, headerTeamA,
 				scoreA, scoreB = scoreB, scoreA
 			}
 		}
+
+		if swapped {
+			teamAFirstHalfSide = vlrFirstHalfSide(right)
+		} else {
+			teamAFirstHalfSide = vlrFirstHalfSide(left)
+		}
 	}
 
 	teamOrder := [2]string{"A", "B"}
@@ -394,14 +401,34 @@ func parseVLRMapBlock(block *html.Node, mapIndex int, fallbackName, headerTeamA,
 	}
 
 	return VLRMapInfo{
-		MapIndex: mapIndex,
-		MapSlug:  normalizeVLRMapName(display),
-		MapName:  display,
-		ScoreA:   scoreA,
-		ScoreB:   scoreB,
-		VodURLs:  make([]string, 0, 1),
-		Players:  players,
+		MapIndex:           mapIndex,
+		MapSlug:            normalizeVLRMapName(display),
+		MapName:            display,
+		ScoreA:             scoreA,
+		ScoreB:             scoreB,
+		VodURLs:            make([]string, 0, 1),
+		Players:            players,
+		TeamAFirstHalfSide: teamAFirstHalfSide,
 	}
+}
+
+func vlrFirstHalfSide(teamDiv *html.Node) string {
+	side := ""
+	if teamDiv == nil {
+		return side
+	}
+	forEachElement(teamDiv, func(n *html.Node) {
+		if side != "" {
+			return
+		}
+		switch {
+		case hasVLRClass(n, "mod-t"):
+			side = "attacker"
+		case hasVLRClass(n, "mod-ct"):
+			side = "defender"
+		}
+	})
+	return side
 }
 
 // vlrTeamScore reads the score inside one map header team block. A missing score

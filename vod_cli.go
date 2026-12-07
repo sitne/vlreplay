@@ -484,6 +484,9 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	// The default detector has to know the map's agents; --vlr is how a
 	// terminal run gets them from the same page the app's import tab inspects.
 	var attackAgents, defenseAgents []string
+	var teamAAgents, teamBAgents []string
+	var teamAFirstHalfSide string
+	var rosterPlayers []vodreplay.RosterPlayer
 	if vlrURL := strings.TrimSpace(*vlrFlag); vlrURL != "" {
 		inspected, err := deps.inspectVLR(paths, vlrURL)
 		if err != nil {
@@ -495,6 +498,21 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 				"--vlr: the match has no agent roster for map %q (check --map against the maps the page lists)", mapName)
 		}
 		attackAgents, defenseAgents = attack, defense
+		if roster, ok := ingest.VLRRosterForMap(inspected, mapName); ok {
+			teamAFirstHalfSide = roster.TeamAFirstHalfSide
+			for _, p := range roster.TeamA {
+				if p.Agent != "" {
+					teamAAgents = append(teamAAgents, p.Agent)
+				}
+				rosterPlayers = append(rosterPlayers, vodreplay.RosterPlayer{Name: p.Name, Team: "A", Agent: p.Agent})
+			}
+			for _, p := range roster.TeamB {
+				if p.Agent != "" {
+					teamBAgents = append(teamBAgents, p.Agent)
+				}
+				rosterPlayers = append(rosterPlayers, vodreplay.RosterPlayer{Name: p.Name, Team: "B", Agent: p.Agent})
+			}
+		}
 	}
 	diag, err := newVODDiag(paths.DataDir, deps.now)
 	if err != nil {
@@ -544,22 +562,26 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	expectedFrames := int(math.Ceil((endSec - startSec) * fps))
 	tracker := newVODStageTracker(deps.stderr, diag, deps.now, expectedFrames)
 	opts := vodpipeline.Options{
-		URL:              vodURL,
-		StartSec:         startSec,
-		EndSec:           endSec,
-		FPS:              fps,
-		MaxWindowSeconds: windowSec,
-		MapName:          mapName,
-		DataDir:          paths.DataDir,
-		BundleDir:        stageDir,
-		ReplayID:         replayID,
-		Branch:           "cli",
-		TimestampUTC:     deps.now().UTC().Format(time.RFC3339),
-		Store:            assets.NewStore(paths),
-		AttackAgents:     attackAgents,
-		DefenseAgents:    defenseAgents,
-		Progress:         tracker.Observe,
-		ToolStderr:       stderrCapture,
+		URL:                vodURL,
+		StartSec:           startSec,
+		EndSec:             endSec,
+		FPS:                fps,
+		MaxWindowSeconds:   windowSec,
+		MapName:            mapName,
+		DataDir:            paths.DataDir,
+		BundleDir:          stageDir,
+		ReplayID:           replayID,
+		Branch:             "cli",
+		TimestampUTC:       deps.now().UTC().Format(time.RFC3339),
+		Store:              assets.NewStore(paths),
+		AttackAgents:       attackAgents,
+		DefenseAgents:      defenseAgents,
+		TeamAAgents:        teamAAgents,
+		TeamBAgents:        teamBAgents,
+		TeamAFirstHalfSide: teamAFirstHalfSide,
+		RosterPlayers:      rosterPlayers,
+		Progress:           tracker.Observe,
+		ToolStderr:         stderrCapture,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

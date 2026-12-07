@@ -115,8 +115,25 @@ type rosterIdentity struct {
 // One pass only: a reassignment consumes the unused template, so a second pass
 // could not improve on it.
 func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int) {
+	return rebalanceAgentLabelsWithUniverse(frames, profiles, nil, nil)
+}
+
+func rebalanceAgentLabelsWithUniverse(frames []Frame, profiles agentProfiles, atkUniverse, defUniverse []string) ([]string, int) {
 	if len(frames) == 0 || len(profiles) == 0 {
 		return nil, 0
+	}
+	constrained := map[string][]string{}
+	if len(atkUniverse) > 0 {
+		u := uniqueAgents(atkUniverse)
+		constrained["atk"] = u
+		constrained["attack"] = u
+		constrained["attacker"] = u
+	}
+	if len(defUniverse) > 0 {
+		u := uniqueAgents(defUniverse)
+		constrained["def"] = u
+		constrained["defense"] = u
+		constrained["defender"] = u
 	}
 	identities := collectRosterIdentities(frames)
 	byRole := make(map[string][]*rosterIdentity, 2)
@@ -138,11 +155,24 @@ func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int
 	for _, role := range roles {
 		roleIDs := byRole[role]
 		universe := roleAgentUniverse(roleIDs, profiles)
+		allowed := map[string]bool(nil)
+		if spec := constrained[strings.ToLower(role)]; len(spec) > 0 {
+			universe = spec
+			allowed = make(map[string]bool, len(spec))
+			for _, slug := range spec {
+				allowed[slug] = true
+			}
+		}
 
 		used := make(map[string]bool, len(universe))
 		byAgent := make(map[string][]*rosterIdentity, len(universe))
+		var extras []*rosterIdentity
 		for _, identity := range roleIDs {
 			if identity.agent == "" {
+				continue
+			}
+			if allowed != nil && !allowed[identity.agent] {
+				extras = append(extras, identity)
 				continue
 			}
 			byAgent[identity.agent] = append(byAgent[identity.agent], identity)
@@ -152,7 +182,6 @@ func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int
 			agents = append(agents, agent)
 		}
 		sort.Strings(agents)
-		var extras []*rosterIdentity
 		for _, agent := range agents {
 			ids := byAgent[agent]
 			// The occurrence that matches the agent's own template best keeps
@@ -188,7 +217,7 @@ func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int
 					continue
 				}
 				score := profiles.score(identity.id, slug)
-				if score > best.score {
+				if best.slug == "" || score > best.score {
 					best.slug, best.score = slug, score
 				}
 			}
@@ -214,7 +243,8 @@ func rebalanceAgentLabels(frames []Frame, profiles agentProfiles) ([]string, int
 			identity := choice.identity
 			alternative := bestUnused(identity)
 			current := profiles.score(identity.id, identity.agent)
-			if alternative.slug == "" || alternative.score < rosterReassignFloor {
+			outOfRoster := allowed != nil && !allowed[identity.agent]
+			if alternative.slug == "" || (!outOfRoster && alternative.score < rosterReassignFloor) {
 				continue
 			}
 			warnings = append(warnings, fmt.Sprintf(

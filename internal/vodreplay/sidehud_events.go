@@ -1,0 +1,789 @@
+package vodreplay
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/sitne/vlreplay/internal/assets"
+	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/vodanalyze"
+)
+
+type pendingDeath struct {
+	card int
+	slot int
+	dMs  int64
+}
+
+func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) {
+	if len(players) == 0 || len(roster) == 0 {
+		return
+	}
+	teamSide := map[string]string{}
+	switch strings.ToLower(strings.TrimSpace(teamAFirstHalfSide)) {
+	case "attacker", "attack", "atk":
+		teamSide["A"] = "attacker"
+		teamSide["B"] = "defender"
+	case "defender", "defense", "def":
+		teamSide["A"] = "defender"
+		teamSide["B"] = "attacker"
+	}
+	used := make([]bool, len(roster))
+	for i := range players {
+		pl := &players[i]
+		for j, rp := range roster {
+			if used[j] || strings.TrimSpace(rp.Name) == "" {
+				continue
+			}
+			if wantSide := teamSide[strings.ToUpper(strings.TrimSpace(rp.Team))]; wantSide != "" && pl.StartTeam != "" && wantSide != pl.StartTeam {
+				continue
+			}
+			if agentSlugMatches(pl, rp.Agent) {
+				pl.Subject = strings.TrimSpace(rp.Name)
+				used[j] = true
+				break
+			}
+		}
+	}
+}
+
+func agentSlugMatches(pl *replay.Player, slug string) bool {
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	if pl == nil || slug == "" {
+		return false
+	}
+	if strings.EqualFold(pl.AgentName, slug) || strings.EqualFold(pl.DeveloperName, slug) {
+		return true
+	}
+	cleanAgent := strings.ToLower(strings.TrimSpace(pl.AgentName))
+	if idx := strings.Index(cleanAgent, " ("); idx > 0 {
+		cleanAgent = cleanAgent[:idx]
+	}
+	return cleanAgent == slug
+}
+
+func roundAttackerTeam(rd replay.Round) string {
+	if rd.AttackerStartTeam != "" {
+		return rd.AttackerStartTeam
+	}
+	return "attacker"
+}
+
+func slotRoleInRound(pl replay.Player, rd replay.Round) string {
+	if pl.StartTeam == roundAttackerTeam(rd) {
+		return "attack"
+	}
+	return "defense"
+}
+
+func fuseSideHUDEvents(
+	analysis *vodanalyze.Analysis,
+	bundleRounds []replay.Round,
+	players []replay.Player,
+	tracks [][]trackPoint,
+	mapAsset *assets.MapAsset,
+) (
+	hpTimeline []replay.HpSnapshot,
+	kills []replay.KillEvent,
+	planted []replay.SpikePlantedEvent,
+	deathByRound []map[int]int64,
+) {
+	hpTimeline = []replay.HpSnapshot{}
+	kills = []replay.KillEvent{}
+	planted = []replay.SpikePlantedEvent{}
+	deathByRound = make([]map[int]int64, len(bundleRounds))
+	if analysis == nil || len(analysis.SideHUD) == 0 {
+		return
+	}
+
+	leftStartTeam, rightStartTeam := resolveSideHUDCardTeams(analysis.SideHUD, bundleRounds)
+	cardToSlot := mapSideHUDCardsToSlots(analysis.SideHUDAgents, players, leftStartTeam, rightStartTeam)
+	usedKF := make([]bool, len(analysis.KillFeed))
+
+	for rIdx := range bundleRounds {
+		rd := &bundleRounds[rIdx]
+		deathMs := make(map[int]int64)
+		deathByRound[rIdx] = deathMs
+		var lastHP [10]int
+		var aliveStreak [10]int
+		var seenAlive [10]bool
+		var zeroStreak [10]int
+		var firstZeroMs [10]int64
+		var deathQueued [10]bool
+		for i := range lastHP {
+			lastHP[i] = 100
+		}
+
+		var candidates []pendingDeath
+		spikeStreak := 0
+		var plantT int64
+		hasPlant := false
+
+		for idx, sh := range analysis.SideHUD {
+			if sh.TMs < rd.ResetMs || sh.TMs > rd.EndMs {
+				continue
+			}
+			if sh.SpikePlanted {
+				spikeStreak++
+				if spikeStreak == 2 && !hasPlant {
+					hasPlant = true
+					plantT = sh.TMs
+				}
+			} else {
+				spikeStreak = 0
+			}
+
+			if !sh.Visible {
+				continue
+			}
+			for card := 0; card < 10; card++ {
+				slot, ok := cardToSlot[card]
+				if !ok || deathQueued[card] {
+					continue
+				}
+				hp := sh.HP[card]
+				if hp > 0 {
+					zeroStreak[card] = 0
+					firstZeroMs[card] = 0
+					if hp >= 20 {
+						aliveStreak[card]++
+						if aliveStreak[card] >= 2 {
+							seenAlive[card] = true
+						}
+					}
+					if !seenAlive[card] {
+						continue
+					}
+					if idx+1 < len(analysis.SideHUD) && analysis.SideHUD[idx+1].Visible && analysis.SideHUD[idx+1].TMs <= rd.EndMs {
+						nxtHP := analysis.SideHUD[idx+1].HP[card]
+						if nxtHP > 0 && absInt(nxtHP-hp) > 12 {
+							continue
+						}
+					}
+					if absInt(hp-lastHP[card]) >= 5 {
+						lastHP[card] = hp
+						hpTimeline = append(hpTimeline, replay.HpSnapshot{
+							T:     sh.TMs,
+							Slot:  slot,
+							Hp:    hp,
+							Alive: true,
+						})
+					}
+				} else if seenAlive[card] {
+					if zeroStreak[card] == 0 {
+						firstZeroMs[card] = sh.TMs
+					}
+					zeroStreak[card]++
+					if zeroStreak[card] == 3 {
+						dMs := firstZeroMs[card]
+						if dMs < rd.ResetMs {
+							dMs = sh.TMs
+						}
+						deathQueued[card] = true
+						candidates = append(candidates, pendingDeath{card: card, slot: slot, dMs: dMs})
+					}
+				}
+			}
+		}
+
+		acceptedDeaths := filterMassFadeDeaths(candidates)
+		for _, cd := range acceptedDeaths {
+			deathMs[cd.slot] = cd.dMs
+			hpTimeline = append(hpTimeline, replay.HpSnapshot{
+				T:     cd.dMs,
+				Slot:  cd.slot,
+				Hp:    0,
+				Alive: false,
+			})
+			vx, vy := lastTrackWorldPos(tracks[cd.slot], cd.dMs, mapAsset)
+			kSlot, kx, ky := matchKillFeedKiller(analysis.KillFeed, usedKF, players, tracks, *rd, cd.slot, cd.dMs, deathMs, mapAsset)
+			if kSlot < 0 {
+				kSlot, kx, ky = nearestAliveOpponent(players, tracks, cd.slot, cd.dMs, deathMs, mapAsset)
+			}
+			var kPtr *int
+			var kPos []float64
+			if kSlot >= 0 {
+				kc := kSlot
+				kPtr = &kc
+				kPos = []float64{kx, ky}
+			}
+			kills = append(kills, replay.KillEvent{
+				T:          cd.dMs,
+				Round:      rd.Index,
+				KillerSlot: kPtr,
+				VictimSlot: cd.slot,
+				KillerPos:  kPos,
+				VictimPos:  []float64{vx, vy},
+			})
+		}
+
+		for slot, dMs := range deathMs {
+			if slot < 0 || slot >= len(tracks) {
+				continue
+			}
+			kept := tracks[slot][:0]
+			for _, pt := range tracks[slot] {
+				if pt.tMs > dMs+250 && pt.tMs <= rd.EndMs {
+					continue
+				}
+				kept = append(kept, pt)
+			}
+			tracks[slot] = kept
+		}
+
+		if hasPlant {
+			px, py, pslot := findPlantPosition(analysis.SpikeSamples, players, tracks, *rd, plantT, deathMs, mapAsset)
+			var psPtr *int
+			if pslot >= 0 {
+				psCopy := pslot
+				psPtr = &psCopy
+			}
+			ev := replay.SpikePlantedEvent{
+				Round:       rd.Index,
+				T:           plantT,
+				Pos:         []float64{px, py},
+				PlanterSlot: psPtr,
+			}
+			if rd.WinningSide != nil {
+				w := strings.ToLower(*rd.WinningSide)
+				rem := rd.EndMs - plantT
+				if (w == "defender" || w == "def") && rem > 4000 && rem < 44500 {
+					endCopy := rd.EndMs
+					ev.DefuseMs = &endCopy
+				} else if (w == "attacker" || w == "atk") && rem >= 43500 {
+					endCopy := rd.EndMs
+					ev.ExplodeMs = &endCopy
+				}
+			}
+			planted = append(planted, ev)
+			ptCopy := plantT
+			rd.PlantMs = &ptCopy
+			rd.PlantPos = []float64{px, py}
+			rd.DefuseMs = ev.DefuseMs
+			rd.ExplodeMs = ev.ExplodeMs
+		}
+	}
+	return
+}
+
+func filterMassFadeDeaths(candidates []pendingDeath) []pendingDeath {
+	if len(candidates) == 0 {
+		return nil
+	}
+	drop := make([]bool, len(candidates))
+	for i := range candidates {
+		burst := 0
+		for j := range candidates {
+			if absI64(candidates[i].dMs-candidates[j].dMs) <= 2000 {
+				burst++
+			}
+		}
+		if burst >= 4 {
+			drop[i] = true
+		}
+	}
+	out := make([]pendingDeath, 0, len(candidates))
+	for i, c := range candidates {
+		if !drop[i] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func resolveSideHUDCardTeams(frames []vodanalyze.SideHUDFrame, bundleRounds []replay.Round) (leftStartTeam, rightStartTeam string) {
+	leftAtkVotes, leftDefVotes := 0, 0
+	for _, sh := range frames {
+		if !sh.Visible {
+			continue
+		}
+		roundAtk := "attacker"
+		for _, rd := range bundleRounds {
+			if sh.TMs >= rd.ResetMs && sh.TMs <= rd.EndMs {
+				roundAtk = roundAttackerTeam(rd)
+				break
+			}
+		}
+		leftTeam := "defender"
+		if sh.LeftIsAttacker {
+			leftTeam = roundAtk
+		} else if roundAtk == "defender" {
+			leftTeam = "attacker"
+		}
+		if leftTeam == "attacker" {
+			leftAtkVotes++
+		} else {
+			leftDefVotes++
+		}
+	}
+	if leftAtkVotes > leftDefVotes {
+		return "attacker", "defender"
+	}
+	return "defender", "attacker"
+}
+
+func mapSideHUDCardsToSlots(sideHUDAgents [10]string, players []replay.Player, leftTeam, rightTeam string) map[int]int {
+	if leftTeam == "" {
+		leftTeam = "defender"
+	}
+	if rightTeam == "" {
+		rightTeam = "attacker"
+	}
+	cardToSlot := make(map[int]int, 10)
+	usedSlot := make(map[int]bool, 10)
+	for card := 0; card < 10; card++ {
+		slug := strings.ToLower(strings.TrimSpace(sideHUDAgents[card]))
+		wantTeam := leftTeam
+		if card >= 5 {
+			wantTeam = rightTeam
+		}
+		if slug == "" {
+			continue
+		}
+		for i := range players {
+			pl := &players[i]
+			if usedSlot[pl.Slot] || pl.StartTeam != wantTeam {
+				continue
+			}
+			if agentSlugMatches(pl, slug) {
+				cardToSlot[card] = pl.Slot
+				usedSlot[pl.Slot] = true
+				break
+			}
+		}
+	}
+	for card := 0; card < 10; card++ {
+		if _, ok := cardToSlot[card]; ok {
+			continue
+		}
+		wantTeam := leftTeam
+		if card >= 5 {
+			wantTeam = rightTeam
+		}
+		for _, pl := range players {
+			if !usedSlot[pl.Slot] && pl.StartTeam == wantTeam {
+				cardToSlot[card] = pl.Slot
+				usedSlot[pl.Slot] = true
+				break
+			}
+		}
+	}
+	return cardToSlot
+}
+
+func matchKillFeedKiller(
+	kf []vodanalyze.KillFeedObservation,
+	usedKF []bool,
+	players []replay.Player,
+	tracks [][]trackPoint,
+	rd replay.Round,
+	victimSlot int,
+	dMs int64,
+	deathMs map[int]int64,
+	m *assets.MapAsset,
+) (int, float64, float64) {
+	if len(kf) == 0 || victimSlot < 0 || victimSlot >= len(players) {
+		return -1, 0, 0
+	}
+	var victim replay.Player
+	foundVictim := false
+	for _, pl := range players {
+		if pl.Slot == victimSlot {
+			victim = pl
+			foundVictim = true
+			break
+		}
+	}
+	if !foundVictim {
+		return -1, 0, 0
+	}
+	victimRole := slotRoleInRound(victim, rd)
+	bestIdx := -1
+	bestDt := int64(3001)
+	for i, obs := range kf {
+		if i < len(usedKF) && usedKF[i] {
+			continue
+		}
+		if obs.VictimRole != victimRole || !agentSlugMatches(&victim, obs.VictimAgent) {
+			continue
+		}
+		dt := absI64(obs.TMs - dMs)
+		if dt < bestDt {
+			bestDt = dt
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return -1, 0, 0
+	}
+	obs := kf[bestIdx]
+	for i := range players {
+		pl := &players[i]
+		if pl.Slot < 0 || pl.Slot >= len(tracks) || pl.Slot == victimSlot {
+			continue
+		}
+		if slotRoleInRound(*pl, rd) != obs.KillerRole {
+			continue
+		}
+		if !agentSlugMatches(pl, obs.KillerAgent) {
+			continue
+		}
+		if km, dead := deathMs[pl.Slot]; dead && km < dMs-1000 {
+			continue
+		}
+		if bestIdx < len(usedKF) {
+			usedKF[bestIdx] = true
+		}
+		kx, ky := lastTrackWorldPos(tracks[pl.Slot], dMs, m)
+		return pl.Slot, kx, ky
+	}
+	return -1, 0, 0
+}
+
+func buildSpikeCarrierTimeline(
+	analysis *vodanalyze.Analysis,
+	bundleRounds []replay.Round,
+	players []replay.Player,
+	tracks [][]trackPoint,
+	planted []replay.SpikePlantedEvent,
+	deathByRound []map[int]int64,
+	m *assets.MapAsset,
+) []replay.SpikeCarrierPoint {
+	out := []replay.SpikeCarrierPoint{}
+	if analysis == nil || len(analysis.SpikeSamples) == 0 || m == nil {
+		return out
+	}
+	plantByRound := make(map[int]int64, len(planted))
+	for _, ev := range planted {
+		plantByRound[ev.Round] = ev.T
+	}
+	for rIdx, rd := range bundleRounds {
+		plantT, hasPlant := plantByRound[rd.Index]
+		atkStart := roundAttackerTeam(rd)
+		var deathMs map[int]int64
+		if rIdx < len(deathByRound) {
+			deathMs = deathByRound[rIdx]
+		}
+		lastSlot := -2
+		var lastEmitT int64 = -100000
+		for _, sp := range analysis.SpikeSamples {
+			if sp.TMs < rd.ResetMs || sp.TMs > rd.EndMs {
+				continue
+			}
+			if hasPlant && sp.TMs >= plantT {
+				break
+			}
+			wx, wy, ok := normToWorld(sp.X, sp.Y, m)
+			if !ok {
+				continue
+			}
+			cSlot := nearestAliveTeamPlayer(players, tracks, atkStart, wx, wy, sp.TMs, deathMs, m, 750.0)
+			if cSlot >= 0 {
+				if cSlot != lastSlot || sp.TMs-lastEmitT >= 1500 {
+					sc := cSlot
+					out = append(out, replay.SpikeCarrierPoint{
+						T:    sp.TMs,
+						Kind: replay.SpikeCarrierPlayer,
+						Slot: &sc,
+						Pos:  []float64{wx, wy},
+					})
+					lastSlot = cSlot
+					lastEmitT = sp.TMs
+				}
+			} else if lastSlot != -1 || sp.TMs-lastEmitT >= 1500 {
+				out = append(out, replay.SpikeCarrierPoint{
+					T:    sp.TMs,
+					Kind: replay.SpikeCarrierLoose,
+					Pos:  []float64{wx, wy},
+				})
+				lastSlot = -1
+				lastEmitT = sp.TMs
+			}
+		}
+	}
+	return out
+}
+
+func buildMinimapSmokes(
+	analysis *vodanalyze.Analysis,
+	bundleRounds []replay.Round,
+	players []replay.Player,
+	durationMs int64,
+	m *assets.MapAsset,
+) []replay.AbilityInstance {
+	out := []replay.AbilityInstance{}
+	if analysis == nil || len(analysis.Smokes) == 0 || m == nil {
+		return out
+	}
+	for i, sm := range analysis.Smokes {
+		startMs := sm.StartMs
+		endMs := sm.EndMs
+		if startMs < 0 {
+			startMs = 0
+		}
+		if durationMs > 0 && startMs >= durationMs {
+			continue
+		}
+		if durationMs > 0 && endMs > durationMs {
+			endMs = durationMs
+		}
+		if endMs-startMs < 3500 {
+			continue
+		}
+		wx, wy, ok := normToWorld(sm.X, sm.Y, m)
+		if !ok {
+			continue
+		}
+		roundIdx := 0
+		inBuyPhase := false
+		matchedRound := false
+		atkStart := "attacker"
+		for _, rd := range bundleRounds {
+			if startMs >= rd.ResetMs && startMs <= rd.EndMs {
+				roundIdx = rd.Index
+				matchedRound = true
+				atkStart = roundAttackerTeam(rd)
+				if rd.BuyEndMs > rd.ResetMs && startMs < rd.BuyEndMs {
+					inBuyPhase = true
+				}
+				break
+			}
+		}
+		if inBuyPhase || (len(bundleRounds) > 0 && !matchedRound) {
+			continue
+		}
+		team := "attacker"
+		color := "#f87171"
+		teamStart := atkStart
+		if sm.Team == "def" {
+			team = "defender"
+			color = "#2dd4bf"
+			teamStart = oppositeStartTeam(atkStart)
+		}
+		radiusCm := smokeRadiusForTeam(players, teamStart)
+		out = append(out, replay.AbilityInstance{
+			ID:         fmt.Sprintf("vod-smoke-%d", i+1),
+			Round:      roundIdx,
+			Team:       &team,
+			Name:       "Smoke",
+			Category:   replay.CategorySmoke,
+			Shape:      replay.ShapeCircle,
+			Color:      color,
+			RadiusCm:   radiusCm,
+			SpawnMs:    startMs,
+			CloseMs:    &endMs,
+			SpawnPos:   []float64{wx, wy},
+			Tracks:     []replay.AbilityTrackPoint{},
+			WallPoints: []replay.AbilityTrackPoint{},
+		})
+	}
+	return out
+}
+
+func smokeRadiusForTeam(players []replay.Player, startTeam string) float64 {
+	for i := range players {
+		pl := &players[i]
+		if startTeam != "" && pl.StartTeam != startTeam {
+			continue
+		}
+		switch {
+		case agentSlugMatches(pl, "astra"):
+			return 475
+		case agentSlugMatches(pl, "brimstone"):
+			return 415
+		case agentSlugMatches(pl, "omen"), agentSlugMatches(pl, "clove"):
+			return 410
+		}
+	}
+	return 410
+}
+
+func nearestAliveTeamPlayer(players []replay.Player, tracks [][]trackPoint, wantStartTeam string, wx, wy float64, tMs int64, deathMs map[int]int64, m *assets.MapAsset, maxDist float64) int {
+	bestSlot := -1
+	bestDist := maxDist
+	for _, pl := range players {
+		if pl.StartTeam != wantStartTeam || pl.Slot < 0 || pl.Slot >= len(tracks) {
+			continue
+		}
+		if dMs, dead := deathMs[pl.Slot]; dead && dMs < tMs {
+			continue
+		}
+		px, py := lastTrackWorldPos(tracks[pl.Slot], tMs, m)
+		if px == 0 && py == 0 {
+			continue
+		}
+		d := math.Hypot(px-wx, py-wy)
+		if d < bestDist {
+			bestDist = d
+			bestSlot = pl.Slot
+		}
+	}
+	return bestSlot
+}
+
+func nearestAliveOpponent(players []replay.Player, tracks [][]trackPoint, victimSlot int, tMs int64, deathMs map[int]int64, m *assets.MapAsset) (int, float64, float64) {
+	victimTeam := ""
+	for _, pl := range players {
+		if pl.Slot == victimSlot {
+			victimTeam = pl.StartTeam
+			break
+		}
+	}
+	vx, vy := lastTrackWorldPos(tracks[victimSlot], tMs, m)
+	bestSlot := -1
+	bestDist := math.Inf(1)
+	var bx, by float64
+	for _, pl := range players {
+		if pl.StartTeam == victimTeam || pl.Slot < 0 || pl.Slot >= len(tracks) {
+			continue
+		}
+		if dMs, dead := deathMs[pl.Slot]; dead && dMs < tMs-500 {
+			continue
+		}
+		ox, oy := lastTrackWorldPos(tracks[pl.Slot], tMs, m)
+		if ox == 0 && oy == 0 {
+			continue
+		}
+		d := math.Hypot(ox-vx, oy-vy)
+		if d < bestDist {
+			bestDist = d
+			bestSlot = pl.Slot
+			bx, by = ox, oy
+		}
+	}
+	return bestSlot, bx, by
+}
+
+func lastTrackWorldPos(pts []trackPoint, tMs int64, m *assets.MapAsset) (float64, float64) {
+	if len(pts) == 0 {
+		return 0, 0
+	}
+	best := pts[0]
+	for _, pt := range pts {
+		if pt.tMs <= tMs+500 {
+			best = pt
+		} else {
+			break
+		}
+	}
+	x, y, ok := normToWorld(best.u, best.v, m)
+	if !ok {
+		return 0, 0
+	}
+	return x, y
+}
+
+func findPlantPosition(spikes []vodanalyze.SpikeSample, players []replay.Player, tracks [][]trackPoint, rd replay.Round, tMs int64, deathMs map[int]int64, m *assets.MapAsset) (float64, float64, int) {
+	atkStart := roundAttackerTeam(rd)
+	var us, vs []float64
+	for _, sp := range spikes {
+		if sp.TMs >= tMs-2500 && sp.TMs <= tMs+5000 {
+			us = append(us, sp.X)
+			vs = append(vs, sp.Y)
+		}
+	}
+	if len(us) > 0 {
+		sort.Float64s(us)
+		sort.Float64s(vs)
+		if wx, wy, ok := normToWorld(us[len(us)/2], vs[len(vs)/2], m); ok {
+			pSlot := nearestAliveTeamPlayer(players, tracks, atkStart, wx, wy, tMs, deathMs, m, 1500.0)
+			return wx, wy, pSlot
+		}
+	}
+	for _, pl := range players {
+		if pl.StartTeam != atkStart || pl.Slot < 0 || pl.Slot >= len(tracks) {
+			continue
+		}
+		if dMs, dead := deathMs[pl.Slot]; dead && dMs < tMs {
+			continue
+		}
+		if len(tracks[pl.Slot]) > 0 {
+			x, y := lastTrackWorldPos(tracks[pl.Slot], tMs, m)
+			if x != 0 || y != 0 {
+				return x, y, pl.Slot
+			}
+		}
+	}
+	return 0, 0, -1
+}
+
+func fuseCardEconomy(
+	samples []CardEconomySample,
+	analysis *vodanalyze.Analysis,
+	bundleRounds []replay.Round,
+	players []replay.Player,
+	deathByRound []map[int]int64,
+	hpTimeline *[]replay.HpSnapshot,
+) []replay.EconomyChange {
+	out := []replay.EconomyChange{}
+	if len(samples) == 0 || analysis == nil {
+		return out
+	}
+	leftTeam, rightTeam := resolveSideHUDCardTeams(analysis.SideHUD, bundleRounds)
+	cardToSlot := mapSideHUDCardsToSlots(analysis.SideHUDAgents, players, leftTeam, rightTeam)
+	lastMoney := make(map[int]int, 10)
+	hasMoney := make(map[int]bool, 10)
+	for _, sample := range samples {
+		tMs := sample.TMs
+		if tMs < 0 {
+			tMs = 0
+		}
+		rIdx := -1
+		for i, rd := range bundleRounds {
+			if tMs >= rd.ResetMs && tMs <= rd.EndMs {
+				rIdx = i
+				break
+			}
+		}
+		for card := 0; card < 10; card++ {
+			slot, ok := cardToSlot[card]
+			if !ok {
+				continue
+			}
+			if m := sample.Money[card]; m >= 0 {
+				if !hasMoney[slot] || lastMoney[slot] != m {
+					out = append(out, replay.EconomyChange{
+						T:     tMs,
+						Slot:  slot,
+						Money: m,
+					})
+					lastMoney[slot] = m
+					hasMoney[slot] = true
+				}
+			}
+			if sh := sample.Shield[card]; sh > 0 && hpTimeline != nil {
+				dead := false
+				if rIdx >= 0 && rIdx < len(deathByRound) {
+					if dMs, ok := deathByRound[rIdx][slot]; ok && dMs <= tMs {
+						dead = true
+					}
+				}
+				if !dead {
+					*hpTimeline = append(*hpTimeline, replay.HpSnapshot{
+						T:      tMs,
+						Slot:   slot,
+						Hp:     100,
+						Shield: sh,
+						Alive:  true,
+					})
+				}
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].T < out[j].T })
+	if hpTimeline != nil {
+		hp := *hpTimeline
+		sort.SliceStable(hp, func(i, j int) bool { return hp[i].T < hp[j].T })
+		*hpTimeline = hp
+	}
+	return out
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

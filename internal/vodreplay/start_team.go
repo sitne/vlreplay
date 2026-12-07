@@ -22,7 +22,7 @@ func startTeamCutoffMs(input []rounds.Round) int64 {
 	}
 	if len(input) > 0 && input[0].Number > rounds.HalftimeRound {
 		// The range begins after the half, so every observation is post-swap.
-		return 0
+		return math.MinInt64
 	}
 	return math.MaxInt64
 }

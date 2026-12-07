@@ -197,3 +197,33 @@ func TestTrackerReacquiresUnlabelledCandidate(t *testing.T) {
 		t.Fatalf("issued IDs = %d, want 1", tr.nextID)
 	}
 }
+
+func TestRebalanceAgentLabelsWithUniverseReassignsOutOfTeamAgent(t *testing.T) {
+	frames := []Frame{
+		{
+			TMs: 0,
+			Agents: []TrackedAgent{
+				{ID: "a1", Role: "def", Agent: "fade", X: 0.2, Y: 0.2},
+				{ID: "a2", Role: "def", Agent: "sova", X: 0.3, Y: 0.3},
+				{ID: "a3", Role: "def", Agent: "omen", X: 0.4, Y: 0.4},
+				{ID: "a4", Role: "def", Agent: "sage", X: 0.5, Y: 0.5},
+				{ID: "a5", Role: "def", Agent: "neon", X: 0.6, Y: 0.6},
+			},
+		},
+	}
+	profiles := newAgentProfiles()
+	profiles.observe("a1", map[string]float64{"fade": 0.6})
+	profiles.observe("a2", map[string]float64{"sova": 0.8})
+	profiles.observe("a3", map[string]float64{"omen": 0.8})
+	profiles.observe("a4", map[string]float64{"sage": 0.8})
+	profiles.observe("a5", map[string]float64{"neon": 0.8})
+
+	defTeam := []string{"chamber", "sova", "omen", "sage", "neon"}
+	_, n := rebalanceAgentLabelsWithUniverse(frames, profiles, nil, defTeam)
+	if n != 1 {
+		t.Fatalf("reassigned = %d, want 1", n)
+	}
+	if got := frames[0].Agents[0].Agent; got != "chamber" {
+		t.Fatalf("a1 agent = %q, want chamber (only unused agent in def team)", got)
+	}
+}

@@ -82,14 +82,21 @@ type VLRPlayerInfo struct {
 
 // VLRMapInfo describes one map from a VLR.gg match page.
 type VLRMapInfo struct {
-	MapIndex  int             `json:"map_index"`
-	MapSlug   string          `json:"map_slug"`
-	MapName   string          `json:"map_name"`
-	ScoreA    int             `json:"score_a"`
-	ScoreB    int             `json:"score_b"`
-	VodURLs   []string        `json:"vod_urls"`
-	Supported bool            `json:"supported"`
-	Players   []VLRPlayerInfo `json:"players"`
+	MapIndex           int             `json:"map_index"`
+	MapSlug            string          `json:"map_slug"`
+	MapName            string          `json:"map_name"`
+	ScoreA             int             `json:"score_a"`
+	ScoreB             int             `json:"score_b"`
+	VodURLs            []string        `json:"vod_urls"`
+	Supported          bool            `json:"supported"`
+	Players            []VLRPlayerInfo `json:"players"`
+	TeamAFirstHalfSide string          `json:"teamAFirstHalfSide,omitempty"`
+}
+
+type VLRMapRoster struct {
+	TeamA              []VLRPlayerInfo `json:"team_a"`
+	TeamB              []VLRPlayerInfo `json:"team_b"`
+	TeamAFirstHalfSide string          `json:"teamAFirstHalfSide,omitempty"`
 }
 
 // VLRInspectResult is the match inspection payload the web API returns. Its

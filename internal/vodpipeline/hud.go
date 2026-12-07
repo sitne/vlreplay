@@ -10,13 +10,29 @@ import (
 	"github.com/sitne/vlreplay/internal/rounds"
 )
 
+const (
+	scoreHalftimeTotal = 12
+	scoreTealMinPixels = 80
+
+	economyMinGapMs    = 15000
+	economyRetryGapMs  = 25000
+	economyEarlyMinSec = 65
+	economyEarlyMaxSec = 105
+	economyLateMinSec  = 70
+	economyLateMaxSec  = 102
+)
+
+type cardEconomySample struct {
+	tMs    int64
+	shield [10]int
+	money  [10]int
+}
+
 // hudSampler reads the round timer and both top-bar scores from every frame and
-// turns them into the observations internal/rounds consumes.
-//
-// A failed read is dropped, never guessed: a nil field means "not observed", and
-// votes over repeated values keep one bad crop from moving a boundary. A frame
-// whose timer could not be read keeps the last buy-phase state: the phase is a
-// state, and an outage is not evidence that the buy phase ended.
+// turns them into the observations internal/rounds consumes. A failed read is
+// dropped, never guessed: a nil field means "not observed", votes over repeated
+// values keep one bad crop from moving a boundary, and an unreadable timer keeps
+// the last buy-phase state.
 type hudSampler struct {
 	reader         OCR
 	layout         hudocr.Layout
@@ -33,19 +49,34 @@ type hudSampler struct {
 	streakEnd   int64
 	streakLen   int
 
-	cacheScore     bool
-	lastScoreLeft  []uint8
-	lastScoreRight []uint8
-	lastScoreAtk   int
-	lastScoreDef   int
-	haveLastScore  bool
-	scoreCacheHits int
+	cacheScore        bool
+	lastScoreLeft     []uint8
+	lastScoreRight    []uint8
+	lastScoreAtk      int
+	lastScoreDef      int
+	haveLastScore     bool
+	scoreCacheHits    int
+	leftStartDefVotes int
+	leftStartAtkVotes int
+
+	sampleEconomy bool
+	economies     []cardEconomySample
+	lastEconMs    int64
+	lastEconScore [2]int
+	haveEconScore bool
 }
 
 // newHUDSampler builds a sampler for one run.
 func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int, guard *rounds.Guard) *hudSampler {
 	_, visual := reader.(*hudocr.Reader)
-	return &hudSampler{reader: reader, layout: layout, maxConsecutive: maxConsecutive, guard: guard, cacheScore: visual}
+	return &hudSampler{
+		reader:         reader,
+		layout:         layout,
+		maxConsecutive: maxConsecutive,
+		guard:          guard,
+		cacheScore:     visual,
+		lastEconMs:     -100000,
+	}
 }
 
 // observe reads one frame and appends its observation. It never fails: OCR
@@ -74,6 +105,73 @@ func (h *hudSampler) observe(ctx context.Context, tMs int64, frame image.Image) 
 		return
 	}
 	h.noteSuccess()
+	if h.economyDue(tMs, timer, timerOK, attacker, defender, scoreOK) {
+		if scoreOK {
+			h.lastEconScore = [2]int{attacker, defender}
+			h.haveEconScore = true
+		}
+		h.readCardEconomy(ctx, tMs, frame)
+	}
+}
+
+func (h *hudSampler) economyDue(tMs int64, timer int, timerOK bool, attacker, defender int, scoreOK bool) bool {
+	if !h.cacheScore && !h.sampleEconomy {
+		return false
+	}
+	if tMs-h.lastEconMs < economyMinGapMs {
+		return false
+	}
+	if !timerOK {
+		return false
+	}
+	changed := scoreOK && (!h.haveEconScore || attacker != h.lastEconScore[0] || defender != h.lastEconScore[1])
+	if changed && timer >= economyEarlyMinSec && timer <= economyEarlyMaxSec {
+		return true
+	}
+	return tMs-h.lastEconMs >= economyRetryGapMs &&
+		timer >= economyLateMinSec && timer <= economyLateMaxSec
+}
+
+func (h *hudSampler) readCardEconomy(ctx context.Context, tMs int64, frame image.Image) {
+	sample := cardEconomySample{tMs: tMs}
+	for i := range sample.shield {
+		sample.shield[i] = -1
+		sample.money[i] = -1
+	}
+	found := false
+	readCard := func(slot int, card hudocr.CardROIs) {
+		if value, ok := h.readEconomyROI(ctx, frame, card.Armor, hudocr.KindShield); ok {
+			sample.shield[slot] = value
+			found = true
+		}
+		if value, ok := h.readEconomyROI(ctx, frame, card.Money, hudocr.KindMoney); ok {
+			sample.money[slot] = value
+			found = true
+		}
+	}
+	for i, card := range h.layout.LeftCards {
+		readCard(i, card)
+	}
+	for i, card := range h.layout.RightCards {
+		readCard(len(h.layout.LeftCards)+i, card)
+	}
+	if !found {
+		return
+	}
+	h.economies = append(h.economies, sample)
+	h.lastEconMs = tMs
+}
+
+func (h *hudSampler) readEconomyROI(ctx context.Context, frame image.Image, rect hudocr.ROIRect, kind hudocr.Kind) (int, bool) {
+	raw, ok := h.read(ctx, frame, rect)
+	if !ok {
+		return 0, false
+	}
+	value, ok := hudocr.Interpret(raw, kind)
+	if !ok {
+		return 0, false
+	}
+	return value.Number, true
 }
 
 // finish records a trailing OCR outage once the frame stream has ended.
@@ -131,13 +229,84 @@ func (h *hudSampler) readScore(ctx context.Context, frame image.Image) (int, int
 		h.haveLastScore = false
 		return 0, 0, false
 	}
+	h.observeScorePolarity(frame, value.Left+value.Right)
+	atk, def := value.Left, value.Right
+	if h.leftStartDefVotes > h.leftStartAtkVotes {
+		atk, def = value.Right, value.Left
+	}
 	h.lastScoreLeft = leftLuma
 	h.lastScoreRight = rightLuma
-	h.lastScoreAtk = value.Left
-	h.lastScoreDef = value.Right
+	h.lastScoreAtk = atk
+	h.lastScoreDef = def
 	h.haveLastScore = true
 	h.scoreCacheHits = 0
-	return value.Left, value.Right, true
+	return atk, def, true
+}
+
+func (h *hudSampler) observeScorePolarity(frame image.Image, totalScore int) {
+	if frame == nil {
+		return
+	}
+	b := frame.Bounds()
+	w, fh := b.Dx(), b.Dy()
+	if w < 640 || fh < 360 {
+		return
+	}
+	sx := float64(w) / 1920.0
+	sy := float64(fh) / 1080.0
+	countTeal := func(x0f, y0f, x1f, y1f float64) int {
+		x0 := b.Min.X + int(x0f*sx)
+		y0 := b.Min.Y + int(y0f*sy)
+		x1 := b.Min.X + int(x1f*sx)
+		y1 := b.Min.Y + int(y1f*sy)
+		if x0 < b.Min.X {
+			x0 = b.Min.X
+		}
+		if y0 < b.Min.Y {
+			y0 = b.Min.Y
+		}
+		if x1 > b.Max.X {
+			x1 = b.Max.X
+		}
+		if y1 > b.Max.Y {
+			y1 = b.Max.Y
+		}
+		teal := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				r16, g16, b16, _ := frame.At(x, y).RGBA()
+				r, g, bl := int(r16>>8), int(g16>>8), int(b16>>8)
+				if g > 100 && bl > 75 && g-r > 30 {
+					teal++
+				}
+			}
+		}
+		return teal
+	}
+	minPx := int(float64(scoreTealMinPixels) * sx * sy)
+	if minPx < 16 {
+		minPx = 16
+	}
+	leftTeal := countTeal(780, 10, 880, 72)
+	rightTeal := countTeal(1040, 10, 1140, 72)
+	var leftIsDefNow bool
+	switch {
+	case leftTeal >= minPx && leftTeal >= rightTeal*3:
+		leftIsDefNow = true
+	case rightTeal >= minPx && rightTeal >= leftTeal*3:
+		leftIsDefNow = false
+	default:
+		return
+	}
+	leftIsStartDef := leftIsDefNow
+	if totalScore >= scoreHalftimeTotal {
+		leftIsStartDef = !leftIsDefNow
+	}
+	if leftIsStartDef {
+		h.leftStartDefVotes++
+	} else {
+		h.leftStartAtkVotes++
+	}
 }
 
 func lumaFingerprint(img image.Image) ([]uint8, uint8) {

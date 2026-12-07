@@ -152,35 +152,22 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 			ErrRoundTooLong, round.Index, span, numFrames, cfg.frameStep)
 	}
 
-	winStart := round.ResetMs - cfg.maxGap
-	winEnd := round.EndMs + cfg.maxGap
+	resolved := resolveRoundTrajectories(round, tracks, cfg)
 	data := make([]float32, numFrames*int64(numPlayers)*movementSampleFloats)
 	for slot := 0; slot < numPlayers; slot++ {
-		track := tracks[slot]
-		lo := sort.Search(len(track), func(k int) bool { return track[k].tMs >= winStart })
-		hi := sort.Search(len(track), func(k int) bool { return track[k].tMs > winEnd })
-		cleanTrack := sanitizeTrackPoints(track[lo:hi])
+		cleanTrack := resolved[slot]
 		lastX, lastY, lastYaw := 0.0, 0.0, 0.0
-		lastValidF := int64(-1)
-		lastValidX, lastValidY := 0.0, 0.0
 		for f := int64(0); f < numFrames; f++ {
 			offset := (f*int64(numPlayers) + int64(slot)) * movementSampleFloats
 			tMs := round.ResetMs + f*cfg.frameStep
-			u, v, ok := sampleTrackAt(cleanTrack, tMs, cfg.maxGap)
+			x, y, ok := sampleResolvedTrackAt(cleanTrack, tMs, cfg.maxGap)
 			frameValid := false
-			if ok {
-				if x, y, projected := normToWorld(u, v, cfg.mapAsset); projected {
-					teleport := lastValidF >= 0 && (f-lastValidF)*cfg.frameStep <= 550 &&
-						math.Hypot(x-lastValidX, y-lastValidY) > 1300
-					if !teleport {
-						lastX, lastY = x, y
-						if yaw, hasYaw := sampleYawAt(cleanTrack, tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
-							lastYaw = yaw
-						}
-						frameValid = true
-						lastValidF, lastValidX, lastValidY = f, x, y
-					}
+			if ok && isFinite(x) && isFinite(y) {
+				lastX, lastY = x, y
+				if yaw, hasYaw := sampleResolvedYawAt(cleanTrack, tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
+					lastYaw = yaw
 				}
+				frameValid = true
 			}
 			if frameValid {
 				data[offset+4] = float32(flagValid)
@@ -247,86 +234,4 @@ func rawUVVecToYawDeg(du, dv float64, m *assets.MapAsset) (float64, bool) {
 		return 0, false
 	}
 	return yaw, true
-}
-
-func sampleYawAt(points []trackPoint, tMs, maxGapMs int64, m *assets.MapAsset) (float64, bool) {
-	if len(points) == 0 {
-		return 0, false
-	}
-	i := sort.Search(len(points), func(k int) bool { return points[k].tMs >= tMs })
-	best := -1
-	bestDt := maxGapMs + 1
-	for _, idx := range []int{i - 1, i} {
-		if idx < 0 || idx >= len(points) {
-			continue
-		}
-		if points[idx].viewConf < 0.08 || (points[idx].viewDX == 0 && points[idx].viewDY == 0) {
-			continue
-		}
-		dt := absI64(points[idx].tMs - tMs)
-		if dt < bestDt {
-			bestDt = dt
-			best = idx
-		}
-	}
-	if best < 0 {
-		return 0, false
-	}
-	return rawUVVecToYawDeg(points[best].viewDX, points[best].viewDY, m)
-}
-
-func sanitizeTrackPoints(points []trackPoint) []trackPoint {
-	if len(points) < 3 {
-		return points
-	}
-	const maxUVPerSec = 0.072
-	out := make([]trackPoint, 0, len(points))
-	out = append(out, points[0])
-	for i := 1; i < len(points); i++ {
-		prev := out[len(out)-1]
-		cur := points[i]
-		dtSec := float64(cur.tMs-prev.tMs) / 1000.0
-		if dtSec < 0.05 {
-			dtSec = 0.05
-		}
-		dist := math.Hypot(cur.u-prev.u, cur.v-prev.v)
-		maxReach := maxUVPerSec*dtSec + 0.038
-		if maxReach > 0.22 {
-			maxReach = 0.22
-		}
-		if dist > maxReach {
-			need := 3
-			if dist <= 0.14 && dtSec >= 2.0 {
-				need = 2
-			}
-			if dist > 0.14 && dtSec < 1.5 {
-				continue
-			}
-			sustained := 0
-			for look := 1; look <= 4 && i+look < len(points); look++ {
-				nxt := points[i+look]
-				if nxt.tMs-cur.tMs <= 3500 && math.Hypot(nxt.u-cur.u, nxt.v-cur.v) < 0.075 {
-					sustained++
-				}
-			}
-			if sustained < need {
-				continue
-			}
-		}
-		out = append(out, cur)
-	}
-	if len(out) < 3 {
-		return out
-	}
-	smoothed := make([]trackPoint, len(out))
-	copy(smoothed, out)
-	for i := 1; i < len(out)-1; i++ {
-		a, b, c := out[i-1], out[i], out[i+1]
-		if b.tMs-a.tMs <= 1100 && c.tMs-b.tMs <= 1100 &&
-			math.Hypot(b.u-a.u, b.v-a.v) < 0.08 && math.Hypot(c.u-b.u, c.v-b.v) < 0.08 {
-			smoothed[i].u = 0.2*a.u + 0.6*b.u + 0.2*c.u
-			smoothed[i].v = 0.2*a.v + 0.6*b.v + 0.2*c.v
-		}
-	}
-	return smoothed
 }

@@ -10,41 +10,62 @@
   "agents": {
     "omen": {
       "abilities": [
-        { "id": "shrouded-step", "slot": "Ability1", "maxRangeCm": 1500, "castMs": 1000, "requiresCharge": true },
-        { "id": "from-the-shadows", "slot": "Ultimate", "global": true, "castMs": 2500, "requiresUlt": true }
+        { "id": "shrouded-step", "slot": "Ability1", "maxRangeCm": 1500, "castMs": 1000, "cooldownMs": 2500, "maxPerRound": 2, "teleport": true, "requiresCharge": true },
+        { "id": "from-the-shadows", "slot": "Ultimate", "global": true, "castMs": 2500, "cooldownMs": 60000, "maxPerRound": 1, "teleport": true, "requiresUlt": true }
       ]
     },
     "chamber": {
       "abilities": [
-        { "id": "rendezvous", "slot": "Grenade", "maxRangeCm": 2600, "castMs": 300, "requiresCharge": true }
+        { "id": "rendezvous", "slot": "Grenade", "maxRangeCm": 2600, "castMs": 300, "cooldownMs": 30000, "maxPerRound": 3, "teleport": true, "requiresCharge": true }
       ]
     },
     "yoru": {
       "abilities": [
-        { "id": "gatecrash", "slot": "Grenade", "maxRangeCm": 6000, "castMs": 500, "requiresCharge": true },
+        { "id": "gatecrash", "slot": "Grenade", "maxRangeCm": 6000, "castMs": 500, "cooldownMs": 8000, "maxPerRound": 3, "teleport": true, "requiresCharge": true },
         { "id": "dimensional-drift", "slot": "Ultimate", "maxSpeedCmPerSec": 840, "requiresUlt": true }
       ]
     },
     "jett": {
       "abilities": [
-        { "id": "tailwind", "slot": "Grenade", "maxRangeCm": 1150, "castMs": 400, "requiresCharge": true },
-        { "id": "updraft", "slot": "Ability2", "maxRangeCm": 600, "castMs": 350, "requiresCharge": true }
+        { "id": "tailwind", "slot": "Grenade", "maxRangeCm": 1150, "castMs": 400, "cooldownMs": 5000, "maxPerRound": 2, "requiresCharge": true },
+        { "id": "updraft", "slot": "Ability2", "maxRangeCm": 600, "castMs": 350, "cooldownMs": 3000, "maxPerRound": 1, "requiresCharge": true }
       ]
     },
     "neon": {
       "abilities": [
-        { "id": "high-gear", "slot": "Grenade", "maxSpeedCmPerSec": 911 }
+        { "id": "high-gear", "slot": "Grenade", "maxSpeedCmPerSec": 911 },
+        { "id": "slide", "slot": "Grenade", "maxRangeCm": 750, "castMs": 350, "cooldownMs": 2000, "maxPerRound": 2, "requiresCharge": true }
       ]
     },
     "raze": {
       "abilities": [
-        { "id": "blast-pack", "slot": "Ability1", "maxRangeCm": 1600, "castMs": 600, "requiresCharge": true }
+        { "id": "blast-pack", "slot": "Ability1", "maxRangeCm": 1600, "castMs": 600, "cooldownMs": 600, "maxPerRound": 2, "requiresCharge": true }
       ]
     },
     "waylay": {
       "abilities": [
-        { "id": "lightspeed", "slot": "Grenade", "maxRangeCm": 1400, "castMs": 450, "requiresCharge": true },
-        { "id": "refract", "slot": "Ability2", "maxRangeCm": 3500, "castMs": 350, "requiresCharge": true }
+        { "id": "lightspeed", "slot": "Grenade", "maxRangeCm": 1400, "castMs": 450, "cooldownMs": 3000, "maxPerRound": 1, "requiresCharge": true },
+        { "id": "refract", "slot": "Ability2", "maxRangeCm": 3500, "castMs": 350, "cooldownMs": 45000, "maxPerRound": 2, "teleport": true, "requiresCharge": true }
+      ]
+    },
+    "reyna": {
+      "abilities": [
+        { "id": "dismiss", "slot": "Ability2", "maxSpeedCmPerSec": 840, "requiresCharge": true }
+      ]
+    },
+    "phoenix": {
+      "abilities": [
+        { "id": "run-it-back", "slot": "Ultimate", "global": true, "castMs": 1000, "cooldownMs": 60000, "maxPerRound": 1, "teleport": true, "requiresUlt": true }
+      ]
+    },
+    "clove": {
+      "abilities": [
+        { "id": "pick-me-up", "slot": "Ability1", "maxSpeedCmPerSec": 774, "requiresCharge": true }
+      ]
+    },
+    "brimstone": {
+      "abilities": [
+        { "id": "stim-beacon", "slot": "Grenade", "maxSpeedCmPerSec": 774, "requiresCharge": true }
       ]
     }
   },

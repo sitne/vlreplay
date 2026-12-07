@@ -504,7 +504,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 		analysis.Frames = append(analysis.Frames, Frame{
 			TMs:    frame.TMs,
-			Agents: tracker.update(frameIndex, candidates, transform),
+			Agents: tracker.updateAt(frameIndex, frame.TMs, candidates, transform),
 		})
 		frameIndex++
 		return nil
@@ -913,7 +913,7 @@ func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform m
 			}
 			analysis.Frames = append(analysis.Frames, Frame{
 				TMs:    slot.tMs,
-				Agents: tracker.update(slot.idx, slot.candidates, transform),
+				Agents: tracker.updateAt(slot.idx, slot.tMs, slot.candidates, transform),
 			})
 		}
 	}()

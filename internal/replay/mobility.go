@@ -40,6 +40,9 @@ type MobilityAbilitySpec struct {
 	MaxRangeCm       float64 `json:"maxRangeCm,omitempty"`
 	MaxSpeedCmPerSec float64 `json:"maxSpeedCmPerSec,omitempty"`
 	CastMs           int64   `json:"castMs,omitempty"`
+	CooldownMs       int64   `json:"cooldownMs,omitempty"`
+	MaxPerRound      int     `json:"maxPerRound,omitempty"`
+	Teleport         bool    `json:"teleport,omitempty"`
 	RequiresCharge   bool    `json:"requiresCharge,omitempty"`
 	RequiresUlt      bool    `json:"requiresUlt,omitempty"`
 	Global           bool    `json:"global,omitempty"`
@@ -66,10 +69,14 @@ type MoveCheckInput struct {
 // MoveCheckResult reports whether a step is physically plausible and which
 // rule justified it ("base", "map-link:<name>", "ability:<id>", or "implausible").
 type MoveCheckResult struct {
-	Plausible  bool
-	DistanceCm float64
-	MaxAllowCm float64
-	Reason     string
+	Plausible   bool
+	DistanceCm  float64
+	MaxAllowCm  float64
+	Reason      string
+	IsTeleport  bool
+	AbilityID   string
+	CooldownMs  int64
+	MaxPerRound int
 }
 
 var (
@@ -91,9 +98,23 @@ func DefaultMobilitySpec() MobilitySpec {
 // physically plausible under VALORANT's movement speed, map links (e.g. Bind
 // teleporters), and the agent's mobility abilities gated by charge/ult usage.
 func CheckPhysicalMove(spec MobilitySpec, in MoveCheckInput) MoveCheckResult {
+	return checkPhysicalMove(spec, in, true, false)
+}
+
+// CheckPhysicalMoveEnvelope evaluates deterministic physical feasibility for VOD
+// trajectories where HUD ability-charge/ult telemetry is not directly observed.
+func CheckPhysicalMoveEnvelope(spec MobilitySpec, in MoveCheckInput, allowTeamSpeedBuff bool) MoveCheckResult {
+	return checkPhysicalMove(spec, in, false, allowTeamSpeedBuff)
+}
+
+func checkPhysicalMove(spec MobilitySpec, in MoveCheckInput, requireTelemetry, allowTeamSpeedBuff bool) MoveCheckResult {
 	dist := math.Hypot(in.ToCm[0]-in.FromCm[0], in.ToCm[1]-in.FromCm[1])
 	dtSec := math.Max(0.05, float64(in.DtMs)/1000.0)
-	baseMax := spec.BaseSpeedCmPerSec.KnifeRun*dtSec + spec.TrackerMarginCm
+	baseSpeed := spec.BaseSpeedCmPerSec.KnifeRun
+	if allowTeamSpeedBuff {
+		baseSpeed *= 1.15
+	}
+	baseMax := baseSpeed*dtSec + spec.TrackerMarginCm
 
 	if dist <= baseMax {
 		return MoveCheckResult{
@@ -104,8 +125,7 @@ func CheckPhysicalMove(spec MobilitySpec, in MoveCheckInput) MoveCheckResult {
 		}
 	}
 
-	// Check fixed map spatial links (e.g. Bind one-way teleporters).
-	mapKey := strings.ToLower(strings.TrimSpace(in.MapSlug))
+	mapKey := normalizeMobilityMapKey(in.MapSlug)
 	for _, link := range spec.MapLinks[mapKey] {
 		dFrom := math.Hypot(in.FromCm[0]-link.FromCm[0], in.FromCm[1]-link.FromCm[1])
 		dTo := math.Hypot(in.ToCm[0]-link.ToCm[0], in.ToCm[1]-link.ToCm[1])
@@ -115,48 +135,63 @@ func CheckPhysicalMove(spec MobilitySpec, in MoveCheckInput) MoveCheckResult {
 				DistanceCm: dist,
 				MaxAllowCm: dist,
 				Reason:     "map-link:" + link.Name,
+				IsTeleport: true,
+				AbilityID:  link.Name,
 			}
 		}
 	}
 
-	// Check agent-specific mobility abilities (respecting charge & ult gates).
-	agentKey := strings.ToLower(strings.TrimSpace(in.AgentName))
+	agentKey := normalizeMobilityAgentKey(in.AgentName)
 	bestAllow := baseMax
+	var matched *MoveCheckResult
 	if am, ok := spec.Agents[agentKey]; ok {
 		for _, ab := range am.Abilities {
-			if ab.RequiresUlt && !in.UltSpent {
-				continue
-			}
-			if ab.RequiresCharge && !in.ChargeSpent {
-				continue
-			}
-			if ab.Global {
-				return MoveCheckResult{
-					Plausible:  true,
-					DistanceCm: dist,
-					MaxAllowCm: math.Inf(1),
-					Reason:     "ability:" + ab.ID,
+			if requireTelemetry {
+				if ab.RequiresUlt && !in.UltSpent {
+					continue
+				}
+				if ab.RequiresCharge && !in.ChargeSpent {
+					continue
 				}
 			}
 			allow := baseMax
-			if ab.MaxSpeedCmPerSec > 0 {
-				allow = math.Max(allow, ab.MaxSpeedCmPerSec*dtSec+spec.TrackerMarginCm)
+			if ab.Global {
+				allow = math.Inf(1)
+			} else {
+				if ab.MaxSpeedCmPerSec > 0 {
+					allow = math.Max(allow, ab.MaxSpeedCmPerSec*dtSec+spec.TrackerMarginCm)
+				}
+				if ab.MaxRangeCm > 0 {
+					walkDt := dtSec
+					if ab.Teleport && ab.CastMs > 0 {
+						walkDt = math.Max(0, dtSec-float64(ab.CastMs)/1000.0)
+					}
+					allow = math.Max(allow, ab.MaxRangeCm+baseSpeed*walkDt+spec.TrackerMarginCm)
+				}
 			}
-			if ab.MaxRangeCm > 0 {
-				allow = math.Max(allow, ab.MaxRangeCm+baseMax)
-			}
-			if allow > bestAllow {
+			if !math.IsInf(allow, 1) && allow > bestAllow {
 				bestAllow = allow
 			}
 			if dist <= allow {
-				return MoveCheckResult{
-					Plausible:  true,
-					DistanceCm: dist,
-					MaxAllowCm: allow,
-					Reason:     "ability:" + ab.ID,
+				cand := MoveCheckResult{
+					Plausible:   true,
+					DistanceCm:  dist,
+					MaxAllowCm:  allow,
+					Reason:      "ability:" + ab.ID,
+					IsTeleport:  ab.Teleport,
+					AbilityID:   ab.ID,
+					CooldownMs:  ab.CooldownMs,
+					MaxPerRound: ab.MaxPerRound,
+				}
+				if matched == nil || cand.MaxAllowCm < matched.MaxAllowCm {
+					c := cand
+					matched = &c
 				}
 			}
 		}
+	}
+	if matched != nil {
+		return *matched
 	}
 
 	return MoveCheckResult{
@@ -165,4 +200,112 @@ func CheckPhysicalMove(spec MobilitySpec, in MoveCheckInput) MoveCheckResult {
 		MaxAllowCm: bestAllow,
 		Reason:     "implausible",
 	}
+}
+
+var agentDevNameToSlug = map[string]string{
+	"rift":         "astra",
+	"breach":       "breach",
+	"sarge":        "brimstone",
+	"deadeye":      "chamber",
+	"smonk":        "clove",
+	"gumshoe":      "cypher",
+	"cable":        "deadlock",
+	"bountyhunter": "fade",
+	"aggrobot":     "gekko",
+	"mage":         "harbor",
+	"paprika":      "hush",
+	"sequoia":      "iso",
+	"wushu":        "jett",
+	"grenadier":    "kayo",
+	"kay/o":        "kayo",
+	"killjoy":      "killjoy",
+	"iris":         "miks",
+	"sprinter":     "neon",
+	"wraith":       "omen",
+	"phoenix":      "phoenix",
+	"clay":         "raze",
+	"vampire":      "reyna",
+	"thorne":       "sage",
+	"guide":        "skye",
+	"hunter":       "sova",
+	"cashew":       "tejo",
+	"pine":         "veto",
+	"pandemic":     "viper",
+	"nox":          "vyse",
+	"terra":        "waylay",
+	"stealth":      "yoru",
+}
+
+func normalizeMobilityAgentKey(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if idx := strings.Index(s, " ("); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if canonical, ok := agentDevNameToSlug[s]; ok {
+		return canonical
+	}
+	return s
+}
+
+func normalizeMobilityMapKey(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if idx := strings.LastIndex(s, "/"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	if s == "duality" {
+		return "bind"
+	}
+	return s
+}
+
+func AgentHasMobility(spec MobilitySpec, agentName string) bool {
+	am, ok := spec.Agents[normalizeMobilityAgentKey(agentName)]
+	return ok && len(am.Abilities) > 0
+}
+
+func AgentHasTeleport(spec MobilitySpec, agentName string) bool {
+	am, ok := spec.Agents[normalizeMobilityAgentKey(agentName)]
+	if !ok {
+		return false
+	}
+	for _, ab := range am.Abilities {
+		if ab.Teleport {
+			return true
+		}
+	}
+	return false
+}
+
+func AgentMaxNormalSpeedCmPerSec(spec MobilitySpec, agentName string, allowTeamSpeedBuff bool) float64 {
+	speed := spec.BaseSpeedCmPerSec.KnifeRun
+	if allowTeamSpeedBuff {
+		speed *= 1.15
+	}
+	if am, ok := spec.Agents[normalizeMobilityAgentKey(agentName)]; ok {
+		for _, ab := range am.Abilities {
+			if !ab.Teleport && !ab.RequiresUlt && ab.MaxSpeedCmPerSec > speed {
+				speed = ab.MaxSpeedCmPerSec
+			}
+		}
+	}
+	return speed
+}
+
+func TeamHasSpeedBuffAgent(agents []string) bool {
+	for _, a := range agents {
+		if normalizeMobilityAgentKey(a) == "brimstone" {
+			return true
+		}
+	}
+	return false
+}
+
+func TeamHasReviveAgent(agents []string) bool {
+	for _, a := range agents {
+		k := normalizeMobilityAgentKey(a)
+		if k == "sage" || k == "clove" {
+			return true
+		}
+	}
+	return false
 }

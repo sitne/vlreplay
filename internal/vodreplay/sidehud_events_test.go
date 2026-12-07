@@ -173,3 +173,188 @@ func TestFuseCardEconomyPopulatesMoneyAndShield(t *testing.T) {
 		t.Fatalf("got hp snapshots %+v, want 3 shield snapshots starting with shield=50", hp)
 	}
 }
+
+// TestSmokeRadiusUsesAbilityCatalog pins the smoke radius source: the
+// controller's abilities.json radius, not a local constant.
+func TestSmokeRadiusUsesAbilityCatalog(t *testing.T) {
+	if got, want := smokeRadiusForTeam(makeTenPlayers(), "defender"), 400.0; got != want {
+		t.Errorf("defender (omen) smoke radius = %v, want the catalog omen radius %v", got, want)
+	}
+	players := makeTenPlayers()
+	players[2].AgentName, players[2].DeveloperName = "Brimstone", "brimstone"
+	if got, want := smokeRadiusForTeam(players, "defender"), 450.0; got != want {
+		t.Errorf("brimstone team smoke radius = %v, want the catalog brimstone radius %v", got, want)
+	}
+	if got, want := smokeRadiusForTeam(nil, "attacker"), replay.SmokeRadiusCmForAgent(""); got != want {
+		t.Errorf("smokeless team radius = %v, want the catalog fallback %v", got, want)
+	}
+}
+
+// TestFuseCardEconomyKeepsObservedHp pins the shield snapshot's health: the
+// latest observed value is carried over instead of a fabricated 100.
+func TestFuseCardEconomyKeepsObservedHp(t *testing.T) {
+	players := makeTenPlayers()
+	analysis := &vodanalyze.Analysis{
+		SideHUD: []vodanalyze.SideHUDFrame{
+			{TMs: 1000, Visible: true, HP: [10]int{42, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 1500, Visible: true, HP: [10]int{42, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 3000, Visible: true, HP: [10]int{42, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+		},
+		SideHUDAgents: [10]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"},
+	}
+	rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 40000, AttackerStartTeam: "attacker"}}
+	samples := []CardEconomySample{{TMs: 3000, Shield: [10]int{25, -1, -1, -1, -1, -1, -1, -1, -1, -1}}}
+
+	tracks := make([][]trackPoint, 10)
+	for i := 0; i < 10; i++ {
+		tracks[i] = []trackPoint{{tMs: 0, u: 0.2 + 0.03*float64(i), v: 0.5}}
+	}
+	hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	fuseCardEconomy(samples, analysis, rounds, players, []map[int]int64{{}}, &hp)
+	found := false
+	for _, snap := range hp {
+		if snap.Slot != 0 || snap.Shield != 25 {
+			continue
+		}
+		found = true
+		if snap.Hp != 42 {
+			t.Errorf("shield snapshot hp = %d, want the observed 42", snap.Hp)
+		}
+	}
+	if !found {
+		t.Fatalf("got hp snapshots %+v, want one shield=25 snapshot for slot 0", hp)
+	}
+}
+
+// TestFilterMassFadeDeathsKeepsKillFeedBackedCluster pins S9: simultaneous
+// deaths backed by the killfeed survive, while an uncorroborated broadcast cut
+// is still rejected.
+func TestFilterMassFadeDeathsKeepsKillFeedBackedCluster(t *testing.T) {
+	fourK := []pendingDeath{{slot: 0, dMs: 1000}, {slot: 1, dMs: 1200}, {slot: 2, dMs: 1400}, {slot: 3, dMs: 1600}}
+	confirmed := []bool{true, false, false, false}
+	if got := filterMassFadeDeaths(fourK, confirmed, 0, false); len(got) != 4 {
+		t.Errorf("killfeed-backed 4K = %d deaths, want all 4 kept: %+v", len(got), got)
+	}
+	if got := filterMassFadeDeaths(fourK, nil, 0, false); len(got) != 0 {
+		t.Errorf("uncorroborated 4K = %d deaths, want 0: %+v", len(got), got)
+	}
+	if got := filterMassFadeDeaths(fourK, nil, 1500, true); len(got) != 4 {
+		t.Errorf("4K around a spike detonation = %d deaths, want all 4 kept: %+v", len(got), got)
+	}
+	sixFade := make([]pendingDeath, 6)
+	for i := range sixFade {
+		sixFade[i] = pendingDeath{slot: i, dMs: 5500}
+	}
+	if got := filterMassFadeDeaths(sixFade, make([]bool, 6), 20000, true); len(got) != 0 {
+		t.Errorf("uncorroborated 6-card broadcast cut = %d deaths, want 0: %+v", len(got), got)
+	}
+}
+
+// TestFuseSideHUDEventsKeepsKillFeedBackedMultikill keeps the broadcast-cut
+// rejection end to end while a real 4K backed by the killfeed survives.
+func TestFuseSideHUDEventsKeepsKillFeedBackedMultikill(t *testing.T) {
+	players := makeTenPlayers()
+	tracks := make([][]trackPoint, 10)
+	for i := 0; i < 10; i++ {
+		for ms := int64(0); ms <= 20000; ms += 500 {
+			tracks[i] = append(tracks[i], trackPoint{tMs: ms, u: 0.2 + 0.03*float64(i), v: 0.5})
+		}
+	}
+	sideHUD := []vodanalyze.SideHUDFrame{}
+	for ms := int64(0); ms <= 4000; ms += 500 {
+		sideHUD = append(sideHUD, vodanalyze.SideHUDFrame{
+			TMs: ms, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100},
+		})
+	}
+	for ms := int64(4500); ms <= 6000; ms += 500 {
+		sideHUD = append(sideHUD, vodanalyze.SideHUDFrame{
+			TMs: ms, Visible: true, HP: [10]int{0, 0, 0, 100, 100, 0, 100, 100, 100, 100},
+		})
+	}
+	analysis := &vodanalyze.Analysis{
+		SideHUD:       sideHUD,
+		SideHUDAgents: [10]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"},
+		KillFeed: []vodanalyze.KillFeedObservation{
+			{TMs: 4500, KillerAgent: "sova", KillerRole: "attack", VictimAgent: "chamber", VictimRole: "defense"},
+			{TMs: 4500, KillerAgent: "sova", KillerRole: "attack", VictimAgent: "omen", VictimRole: "defense"},
+			{TMs: 4500, KillerAgent: "sova", KillerRole: "attack", VictimAgent: "sage", VictimRole: "defense"},
+		},
+	}
+	rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
+	_, kills, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	if len(kills) != 4 {
+		t.Fatalf("got %d kills for a killfeed-backed 4K, want 4: %+v", len(kills), kills)
+	}
+
+	// The same HUD fade without killfeed entries is still a false death burst.
+	tracks = make([][]trackPoint, 10)
+	for i := 0; i < 10; i++ {
+		for ms := int64(0); ms <= 20000; ms += 500 {
+			tracks[i] = append(tracks[i], trackPoint{tMs: ms, u: 0.2 + 0.03*float64(i), v: 0.5})
+		}
+	}
+	analysis.KillFeed = nil
+	_, kills, _, _ = fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	if len(kills) != 0 {
+		t.Fatalf("got %d kills for an uncorroborated 4-card fade, want 0: %+v", len(kills), kills)
+	}
+}
+
+// TestFuseSideHUDEventsRestoresRevivedTrack pins S8: a Sage team's revived
+// player keeps their post-revive track, while a team without Sage or Clove
+// stays latched dead.
+func TestFuseSideHUDEventsRestoresRevivedTrack(t *testing.T) {
+	revivedTrack := func(t *testing.T, agents [10]string) int {
+		t.Helper()
+		players := makeTenPlayers()
+		for i := 0; i < 10; i++ {
+			players[i].AgentName = agents[i]
+			players[i].DeveloperName = agents[i]
+		}
+		tracks := make([][]trackPoint, 10)
+		for i := 0; i < 10; i++ {
+			for ms := int64(0); ms <= 20000; ms += 500 {
+				tracks[i] = append(tracks[i], trackPoint{tMs: ms, u: 0.2 + 0.03*float64(i), v: 0.5})
+			}
+		}
+		sideHUD := []vodanalyze.SideHUDFrame{
+			{TMs: 1000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 1500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 2000, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 2500, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 3000, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 9000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 9500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 10000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 10500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+		}
+		analysis := &vodanalyze.Analysis{SideHUD: sideHUD, SideHUDAgents: agents}
+		rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
+		hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+		revived := false
+		for _, snap := range hp {
+			if snap.Slot == 0 && snap.Alive && snap.T > 8000 {
+				revived = true
+			}
+		}
+		if revived {
+			tot := 0
+			for _, pt := range tracks[0] {
+				if pt.tMs > 11500 {
+					tot++
+				}
+			}
+			return tot
+		}
+		return -1
+	}
+
+	withSage := [10]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"}
+	if got := revivedTrack(t, withSage); got < 10 {
+		t.Errorf("revived track kept %d points after the revive, want the post-revive track", got)
+	}
+	noRevive := [10]string{"sova", "chamber", "omen", "jett", "neon", "chamber", "jett", "omen", "fade", "neon"}
+	if got := revivedTrack(t, noRevive); got != -1 {
+		t.Errorf("non-revive team emitted an alive snapshot or kept %d post-death points, want a dead latch", got)
+	}
+}

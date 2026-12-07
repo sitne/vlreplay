@@ -278,3 +278,217 @@ func TestMovementBinaryRejectsOverlongRound(t *testing.T) {
 		t.Fatalf("movementBinary error = %v, want ErrRoundTooLong", err)
 	}
 }
+
+func TestMovementBinaryPreservesLegitimateOmenTeleportAndSnaps(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Haven", XMultiplier: 7.5e-5, YMultiplier: -7.5e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	uvA := viewer.WorldToRawUV(0, 0, m)
+	uvB := viewer.WorldToRawUV(1400, 0, m) // 14m Shrouded Step (< 15m max)
+	track := []trackPoint{
+		{tMs: 0, u: uvA.U, v: uvA.V},
+		{tMs: 500, u: uvA.U, v: uvA.V},
+		{tMs: 1000, u: uvB.U, v: uvB.V},
+		{tMs: 1500, u: uvB.U, v: uvB.V},
+		{tMs: 2000, u: uvB.U, v: uvB.V},
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "omen", StartTeam: "attacker"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 2000}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("SetMovementBytes: %v", err)
+	}
+	// Midpoint before TP (t=760ms) must stay at origin, not glide mid-air to x=700.
+	pre := bundle.PoseAtMs(0, 760)[0]
+	if !pre.Valid || math.Abs(pre.X-0) > 10 {
+		t.Fatalf("pre-TP pose at 760ms = %+v, want snap-held near (0,0)", pre)
+	}
+	// Arrival at t=1000ms must snap cleanly to destination (1400, 0).
+	post := bundle.PoseAtMs(0, 1000)[0]
+	if !post.Valid || math.Abs(post.X-1400) > 10 {
+		t.Fatalf("post-TP pose at 1000ms = %+v, want snapped near (1400,0)", post)
+	}
+}
+
+func TestMovementBinaryPreservesBindTeleporterForNormalAgent(t *testing.T) {
+	m := &assets.MapAsset{
+		DisplayName:  "Bind",
+		MapURL:       "/Game/Maps/Duality/Duality",
+		XMultiplier:  5.9e-5,
+		YMultiplier:  -5.9e-5,
+		XScalarToAdd: 0.576941,
+		YScalarToAdd: 0.967566,
+	}
+	uvIn := viewer.WorldToRawUV(7650, -3200, m)
+	uvOut := viewer.WorldToRawUV(3100, 4950, m)
+	track := []trackPoint{
+		{tMs: 0, u: uvIn.U, v: uvIn.V},
+		{tMs: 500, u: uvOut.U, v: uvOut.V},
+		{tMs: 1000, u: uvOut.U, v: uvOut.V},
+		{tMs: 1500, u: uvOut.U, v: uvOut.V},
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "sova", StartTeam: "attacker"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 1500}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("SetMovementBytes: %v", err)
+	}
+	post := bundle.PoseAtMs(0, 520)[0]
+	if !post.Valid || math.Hypot(post.X-3100, post.Y-4950) > 25 {
+		t.Fatalf("Bind TP pose = %+v, want near (3100, 4950)", post)
+	}
+}
+
+func TestMovementBinaryRejectsOmenBounceBackSpike(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Haven", XMultiplier: 7.5e-5, YMultiplier: -7.5e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	uvA := viewer.WorldToRawUV(0, 0, m)
+	uvB := viewer.WorldToRawUV(1400, 0, m)
+	track := []trackPoint{
+		{tMs: 0, u: uvA.U, v: uvA.V},
+		{tMs: 400, u: uvB.U, v: uvB.V}, // 1-frame bounce-back spike
+		{tMs: 800, u: uvA.U, v: uvA.V},
+		{tMs: 1200, u: uvA.U, v: uvA.V},
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "omen", StartTeam: "attacker"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 1200}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("SetMovementBytes: %v", err)
+	}
+	mid := bundle.PoseAtMs(0, 400)[0]
+	if !mid.Valid || math.Abs(mid.X-0) > 25 {
+		t.Fatalf("bounce-back spike leaked at 400ms: %+v", mid)
+	}
+}
+
+func TestResolveRoundTrajectoriesRepairsTeammateCrossingSwap(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	// Player 0 moves East (+X), Player 1 moves North (+Y); they cross near (0,0)
+	// at t=1000ms and their tracker IDs mistakenly swap at t=2000ms and t=3000ms.
+	track0 := []trackPoint{
+		pt(0, -500, 0),
+		pt(1000, 0, 0),
+		pt(2000, 0, 500),  // actually player 1
+		pt(3000, 0, 1000), // actually player 1
+	}
+	track1 := []trackPoint{
+		pt(0, 0, -500),
+		pt(1000, 100, 0),
+		pt(2000, 500, 0),  // actually player 0
+		pt(3000, 1000, 0), // actually player 0
+	}
+	cfg := buildConfig{
+		mapAsset: m,
+		players: []replay.Player{
+			{DeveloperName: "sova", StartTeam: "attacker"},
+			{DeveloperName: "cypher", StartTeam: "attacker"},
+		},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 3000}
+	resolved := resolveRoundTrajectories(round, [][]trackPoint{track0, track1}, cfg)
+	end0 := resolved[0][len(resolved[0])-1]
+	end1 := resolved[1][len(resolved[1])-1]
+	if math.Hypot(end0.worldX-1000, end0.worldY-0) > 100 {
+		t.Fatalf("player 0 end = (%.0f, %.0f), want repaired East trajectory near (1000, 0)", end0.worldX, end0.worldY)
+	}
+	if math.Hypot(end1.worldX-0, end1.worldY-1000) > 100 {
+		t.Fatalf("player 1 end = (%.0f, %.0f), want repaired North trajectory near (0, 1000)", end1.worldX, end1.worldY)
+	}
+}
+
+func TestMovementBinaryOcclusionGapDoesNotCauseMidpointSnapTeleport(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	uvA := viewer.WorldToRawUV(0, 0, m)
+	uvB := viewer.WorldToRawUV(1800, 0, m) // 18m walked over 3.5s occlusion (> maxGap 2.5s)
+	track := []trackPoint{
+		{tMs: 0, u: uvA.U, v: uvA.V},
+		{tMs: 500, u: uvA.U, v: uvA.V},
+		{tMs: 4000, u: uvB.U, v: uvB.V},
+		{tMs: 4500, u: uvB.U, v: uvB.V},
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "Hunter", AgentName: "Sova", StartTeam: "defender"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 4500}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("SetMovementBytes: %v", err)
+	}
+	// Midpoint of the 3.5s occlusion must be unobserved (Valid==false), never a 40ms 18m teleport!
+	if mid := bundle.PoseAtMs(0, 2240)[0]; mid.Valid {
+		t.Fatalf("occlusion midpoint should be invalid/unobserved, got %+v", mid)
+	}
+}
+
+func TestMovementBinaryEnforcesRoundChargeAndCooldownLimits(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Summit", XMultiplier: 7.5e-5, YMultiplier: -7.5e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	// Chamber Rendezvous has a 30s cooldown: a second 20m TP only 4s later must be rejected!
+	track := []trackPoint{
+		pt(0, 0, 0),
+		pt(500, 2000, 0), // 1st legal Rendezvous (settled)
+		pt(1000, 2000, 0),
+		pt(1500, 2000, 0),
+		pt(4500, 4000, 0), // 2nd 20m TP only 4s later (< 30s cooldown) -> rejected
+		pt(5000, 4000, 0),
+		pt(5500, 4000, 0),
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "Deadeye", AgentName: "Chamber", StartTeam: "defender"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 5500}
+	resolved := resolveRoundTrajectories(round, [][]trackPoint{track}, cfg)
+	tpCount := 0
+	for _, p := range resolved[0] {
+		if p.ruleTag == "ability:rendezvous" {
+			tpCount++
+		}
+	}
+	if tpCount != 1 {
+		t.Fatalf("chamber rendezvous count within 5.5s = %d, want 1 (cooldown 30s)", tpCount)
+	}
+}

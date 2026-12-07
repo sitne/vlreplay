@@ -836,7 +836,10 @@ func TestTrackerReusesAnExpiredIDForTheSameAgent(t *testing.T) {
 
 // TestTrackerRecyclesAnExpiredIDAtTheIDCap pins the exhaustion fallback: with the
 // budget spent and no recent retirement to reuse, the longest-retired ID of the
-// role is recycled instead of dropping the detection and its positions.
+// role is recycled instead of dropping the detection and its positions, but only
+// when the marker is near the retired spot or carries the same agent. A marker
+// that appeared across the map is counted and dropped rather than inheriting an
+// unrelated player's identity.
 func TestTrackerRecyclesAnExpiredIDAtTheIDCap(t *testing.T) {
 	transform := minimap.Transform{Size: 400}
 	tr := newTracker(TrackingOptions{MaxAge: 1, MaxDistanceFraction: 0.05, MaxIDs: 1}, 2)
@@ -846,13 +849,24 @@ func TestTrackerRecyclesAnExpiredIDAtTheIDCap(t *testing.T) {
 		tr.update(frame, nil, transform)
 	}
 	// Frame 4 is past maxAge since the retirement, so takeRetired refuses the
-	// different agent and the spent budget must recycle the ID.
-	got := tr.update(4, detectOne("omen", "atk", 350, 350), transform)
+	// different agent; 60 px from the retired spot is inside the 80 px recycle
+	// radius, so the spent budget recycles the ID.
+	got := tr.update(4, detectOne("omen", "atk", 160, 100), transform)
 	if len(got) != 1 || got[0].ID != "a1" {
 		t.Fatalf("capped recycled IDs = %+v, want the recycled a1", got)
 	}
 	if tr.nextID != 1 || tr.dropped != 0 {
 		t.Fatalf("issued IDs = %d, dropped = %d, want 1 and 0", tr.nextID, tr.dropped)
+	}
+	// A different agent across the map cannot claim the identity.
+	for frame := 5; frame <= 7; frame++ {
+		tr.update(frame, nil, transform)
+	}
+	if got := tr.update(8, detectOne("sova", "atk", 350, 350), transform); len(got) != 0 {
+		t.Fatalf("far capped candidate emitted %+v, want none", got)
+	}
+	if tr.dropped != 1 {
+		t.Fatalf("dropped = %d, want the far candidate counted", tr.dropped)
 	}
 }
 
@@ -1114,7 +1128,7 @@ func TestTrackerGateFollowsTheFrameInterval(t *testing.T) {
 
 	slow := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 1)
 	for frame, x := range positions {
-		slow.update(frame, detectOne("jett", minimap.RoleAttack, x, 100), transform)
+		slow.update(frame, detectOne("sova", minimap.RoleAttack, x, 100), transform)
 	}
 	if slow.nextID != 1 {
 		t.Fatalf("1 fps issued %d IDs for one 60 px step, want 1", slow.nextID)
@@ -1122,7 +1136,7 @@ func TestTrackerGateFollowsTheFrameInterval(t *testing.T) {
 
 	fast := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
 	for frame, x := range positions {
-		fast.update(frame, detectOne("jett", minimap.RoleAttack, x, 100), transform)
+		fast.update(frame, detectOne("sova", minimap.RoleAttack, x, 100), transform)
 	}
 	if fast.nextID != 2 {
 		t.Fatalf("2 fps issued %d IDs for the same step, want the split 2", fast.nextID)
@@ -1755,5 +1769,103 @@ func TestTrimRosterKeepsCoverageOnALongWindow(t *testing.T) {
 		if got := float64(seen[id]) / float64(frameCount); got < 0.90 {
 			t.Errorf("player %q covers %.1f%% of the window, want at least 90%%", id, got*100)
 		}
+	}
+}
+
+// TestHungarianPreventsGreedyIDSwap is the gridlock case the global solver
+// exists for: the geometrically nearest pair (a1 with the defense marker) costs
+// an agent penalty, and taking it first would force the attack marker onto a2,
+// swapping two IDs. The minimum-cost assignment keeps each marker on its own
+// track.
+func TestHungarianPreventsGreedyIDSwap(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	// 2 fps, size 400, fraction 0.05: gate 20 px, penalty 10 px.
+	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+	tr.update(0, []minimap.Candidate{
+		{Agent: "jett", Role: minimap.RoleAttack, PX: 100, PY: 100},
+		{Agent: "omen", Role: minimap.RoleDefense, PX: 200, PY: 200},
+	}, transform)
+
+	got := tr.update(1, []minimap.Candidate{
+		{Agent: "omen", Role: minimap.RoleDefense, PX: 194, PY: 200},
+		{Agent: "jett", Role: minimap.RoleAttack, PX: 113, PY: 100},
+	}, transform)
+	byID := make(map[string]string, len(got))
+	for _, agent := range got {
+		byID[agent.ID] = agent.Agent
+	}
+	if len(got) != 2 || byID["a1"] != "jett" || byID["a2"] != "omen" {
+		t.Fatalf("assignment = %v, want a1=jett and a2=omen without a swap", byID)
+	}
+}
+
+// TestReacquireRespectsAgentMobility pins the reacquire radii: a mobility agent
+// keeps an ID across a jump no normal agent may claim, and a normal agent that
+// reappears far away still starts a new ID.
+func TestReacquireRespectsAgentMobility(t *testing.T) {
+	transform := minimap.Transform{Size: 400}
+	// gate 20 px: normal reacquire 40 px, mobility reacquire 80 px.
+	jett := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+	jett.update(0, detectOne("jett", minimap.RoleAttack, 100, 100), transform)
+	if got := jett.update(1, detectOne("jett", minimap.RoleAttack, 160, 100), transform); len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("mobility jump IDs = %+v, want the continued a1", got)
+	}
+
+	sova := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
+	sova.update(0, detectOne("sova", minimap.RoleAttack, 100, 100), transform)
+	got := sova.update(1, detectOne("sova", minimap.RoleAttack, 160, 100), transform)
+	if len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("normal jump IDs = %+v, want a new ID", got)
+	}
+	if sova.nextID != 2 {
+		t.Fatalf("issued IDs = %d, want 2", sova.nextID)
+	}
+}
+
+// TestMergeRosterRejectsShortGapTeleportForNormalAgent pins the merge guard: two
+// same-agent non-mobility tracks four seconds apart on opposite sides of the map
+// are two mislabeled players, while a mobility agent may cover that distance and
+// a long gap still merges across a round boundary.
+func TestMergeRosterRejectsShortGapTeleportForNormalAgent(t *testing.T) {
+	const fps = 2.0
+	frames := make([]Frame, 12)
+	add := func(frame int, id, agent string, x, y float64) {
+		frames[frame].Agents = append(frames[frame].Agents, TrackedAgent{
+			ID: id, Role: minimap.RoleAttack, Agent: agent, X: x, Y: y, Score: 0.9,
+		})
+	}
+	// a1 ends at frame 3 (1.5 s), a2 starts at frame 11 (5.5 s): four seconds
+	// apart and across the map.
+	for frame := 0; frame <= 3; frame++ {
+		add(frame, "a1", "sova", 0.10, 0.10)
+	}
+	for frame := 11; frame < 12; frame++ {
+		add(frame, "a2", "sova", 0.85, 0.85)
+	}
+	if got := trimmedIDs(t, frames, fps); len(got) != 2 || !got["a1"] || !got["a2"] {
+		t.Fatalf("short-gap teleport kept IDs = %v, want a1 and a2 separate", got)
+	}
+
+	// The same jump by a mobility agent is a legitimate merge.
+	mobile := make([]Frame, len(frames))
+	copy(mobile, frames)
+	for frame := 11; frame < 12; frame++ {
+		mobile[frame].Agents[0].Agent = "raze"
+	}
+	for frame := 0; frame <= 3; frame++ {
+		mobile[frame].Agents[0].Agent = "raze"
+	}
+	if got := trimmedIDs(t, mobile, fps); len(got) != 1 || !got["a1"] {
+		t.Fatalf("mobility jump kept IDs = %v, want the merged a1", got)
+	}
+
+	// A gap past one live round merges again, which is the round-boundary case.
+	long := make([]Frame, 34)
+	for frame := 0; frame <= 3; frame++ {
+		long[frame].Agents = []TrackedAgent{{ID: "a1", Role: minimap.RoleAttack, Agent: "sova", X: 0.10, Y: 0.10, Score: 0.9}}
+	}
+	long[33].Agents = []TrackedAgent{{ID: "a2", Role: minimap.RoleAttack, Agent: "sova", X: 0.85, Y: 0.85, Score: 0.9}}
+	if got := trimmedIDs(t, long, fps); len(got) != 1 || !got["a1"] {
+		t.Fatalf("long-gap kept IDs = %v, want the merged a1", got)
 	}
 }

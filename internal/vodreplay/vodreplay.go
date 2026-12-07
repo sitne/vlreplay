@@ -192,6 +192,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		return nil, err
 	}
 	applyVLRPlayerNames(players, opts.RosterPlayers, opts.TeamAFirstHalfSide)
+	cfg.players = players
 
 	if len(players) != 10 {
 		// replay.Validate reports this too, but the caller should see it
@@ -257,6 +258,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 // buildConfig is Options after defaulting plus the resolved map asset.
 type buildConfig struct {
 	mapAsset  *assets.MapAsset
+	players   []replay.Player
 	frameStep int64
 	maxGap    int64
 	buyPhase  int64

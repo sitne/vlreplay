@@ -60,7 +60,7 @@
     "internal/nativeui/exportview.go": 192,
     "internal/nativeui/fileio.go": 12,
     "internal/nativeui/gpu_primitives.go": 0,
-    "internal/nativeui/help.go": 35,
+    "internal/nativeui/help.go": 33,
     "internal/nativeui/hover.go": 90,
     "internal/nativeui/hud.go": 148,
     "internal/nativeui/interaction.go": 94,
@@ -87,7 +87,7 @@
     "internal/nativeui/shell.go": 108,
     "internal/nativeui/shell_a11y.go": 43,
     "internal/nativeui/spikeart.go": 25,
-    "internal/nativeui/stratboard.go": 46,
+    "internal/nativeui/stratboard.go": 41,
     "internal/nativeui/stratboard_palette.go": 45,
     "internal/nativeui/theme.go": 35,
     "internal/nativeui/timeline.go": 165,
@@ -168,8 +168,10 @@
     "internal/vodanalyze/json.go": 10,
     "internal/vodanalyze/labels.go": 52,
     "internal/vodanalyze/merged_roster.go": 20,
+    "internal/vodanalyze/minimap_util.go": 0,
     "internal/vodanalyze/profiles.go": 18,
     "internal/vodanalyze/roster.go": 96,
+    "internal/vodanalyze/sidehud.go": 0,
     "internal/vodanalyze/source.go": 14,
     "internal/vodanalyze/track.go": 93,
     "internal/vodanalyze/vodanalyze.go": 235,
@@ -180,8 +182,9 @@
     "internal/vodpipeline/pipeline.go": 149,
     "internal/vodpipeline/stop.go": 47,
     "internal/vodpipeline/windows.go": 0,
-    "internal/vodreplay/movement.go": 39,
+    "internal/vodreplay/movement.go": 38,
     "internal/vodreplay/roster_limit.go": 5,
+    "internal/vodreplay/sidehud_events.go": 0,
     "internal/vodreplay/start_team.go": 11,
     "internal/vodreplay/vodreplay.go": 138,
     "internal/vodreplay/write.go": 15,
@@ -246,9 +249,6 @@
     },
     "internal/nativeui/exportview.go": {
       "audit-id": 12
-    },
-    "internal/nativeui/help.go": {
-      "audit-id": 1
     },
     "internal/nativeui/hover.go": {
       "audit-id": 1

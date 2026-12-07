@@ -187,6 +187,9 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 
 	bundleRounds := buildRounds(roundInput, cfg.buyPhase, warnings)
+	hpTimeline, kills, plantedEvents, deathByRound := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, mapAsset)
+	carrierTimeline := buildSpikeCarrierTimeline(analysis, bundleRounds, players, tracks, plantedEvents, deathByRound, mapAsset)
+	smokeAbilities := buildMinimapSmokes(analysis, bundleRounds, mapAsset)
 	duration := bundleDuration(analysis, bundleRounds)
 	if duration <= 0 {
 		duration = 1
@@ -205,22 +208,22 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		// Every timeline is empty for a VOD bundle, but non-nil so replay.json
 		// carries [] rather than null: a reader that type-asserts an array gets
 		// the same shape a vrf bundle has.
-		Kills:                 []replay.KillEvent{},
+		Kills:                 kills,
 		Damages:               []replay.DamageEvent{},
 		Shots:                 []replay.ShotEvent{},
-		HpTimeline:            []replay.HpSnapshot{},
+		HpTimeline:            hpTimeline,
 		WeaponTimeline:        []replay.WeaponChange{},
 		AmmoTimeline:          []replay.AmmoChange{},
 		EconomyTimeline:       []replay.EconomyChange{},
 		AbilityChargeTimeline: []replay.AbilityChargeChange{},
-		Abilities:             []replay.AbilityInstance{},
+		Abilities:             smokeAbilities,
 		GroundVolumes:         []replay.GroundVolumeInstance{},
 		StatusEffects:         []replay.StatusEffectInterval{},
 		MapDoors:              []replay.MapDoor{},
 		Spike: replay.SpikeTimeline{
-			CarrierTimeline:  []replay.SpikeCarrierPoint{},
+			CarrierTimeline:  carrierTimeline,
 			ProgressTimeline: []replay.SpikeProgressPoint{},
-			PlantedEvents:    []replay.SpikePlantedEvent{},
+			PlantedEvents:    plantedEvents,
 		},
 	}
 
@@ -316,7 +319,7 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 			if !isFinite(agent.X) || !isFinite(agent.Y) {
 				continue
 			}
-			tracks[slot] = append(tracks[slot], trackPoint{tMs: frame.TMs, u: agent.X, v: agent.Y})
+			tracks[slot] = append(tracks[slot], trackPoint{tMs: frame.TMs, u: agent.X, v: agent.Y, viewDX: agent.ViewDX, viewDY: agent.ViewDY, viewConf: agent.ViewConf})
 		}
 	}
 

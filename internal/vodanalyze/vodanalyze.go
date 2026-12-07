@@ -152,7 +152,10 @@ type TrackedAgent struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
 	// Score is the detector's agent NCC score, rounded to 4 decimal places.
-	Score float64 `json:"score"`
+	Score    float64 `json:"score"`
+	ViewDX   float64 `json:"viewDx,omitempty"`
+	ViewDY   float64 `json:"viewDy,omitempty"`
+	ViewConf float64 `json:"viewConf,omitempty"`
 }
 
 // Frame is one analyzed frame.
@@ -179,7 +182,11 @@ type Analysis struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Profiles is the per-template score evidence the label repair needs when
 	// a caller merges analyses. It is not part of the document.
-	Profiles AgentProfiles `json:"-"`
+	Profiles      AgentProfiles  `json:"-"`
+	SideHUD       []SideHUDFrame `json:"-"`
+	SideHUDAgents [10]string     `json:"-"`
+	SpikeSamples  []SpikeSample  `json:"-"`
+	Smokes        []MinimapSmoke `json:"-"`
 }
 
 // RosterStats is the roster bound's report: how many track IDs the analysis
@@ -394,6 +401,8 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	}
 
 	var pool *detectPool
+	var sideHUDMatched bool
+	var utilCol *minimapUtilCollector
 	defer func() {
 		if pool != nil {
 			_ = pool.close()
@@ -452,6 +461,19 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			searching = false
 		}
 
+		if utilCol == nil && cfg.mapImage != nil && transform.Size > 0 {
+			utilCol = newMinimapUtilCollector(cfg.mapImage, transform)
+		}
+		if utilCol != nil {
+			utilCol.AddFrame(frame.TMs, frame.Image)
+		}
+		if sh := sampleBroadcastHUD(frame.Image, frame.TMs); sh.Visible || sh.SpikePlanted {
+			analysis.SideHUD = append(analysis.SideHUD, sh)
+			if sh.Visible && !sideHUDMatched && len(cfg.agentIcons) > 0 {
+				analysis.SideHUDAgents = matchSideHUDPortraits(frame.Image, cfg.agentIcons, opts.DefenseAgents, opts.AttackAgents)
+				sideHUDMatched = true
+			}
+		}
 		if pool == nil {
 			if _, safe := detector.(*minimap.ClassicalDetector); safe && runtime.NumCPU() > 1 {
 				pool = startDetectPool(detector, roi, transform, tracker, analysis)
@@ -500,6 +522,9 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
 	analysis.Profiles = AgentProfiles(tracker.profiles)
 	rebalanceWarnings, _ := rebalanceAgentLabels(analysis.Frames, tracker.profiles)
+	if utilCol != nil {
+		analysis.SpikeSamples, analysis.Smokes = utilCol.Finalize(analysis.Frames)
+	}
 	analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
 	if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
 		analysis.RosterStats = &rosterStats

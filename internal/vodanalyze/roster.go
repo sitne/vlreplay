@@ -162,6 +162,7 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 				continue
 			}
 			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate, !merged)
+
 			if !ok {
 				stats.DroppedObservations++
 				continue
@@ -181,12 +182,15 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 				role = agent.Role
 			}
 			out[i].Agents = append(out[i].Agents, TrackedAgent{
-				ID:    player.rep,
-				Agent: point.agent,
-				Role:  role,
-				X:     agent.X,
-				Y:     agent.Y,
-				Score: agent.Score,
+				ID:       player.rep,
+				Agent:    point.agent,
+				Role:     role,
+				X:        agent.X,
+				Y:        agent.Y,
+				Score:    agent.Score,
+				ViewDX:   agent.ViewDX,
+				ViewDY:   agent.ViewDY,
+				ViewConf: agent.ViewConf,
 			})
 			emitted[player.rep] = len(out[i].Agents) - 1
 		}

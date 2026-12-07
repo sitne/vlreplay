@@ -37,14 +37,17 @@ const (
 // track is one live association target. Positions stay in frame pixels; the
 // JSON output converts them to normalised map coordinates.
 type track struct {
-	id    string
-	num   int
-	agent string
-	role  string
-	px    float64
-	py    float64
-	score float64
-	last  int
+	id       string
+	num      int
+	agent    string
+	role     string
+	px       float64
+	py       float64
+	viewDX   float64
+	viewDY   float64
+	viewConf float64
+	score    float64
+	last     int
 	// agentVotes and roleVotes are the label evidence seen on this track. The
 	// most-seen label wins, so one misread frame cannot rename a player, while
 	// a genuinely different label (an agent flipped by both teams' picks, or a
@@ -63,6 +66,8 @@ type retiredTrack struct {
 	num   int
 	agent string
 	role  string
+	px    float64
+	py    float64
 	at    int
 }
 
@@ -123,6 +128,7 @@ func (t *tracker) gate(transform minimap.Transform) float64 {
 func (t *tracker) move(ti int, c minimap.Candidate, frame int) {
 	tr := t.tracks[ti]
 	tr.px, tr.py = c.PX, c.PY
+	tr.viewDX, tr.viewDY, tr.viewConf = c.ViewDX, c.ViewDY, c.ViewConf
 	tr.score = c.AgentScore
 	tr.last = frame
 	tr.vote(c)
@@ -130,7 +136,7 @@ func (t *tracker) move(ti int, c minimap.Candidate, frame int) {
 
 // newTrack starts a track at the candidate's position and labels.
 func newTrack(id string, num int, c minimap.Candidate, frame int, profiles agentProfiles) *track {
-	tr := &track{id: id, num: num, px: c.PX, py: c.PY, score: c.AgentScore, last: frame, profiles: profiles}
+	tr := &track{id: id, num: num, px: c.PX, py: c.PY, viewDX: c.ViewDX, viewDY: c.ViewDY, viewConf: c.ViewConf, score: c.AgentScore, last: frame, profiles: profiles}
 	tr.vote(c)
 	return tr
 }
@@ -258,7 +264,7 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 			emitted[ti] = true
 			continue
 		}
-		if ri, ok := t.takeRetired(frame, c); ok {
+		if ri, ok := t.takeRetired(frame, c, gate); ok {
 			r := t.retired[ri]
 			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
 			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, t.profiles))
@@ -294,13 +300,17 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 			continue
 		}
 		x, y := transform.FrameToNorm(tr.px, tr.py)
+		vdx, vdy := frameDirToNormDir(tr.viewDX, tr.viewDY, transform.RotK)
 		out = append(out, TrackedAgent{
-			ID:    tr.id,
-			Agent: tr.agent,
-			Role:  tr.role,
-			X:     roundCoord(x),
-			Y:     roundCoord(y),
-			Score: roundScore(tr.score),
+			ID:       tr.id,
+			Agent:    tr.agent,
+			Role:     tr.role,
+			X:        roundCoord(x),
+			Y:        roundCoord(y),
+			Score:    roundScore(tr.score),
+			ViewDX:   roundCoord(vdx),
+			ViewDY:   roundCoord(vdy),
+			ViewConf: roundScore(tr.viewConf),
 		})
 	}
 
@@ -318,6 +328,8 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 			num:   tr.num,
 			agent: tr.agent,
 			role:  tr.role,
+			px:    tr.px,
+			py:    tr.py,
 			at:    frame,
 		})
 	}
@@ -330,14 +342,19 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 // lost and the role is all the association can trust; an older one only with the
 // same agent, because within a role an agent names exactly one player. Same-agent
 // IDs win, then the most recently retired, so a returning marker keeps its ID.
-func (t *tracker) takeRetired(frame int, c minimap.Candidate) (int, bool) {
+func (t *tracker) takeRetired(frame int, c minimap.Candidate, gate float64) (int, bool) {
 	best := -1
 	for i, r := range t.retired {
 		if r.role != c.Role {
 			continue
 		}
 		same := c.Agent != "" && r.agent == c.Agent
-		if !same && frame-r.at > t.maxAge {
+		dt := frame - r.at
+		if !same && dt > t.maxAge {
+			continue
+		}
+		dist := math.Hypot(c.PX-r.px, c.PY-r.py)
+		if !same && c.Agent != "" && r.agent != "" && c.Agent != r.agent && gate > 0 && dist > gate*2.5 {
 			continue
 		}
 		if best < 0 {
@@ -436,4 +453,20 @@ func (t *tracker) assignToExisting(frame int, c minimap.Candidate, emitted map[i
 		}
 	}
 	return best, best >= 0
+}
+
+func frameDirToNormDir(dx, dy float64, rotK int) (float64, float64) {
+	if dx == 0 && dy == 0 {
+		return 0, 0
+	}
+	switch ((rotK % 4) + 4) % 4 {
+	case 1:
+		return dy, -dx
+	case 2:
+		return -dx, -dy
+	case 3:
+		return -dy, dx
+	default:
+		return dx, dy
+	}
 }

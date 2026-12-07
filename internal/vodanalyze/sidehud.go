@@ -6,10 +6,42 @@ import (
 )
 
 type SideHUDFrame struct {
-	TMs          int64   `json:"tMs"`
-	Visible      bool    `json:"visible"`
-	HP           [10]int `json:"hp"`
-	SpikePlanted bool    `json:"spikePlanted,omitempty"`
+	TMs            int64   `json:"tMs"`
+	Visible        bool    `json:"visible"`
+	HP             [10]int `json:"hp"`
+	SpikePlanted   bool    `json:"spikePlanted,omitempty"`
+	LeftIsAttacker bool    `json:"leftIsAttacker,omitempty"`
+}
+
+type hudBarColor int
+
+const (
+	hudBarTeal hudBarColor = iota
+	hudBarRed
+)
+
+const (
+	hudBarGapPixels       = 3
+	hudBarColumnCoverage  = 0.4
+	sideHUDVisibleFloor   = 20
+	sideHUDVisibleSlots   = 2
+	sideHUDStableFrameCap = 15
+	sideHUDPatchSize      = 16
+)
+
+func hudTealPixel(r, g, b int) bool {
+	return g > 125 && b > 95 && g-r > 45
+}
+
+func hudRedPixel(r, g, b int) bool {
+	return r > 155 && r-g > 45 && r-b > 35
+}
+
+func hudColorMatch(color hudBarColor, r, g, b int) bool {
+	if color == hudBarTeal {
+		return hudTealPixel(r, g, b)
+	}
+	return hudRedPixel(r, g, b)
 }
 
 func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
@@ -25,27 +57,44 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 	sx := float64(w) / 1920.0
 	sy := float64(h) / 1080.0
 
-	anyBar := false
+	var leftTeal, leftRed, rightTeal, rightRed [5]int
 	for i := 0; i < 5; i++ {
 		y0 := b.Min.Y + int(math.Round(float64(588+i*106)*sy))
 		y1 := b.Min.Y + int(math.Round(float64(594+i*106)*sy))
 		lx0 := b.Min.X + int(math.Round(74.0*sx))
 		lx1 := b.Min.X + int(math.Round(322.0*sx))
-		lhp := measureHPBar(img, lx0, lx1, y0, y1, true)
-		if lhp > 0 {
-			anyBar = true
-		}
-		out.HP[i] = lhp
-
 		rx0 := b.Min.X + int(math.Round(1596.0*sx))
 		rx1 := b.Min.X + int(math.Round(1846.0*sx))
-		rhp := measureHPBar(img, rx0, rx1, y0, y1, false)
-		if rhp > 0 {
-			anyBar = true
-		}
-		out.HP[5+i] = rhp
+		leftTeal[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarTeal)
+		leftRed[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarRed)
+		rightTeal[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarTeal)
+		rightRed[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarRed)
 	}
-	out.Visible = anyBar
+
+	normalScore := 0
+	swappedScore := 0
+	for i := 0; i < 5; i++ {
+		normalScore += leftTeal[i] + rightRed[i]
+		swappedScore += leftRed[i] + rightTeal[i]
+	}
+	out.LeftIsAttacker = swappedScore > normalScore
+
+	visible := 0
+	for i := 0; i < 5; i++ {
+		if out.LeftIsAttacker {
+			out.HP[i] = leftRed[i]
+			out.HP[5+i] = rightTeal[i]
+		} else {
+			out.HP[i] = leftTeal[i]
+			out.HP[5+i] = rightRed[i]
+		}
+	}
+	for _, hp := range out.HP {
+		if hp >= sideHUDVisibleFloor {
+			visible++
+		}
+	}
+	out.Visible = visible >= sideHUDVisibleSlots
 
 	tx0 := b.Min.X + int(math.Round(925.0*sx))
 	tx1 := b.Min.X + int(math.Round(995.0*sx))
@@ -65,34 +114,60 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 	return out
 }
 
-func measureHPBar(img image.Image, x0, x1, y0, y1 int, leftSide bool) int {
+func measureHPBar(img image.Image, x0, x1, y0, y1 int, fromLeft bool, color hudBarColor) int {
+	if img == nil {
+		return 0
+	}
+	b := img.Bounds()
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
 	if x1 <= x0 || y1 <= y0 {
 		return 0
 	}
-	totalCols := x1 - x0
+	cols := x1 - x0
 	rows := y1 - y0
-	filledCols := 0
-	for x := x0; x < x1; x++ {
+	colored := func(x int) bool {
 		hits := 0
 		for y := y0; y < y1; y++ {
 			r16, g16, b16, _ := img.At(x, y).RGBA()
-			r, g, bl := int(r16>>8), int(g16>>8), int(b16>>8)
-			gold := r > 175 && g > 145 && bl < 140
-			var match bool
-			if leftSide {
-				match = (g > 125 && bl > 95 && g-r > 45) || gold
-			} else {
-				match = (r > 155 && r-g > 45 && r-bl > 35) || gold
-			}
-			if match {
+			if hudColorMatch(color, int(r16>>8), int(g16>>8), int(b16>>8)) {
 				hits++
 			}
 		}
-		if float64(hits) > float64(rows)*0.4 {
-			filledCols++
+		return float64(hits) > float64(rows)*hudBarColumnCoverage
+	}
+
+	last := -1
+	gap := 0
+	for step := 0; step < cols; step++ {
+		x := x0 + step
+		if !fromLeft {
+			x = x1 - 1 - step
+		}
+		if colored(x) {
+			last = step
+			gap = 0
+			continue
+		}
+		gap++
+		if gap >= hudBarGapPixels {
+			break
 		}
 	}
-	hp := int(math.Round(100.0 * float64(filledCols) / float64(totalCols)))
+	if last < 0 {
+		return 0
+	}
+	hp := int(math.Round(100.0 * float64(last+1) / float64(cols)))
 	if hp < 0 {
 		return 0
 	}
@@ -102,75 +177,222 @@ func measureHPBar(img image.Image, x0, x1, y0, y1 int, leftSide bool) int {
 	return hp
 }
 
+type sideHUDPortraitMatcher struct {
+	templates map[string][]float64
+	sums      [10]map[string]float64
+	frames    int
+}
+
+func newSideHUDPortraitMatcher(icons map[string]image.Image) *sideHUDPortraitMatcher {
+	m := &sideHUDPortraitMatcher{templates: make(map[string][]float64, len(icons))}
+	for slug, icon := range icons {
+		if icon == nil {
+			continue
+		}
+		ib := icon.Bounds()
+		if ib.Dx() < 2 || ib.Dy() < 2 {
+			continue
+		}
+		m.templates[slug] = sampleGrayPatch(icon, ib.Min.X, ib.Min.Y, ib.Max.X, ib.Max.Y, sideHUDPatchSize)
+	}
+	for i := range m.sums {
+		m.sums[i] = make(map[string]float64, len(m.templates))
+	}
+	return m
+}
+
+func (m *sideHUDPortraitMatcher) observe(img image.Image, sh SideHUDFrame) bool {
+	if m == nil || img == nil || !sh.Visible || len(m.templates) == 0 || m.frames >= sideHUDStableFrameCap {
+		return false
+	}
+	b := img.Bounds()
+	if b.Dx() < 640 || b.Dy() < 360 {
+		return false
+	}
+	sx := float64(b.Dx()) / 1920.0
+	sy := float64(b.Dy()) / 1080.0
+	for side := 0; side < 2; side++ {
+		x0f, x1f := 18.0, 74.0
+		if side == 1 {
+			x0f, x1f = 1846.0, 1902.0
+		}
+		x0 := b.Min.X + int(math.Round(x0f*sx))
+		x1 := b.Min.X + int(math.Round(x1f*sx))
+		for i := 0; i < 5; i++ {
+			y0 := b.Min.Y + int(math.Round(float64(554+i*106)*sy))
+			y1 := b.Min.Y + int(math.Round(float64(586+i*106)*sy))
+			patch := sampleGrayPatch(img, x0, y0, x1, y1, sideHUDPatchSize)
+			slot := side*5 + i
+			for slug, tmpl := range m.templates {
+				score := patchNCC(patch, tmpl)
+				if score > 0 {
+					m.sums[slot][slug] += score
+				}
+			}
+		}
+	}
+	m.frames++
+	return true
+}
+
+func (m *sideHUDPortraitMatcher) Observe(img image.Image) bool {
+	if m == nil {
+		return false
+	}
+	return m.observe(img, sampleBroadcastHUD(img, 0))
+}
+
+func (m *sideHUDPortraitMatcher) Resolve(leftAgents, rightAgents []string) [10]string {
+	var out [10]string
+	if m == nil || m.frames == 0 {
+		return out
+	}
+	left := assignSideHUDPortraits(m.sums[0:5], leftAgents)
+	right := assignSideHUDPortraits(m.sums[5:10], rightAgents)
+	for i := 0; i < 5; i++ {
+		out[i] = left[i]
+		out[5+i] = right[i]
+	}
+	return out
+}
+
+func (m *sideHUDPortraitMatcher) ResolveTeams(teamA, teamB []string) ([10]string, bool) {
+	var out [10]string
+	if m == nil || m.frames == 0 || len(teamA) == 0 || len(teamB) == 0 {
+		return out, false
+	}
+	leftA, scoreLA := assignSideHUDPortraitsScored(m.sums[0:5], teamA)
+	rightB, scoreRB := assignSideHUDPortraitsScored(m.sums[5:10], teamB)
+	leftB, scoreLB := assignSideHUDPortraitsScored(m.sums[0:5], teamB)
+	rightA, scoreRA := assignSideHUDPortraitsScored(m.sums[5:10], teamA)
+	if scoreLA+scoreRB >= scoreLB+scoreRA {
+		for i := 0; i < 5; i++ {
+			out[i] = leftA[i]
+			out[5+i] = rightB[i]
+		}
+		return out, true
+	}
+	for i := 0; i < 5; i++ {
+		out[i] = leftB[i]
+		out[5+i] = rightA[i]
+	}
+	return out, false
+}
+
+func assignSideHUDPortraitsScored(sums []map[string]float64, agents []string) ([5]string, float64) {
+	assigned := assignSideHUDPortraits(sums, agents)
+	total := 0.0
+	for i := 0; i < 5; i++ {
+		if slug := assigned[i]; slug != "" && i < len(sums) {
+			total += sums[i][slug]
+		}
+	}
+	return assigned, total
+}
+
+func assignSideHUDPortraits(sums []map[string]float64, agents []string) [5]string {
+	var out [5]string
+	candidates := make([]string, 0, len(agents))
+	seen := make(map[string]bool, len(agents))
+	for _, agent := range agents {
+		if agent == "" || seen[agent] {
+			continue
+		}
+		seen[agent] = true
+		candidates = append(candidates, agent)
+	}
+	n := len(candidates)
+	if n == 0 || len(sums) == 0 {
+		return out
+	}
+
+	var score [5][]float64
+	rowMax := [5]float64{}
+	for slot := 0; slot < 5; slot++ {
+		score[slot] = make([]float64, n)
+		for j, slug := range candidates {
+			value := -1.0
+			if sums[slot] != nil {
+				if v, ok := sums[slot][slug]; ok {
+					value = v
+				}
+			}
+			score[slot][j] = value
+			if value > rowMax[slot] {
+				rowMax[slot] = value
+			}
+		}
+	}
+	var suffixMax [6]float64
+	for slot := 4; slot >= 0; slot-- {
+		suffixMax[slot] = suffixMax[slot+1] + rowMax[slot]
+	}
+
+	best := math.Inf(-1)
+	cur := [5]int{-1, -1, -1, -1, -1}
+	bestAssign := [5]int{-1, -1, -1, -1, -1}
+	used := make([]bool, n)
+	want := n
+	if want > 5 {
+		want = 5
+	}
+	var dfs func(pos int, total float64, assigned int)
+	dfs = func(pos int, total float64, assigned int) {
+		if pos == 5 {
+			if assigned == want && total > best {
+				best = total
+				bestAssign = cur
+			}
+			return
+		}
+		if !math.IsInf(best, -1) && total+suffixMax[pos] <= best {
+			return
+		}
+		if n-assigned < 5-pos {
+			cur[pos] = -1
+			dfs(pos+1, total, assigned)
+		}
+		if assigned >= n {
+			return
+		}
+		for j := 0; j < n; j++ {
+			if used[j] {
+				continue
+			}
+			used[j] = true
+			cur[pos] = j
+			dfs(pos+1, total+score[pos][j], assigned+1)
+			used[j] = false
+		}
+		cur[pos] = -1
+	}
+	dfs(0, 0, 0)
+	for slot := 0; slot < 5; slot++ {
+		if bestAssign[slot] >= 0 {
+			out[slot] = candidates[bestAssign[slot]]
+		}
+	}
+	return out
+}
+
 func matchSideHUDPortraits(img image.Image, icons map[string]image.Image, defAgents, atkAgents []string) [10]string {
 	var out [10]string
 	if img == nil || len(icons) == 0 {
 		return out
 	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w < 640 || h < 360 {
+	sh := sampleBroadcastHUD(img, 0)
+	if !sh.Visible {
 		return out
 	}
-	sx := float64(w) / 1920.0
-	sy := float64(h) / 1080.0
-
-	matchSide := func(x0f, x1f float64, agents []string, offset int) {
-		if len(agents) == 0 {
-			return
-		}
-		scores := make([][]float64, 5)
-		for i := 0; i < 5; i++ {
-			y0 := b.Min.Y + int(math.Round(float64(556+i*106)*sy))
-			y1 := b.Min.Y + int(math.Round(float64(610+i*106)*sy))
-			x0 := b.Min.X + int(math.Round(x0f*sx))
-			x1 := b.Min.X + int(math.Round(x1f*sx))
-			patch := sampleGrayPatch(img, x0, y0, x1, y1, 16)
-			scores[i] = make([]float64, len(agents))
-			for j, slug := range agents {
-				ic := icons[slug]
-				if ic == nil {
-					scores[i][j] = -1
-					continue
-				}
-				ib := ic.Bounds()
-				tmpl := sampleGrayPatch(ic, ib.Min.X, ib.Min.Y, ib.Max.X, ib.Max.Y, 16)
-				scores[i][j] = patchNCC(patch, tmpl)
-			}
-		}
-		used := make([]bool, len(agents))
-		bestTot := -1e9
-		bestAssign := make([]int, 5)
-		curAssign := make([]int, 5)
-		var dfs func(pos int, tot float64)
-		dfs = func(pos int, tot float64) {
-			if pos == 5 {
-				if tot > bestTot {
-					bestTot = tot
-					copy(bestAssign, curAssign)
-				}
-				return
-			}
-			for j := range agents {
-				if used[j] {
-					continue
-				}
-				used[j] = true
-				curAssign[pos] = j
-				dfs(pos+1, tot+scores[pos][j])
-				used[j] = false
-			}
-		}
-		if len(agents) >= 5 && len(agents) <= 8 {
-			dfs(0, 0)
-			for i := 0; i < 5; i++ {
-				out[offset+i] = agents[bestAssign[i]]
-			}
-		}
+	m := newSideHUDPortraitMatcher(icons)
+	if !m.observe(img, sh) {
+		return out
 	}
-	matchSide(18, 72, defAgents, 0)
-	matchSide(1848, 1902, atkAgents, 5)
-	return out
+	left, right := defAgents, atkAgents
+	if sh.LeftIsAttacker {
+		left, right = atkAgents, defAgents
+	}
+	return m.Resolve(left, right)
 }
 
 func sampleGrayPatch(img image.Image, x0, y0, x1, y1, size int) []float64 {

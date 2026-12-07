@@ -273,7 +273,7 @@ func (s *Segmenter) segment() []Round {
 			if update.Confirmed {
 				// A timer reset is an increase. A decrease is the normal
 				// countdown and must never become a boundary.
-				if haveTimer && update.Value > lastTimer {
+				if haveTimer && update.Value-lastTimer >= 12 && update.Value >= 20 {
 					timerStarts = append(timerStarts, boundary{tMs: update.AtMs, kind: boundaryTimer})
 				}
 				lastTimer = update.Value
@@ -381,7 +381,16 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 	if buyRiseSeen {
 		primary = append(primary, buyStarts...)
 	} else {
-		primary = append(primary, timerStarts...)
+		filtered := make([]boundary, 0, len(timerStarts))
+		lastT := firstMs
+		for _, ts := range timerStarts {
+			if ts.tMs-lastT < 21_000 && !hasScoreEventBetween(events, lastT, ts.tMs) {
+				continue
+			}
+			filtered = append(filtered, ts)
+			lastT = ts.tMs
+		}
+		primary = append(primary, filtered...)
 		// An initial buy-phase reading is not a rising edge, but it is still
 		// evidence that the stream starts in a buy phase. Keep it when it lands
 		// on the stream start so the first boundary gets the stronger evidence.
@@ -427,6 +436,15 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 		}
 	}
 	return normalizeBoundaries(result)
+}
+
+func hasScoreEventBetween(events []scoreEvent, startMs, endMs int64) bool {
+	for _, ev := range events {
+		if ev.tMs > startMs && ev.tMs <= endMs {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeBoundaries sorts candidates and merges equal timestamps, keeping

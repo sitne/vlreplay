@@ -111,6 +111,16 @@ func sampleTrackAt(points []trackPoint, tMs, maxGapMs int64) (float64, float64, 
 		}
 		return hi.u, hi.v, true
 	}
+	dist := math.Hypot(hi.u-lo.u, hi.v-lo.v)
+	if gap > 0 && dist > 0.10*float64(gap)/1000.0+0.045 && dist > 0.085 {
+		if absI64(lo.tMs-tMs) <= 300 {
+			return lo.u, lo.v, true
+		}
+		if absI64(hi.tMs-tMs) <= 300 {
+			return hi.u, hi.v, true
+		}
+		return 0, 0, false
+	}
 	alpha := 0.0
 	if gap > 0 {
 		alpha = float64(tMs-lo.tMs) / float64(gap)
@@ -142,11 +152,17 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 			ErrRoundTooLong, round.Index, span, numFrames, cfg.frameStep)
 	}
 
+	winStart := round.ResetMs - cfg.maxGap
+	winEnd := round.EndMs + cfg.maxGap
 	data := make([]float32, numFrames*int64(numPlayers)*movementSampleFloats)
 	for slot := 0; slot < numPlayers; slot++ {
-		cleanTrack := sanitizeTrackPoints(tracks[slot])
+		track := tracks[slot]
+		lo := sort.Search(len(track), func(k int) bool { return track[k].tMs >= winStart })
+		hi := sort.Search(len(track), func(k int) bool { return track[k].tMs > winEnd })
+		cleanTrack := sanitizeTrackPoints(track[lo:hi])
 		lastX, lastY, lastYaw := 0.0, 0.0, 0.0
-		prevValid := false
+		lastValidF := int64(-1)
+		lastValidX, lastValidY := 0.0, 0.0
 		for f := int64(0); f < numFrames; f++ {
 			offset := (f*int64(numPlayers) + int64(slot)) * movementSampleFloats
 			tMs := round.ResetMs + f*cfg.frameStep
@@ -154,20 +170,17 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 			frameValid := false
 			if ok {
 				if x, y, projected := normToWorld(u, v, cfg.mapAsset); projected {
-					if prevValid && math.Hypot(x-lastX, y-lastY) > 900 {
-						lastX, lastY = x, y
-						prevValid = false
-					} else {
+					teleport := lastValidF >= 0 && (f-lastValidF)*cfg.frameStep <= 550 &&
+						math.Hypot(x-lastValidX, y-lastValidY) > 1300
+					if !teleport {
 						lastX, lastY = x, y
 						if yaw, hasYaw := sampleYawAt(cleanTrack, tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
 							lastYaw = yaw
 						}
 						frameValid = true
-						prevValid = true
+						lastValidF, lastValidX, lastValidY = f, x, y
 					}
 				}
-			} else {
-				prevValid = false
 			}
 			if frameValid {
 				data[offset+4] = float32(flagValid)
@@ -278,13 +291,16 @@ func sanitizeTrackPoints(points []trackPoint) []trackPoint {
 		}
 		dist := math.Hypot(cur.u-prev.u, cur.v-prev.v)
 		maxReach := maxUVPerSec*dtSec + 0.038
-		if maxReach > 0.28 {
-			maxReach = 0.28
+		if maxReach > 0.22 {
+			maxReach = 0.22
 		}
 		if dist > maxReach {
 			need := 3
-			if dtSec >= 2.0 {
+			if dist <= 0.14 && dtSec >= 2.0 {
 				need = 2
+			}
+			if dist > 0.14 && dtSec < 1.5 {
+				continue
 			}
 			sustained := 0
 			for look := 1; look <= 4 && i+look < len(points); look++ {

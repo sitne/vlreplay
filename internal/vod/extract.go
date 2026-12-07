@@ -36,7 +36,7 @@ const (
 	// is fetched from a VOD host (about 0.9 MB/s on the development machine).
 	downloadBytesPerSecond = 900 * 1000
 	// sectionBytesPerSecond is the assumed size of one second of the section:
-	// 1080p mp4 video plus m4a audio, about 4 Mbit/s.
+	// 1080p mp4 video, about 4 Mbit/s.
 	sectionBytesPerSecond = 500 * 1000
 
 	// reencodeBudgetFactor and reencodeBudgetOverhead model the extra step a
@@ -54,10 +54,15 @@ const (
 	// maxChildTail bounds the child output kept for error messages.
 	maxChildTail = 8 << 10
 
-	// downloadFormat prefers an mp4 video at most 1080p with mp4 audio, then
-	// any stream at most 1080p; the merged output is mp4 so ffmpeg needs no
-	// extra demuxer.
-	downloadFormat = "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][height<=1080]/best[height<=1080]"
+	// downloadFormat selects a video-only H.264 stream: every strategy drops
+	// the audio, and only H.264 keeps the copy cut cheap. https/mp4_dash at
+	// 30 fps is enough for the sampler; later arms fall back to any VOD.
+	downloadFormat = "bestvideo[vcodec^=avc1][height<=1080][fps<=30][protocol^=http][ext=mp4]/" +
+		"bestvideo[vcodec^=avc1][height<=1080][fps<=30][ext=mp4]/" +
+		"bestvideo[vcodec^=avc1][height<=1080][protocol^=http][ext=mp4]/" +
+		"bestvideo[vcodec^=avc1][height<=1080][ext=mp4]/" +
+		"bestvideo[vcodec^=avc1][height<=1080]/" +
+		"bestvideo[ext=mp4][height<=1080]/best[height<=1080]"
 
 	// sourceStem names the downloaded section inside the staging directory.
 	sourceStem = "source"

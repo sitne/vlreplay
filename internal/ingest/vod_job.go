@@ -56,7 +56,8 @@ type StartVODJobRequest struct {
 	// VLR team label ("A" or "B"). The pipeline's default detector has to know
 	// which agents to look for and fails with vodanalyze.ErrNoAgents without
 	// them, so a local VOD analysis needs the VLR match page's roster.
-	Players []VLRPlayerInfo `json:"players,omitempty"`
+	Players            []VLRPlayerInfo `json:"players,omitempty"`
+	TeamAFirstHalfSide string          `json:"teamAFirstHalfSide,omitempty"`
 	// Title is the job-tray label. Empty derives one from the map and range.
 	Title string `json:"title,omitempty"`
 }
@@ -237,20 +238,38 @@ func (m *Manager) runVODJob(ctx context.Context, cancel context.CancelFunc, j *v
 	}
 
 	attackAgents, defenseAgents := vodAgentLists(j.req.Players)
+	var teamAAgents, teamBAgents []string
+	var rosterPlayers []vodreplay.RosterPlayer
+	for _, p := range j.req.Players {
+		slug := normalizeVLRAgentSlug(p.Agent)
+		team := strings.ToUpper(strings.TrimSpace(p.Team))
+		if team == "A" && slug != "" {
+			teamAAgents = append(teamAAgents, slug)
+		} else if team == "B" && slug != "" {
+			teamBAgents = append(teamBAgents, slug)
+		}
+		if slug != "" {
+			rosterPlayers = append(rosterPlayers, vodreplay.RosterPlayer{Name: p.Name, Team: team, Agent: slug})
+		}
+	}
 	opts := vodpipeline.Options{
-		URL:              j.req.VODURL,
-		StartSec:         j.req.StartSec,
-		EndSec:           j.req.EndSec,
-		FPS:              j.req.FPS,
-		MaxWindowSeconds: vodpipeline.DefaultWindowSeconds,
-		MapName:          j.mapName,
-		DataDir:          m.paths.DataDir,
-		BundleDir:        filepath.Join(j.stageDir, "bundle"),
-		ReplayID:         j.replayID,
-		TimestampUTC:     time.Now().UTC().Format(time.RFC3339),
-		Store:            assets.NewStore(m.paths),
-		AttackAgents:     attackAgents,
-		DefenseAgents:    defenseAgents,
+		URL:                j.req.VODURL,
+		StartSec:           j.req.StartSec,
+		EndSec:             j.req.EndSec,
+		FPS:                j.req.FPS,
+		MaxWindowSeconds:   vodpipeline.DefaultWindowSeconds,
+		MapName:            j.mapName,
+		DataDir:            m.paths.DataDir,
+		BundleDir:          filepath.Join(j.stageDir, "bundle"),
+		ReplayID:           j.replayID,
+		TimestampUTC:       time.Now().UTC().Format(time.RFC3339),
+		Store:              assets.NewStore(m.paths),
+		AttackAgents:       attackAgents,
+		DefenseAgents:      defenseAgents,
+		TeamAAgents:        teamAAgents,
+		TeamBAgents:        teamBAgents,
+		TeamAFirstHalfSide: j.req.TeamAFirstHalfSide,
+		RosterPlayers:      rosterPlayers,
 		Progress: func(stage string, done, total int) {
 			m.applyVODProgress(j.id, stage, done, total)
 		},
@@ -456,12 +475,10 @@ func classifyVODError(err error) string {
 // vodAgentLists builds the default detector's attack and defense agent slugs
 // from the VLR roster of the analyzed map.
 //
-// It deliberately returns the same roster for both ring colours. VLR labels a
-// player's team only "A" or "B" and never says which team attacks, and the
-// pipeline builds one detector for the whole range while the sides swap at
-// halftime. Mapping "A attacks" would therefore look for the wrong five agents
-// in half the map and can lose every detection, which then fails the bundle
-// with vodreplay.ErrNoPlayers. The role of a candidate still comes from the
+// It deliberately returns the same roster for both ring colours: one detector
+// covers the whole range while the sides swap at halftime, so trusting the
+// first-half side would look for the wrong five agents after the swap and lose
+// detections (vodreplay.ErrNoPlayers). The role of a candidate comes from the
 // ring colour it was found on (see minimap.ClassicalDetector), so listing every
 // roster agent for both colours keeps the labels correct and only costs the
 // extra template passes.
@@ -504,6 +521,44 @@ func VODAgentListsForMap(res *VLRInspectResult, mapName string) (attack, defense
 		return attack, defense, true
 	}
 	return nil, nil, false
+}
+
+// VLRRosterForMap resolves one map's Team A / Team B rosters with normalised
+// agent slugs. mapName is a slug ("ascent") or a display name ("Ascent").
+func VLRRosterForMap(res *VLRInspectResult, mapName string) (VLRMapRoster, bool) {
+	if res == nil || strings.TrimSpace(mapName) == "" {
+		return VLRMapRoster{}, false
+	}
+	want := normalizeVLRMapName(mapName)
+	for i := range res.Maps {
+		entry := &res.Maps[i]
+		if normalizeVLRMapName(entry.MapName) != want && normalizeVLRMapName(entry.MapSlug) != want {
+			continue
+		}
+		roster := VLRMapRoster{
+			TeamA:              make([]VLRPlayerInfo, 0, 5),
+			TeamB:              make([]VLRPlayerInfo, 0, 5),
+			TeamAFirstHalfSide: entry.TeamAFirstHalfSide,
+		}
+		for _, player := range entry.Players {
+			normalized := VLRPlayerInfo{
+				Name:  player.Name,
+				Team:  player.Team,
+				Agent: normalizeVLRAgentSlug(player.Agent),
+			}
+			switch player.Team {
+			case "A":
+				roster.TeamA = append(roster.TeamA, normalized)
+			case "B":
+				roster.TeamB = append(roster.TeamB, normalized)
+			}
+		}
+		if len(roster.TeamA) == 0 && len(roster.TeamB) == 0 {
+			return VLRMapRoster{}, false
+		}
+		return roster, true
+	}
+	return VLRMapRoster{}, false
 }
 
 // vodJobTitle is the job-tray label: the caller's title, or the map and range.

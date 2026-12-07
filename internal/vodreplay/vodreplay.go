@@ -108,6 +108,22 @@ type Options struct {
 	// MaxSampleGapMs is how far a movement frame may sit from the nearest
 	// tracked sample. Zero selects DefaultMaxSampleGapMs.
 	MaxSampleGapMs int64
+
+	RosterPlayers      []RosterPlayer
+	TeamAFirstHalfSide string
+	CardEconomies      []CardEconomySample
+}
+
+type RosterPlayer struct {
+	Name  string
+	Team  string
+	Agent string
+}
+
+type CardEconomySample struct {
+	TMs    int64
+	Shield [10]int
+	Money  [10]int
 }
 
 // Build converts a tracked VOD analysis and its round boundaries into a replay
@@ -175,6 +191,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	if err := checkBundleRoster(players); err != nil {
 		return nil, err
 	}
+	applyVLRPlayerNames(players, opts.RosterPlayers, opts.TeamAFirstHalfSide)
 
 	if len(players) != 10 {
 		// replay.Validate reports this too, but the caller should see it
@@ -187,13 +204,14 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 
 	bundleRounds := buildRounds(roundInput, cfg.buyPhase, warnings)
-	hpTimeline, kills, plantedEvents, deathByRound := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, mapAsset)
-	carrierTimeline := buildSpikeCarrierTimeline(analysis, bundleRounds, players, tracks, plantedEvents, deathByRound, mapAsset)
-	smokeAbilities := buildMinimapSmokes(analysis, bundleRounds, mapAsset)
 	duration := bundleDuration(analysis, bundleRounds)
 	if duration <= 0 {
 		duration = 1
 	}
+	hpTimeline, kills, plantedEvents, deathByRound := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, mapAsset)
+	economyTimeline := fuseCardEconomy(opts.CardEconomies, analysis, bundleRounds, players, deathByRound, &hpTimeline)
+	carrierTimeline := buildSpikeCarrierTimeline(analysis, bundleRounds, players, tracks, plantedEvents, deathByRound, mapAsset)
+	smokeAbilities := buildMinimapSmokes(analysis, bundleRounds, players, duration, mapAsset)
 
 	bundle := &replay.Bundle{
 		Version:      replay.BundleVersion,
@@ -214,7 +232,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		HpTimeline:            hpTimeline,
 		WeaponTimeline:        []replay.WeaponChange{},
 		AmmoTimeline:          []replay.AmmoChange{},
-		EconomyTimeline:       []replay.EconomyChange{},
+		EconomyTimeline:       economyTimeline,
 		AbilityChargeTimeline: []replay.AbilityChargeChange{},
 		Abilities:             smokeAbilities,
 		GroundVolumes:         []replay.GroundVolumeInstance{},
@@ -517,23 +535,50 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 			warnings.add("round %d is estimated: the round detector reported confidence %.2f, below 0.50",
 				number, round.Confidence)
 		}
+		atkStart, sideSwitch := roundSideForNumber(number)
+		winSide := winningSideForRound(round.Winner, atkStart)
 		out = append(out, replay.Round{
-			Index:       i,
-			RoundNumber: number,
-			ResetMs:     resetMs,
-			StartMs:     resetMs,
-			BuyEndMs:    buyEndMs,
-			EndMs:       endMs,
-			// Side switching is not recoverable from tracked positions, so
-			// every round is emitted with round 1's side assignment.
-			AttackerStartTeam:  "attacker",
-			WinningSide:        winningSide(round.Winner),
+			Index:              i,
+			RoundNumber:        number,
+			ResetMs:            resetMs,
+			StartMs:            resetMs,
+			BuyEndMs:           buyEndMs,
+			EndMs:              endMs,
+			SideSwitch:         sideSwitch,
+			AttackerStartTeam:  atkStart,
+			WinningSide:        winSide,
 			ScoreDefenderStart: round.ScoreDef,
 			ScoreAttackerStart: round.ScoreAtk,
 			MovementFile:       fmt.Sprintf("rounds/r%02d.bin", i),
 		})
 	}
 	return out
+}
+
+func roundSideForNumber(number int) (attackerStartTeam string, sideSwitch bool) {
+	switch {
+	case number <= 12:
+		return "attacker", false
+	case number <= 24:
+		return "defender", number == 13
+	default:
+		if (number-25)%2 == 0 {
+			return "attacker", true
+		}
+		return "defender", true
+	}
+}
+
+func winningSideForRound(winner, attackerStartTeam string) *string {
+	side := winningSide(winner)
+	if side == nil || attackerStartTeam != "defender" {
+		return side
+	}
+	flipped := oppositeStartTeam(*side)
+	if flipped == "" {
+		return side
+	}
+	return &flipped
 }
 
 // winningSide normalizes a round winner label to the bundle's side vocabulary.

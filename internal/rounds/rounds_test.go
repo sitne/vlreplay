@@ -644,3 +644,23 @@ func TestEstimateSplitsLongGluedSpanOnTimerReset(t *testing.T) {
 		t.Fatalf("expected long 220s span to split on timer reset, got %d round(s): %+v", len(got), got)
 	}
 }
+
+func TestIgnoresShortTimerNoiseSplits(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	observations = addTimerCountdown(observations, &tMs, 95, 10)
+	observations = addTimerSeconds(observations, &tMs, 90, 2) // +5s OCR jitter (<12s jump)
+	observations = addTimerCountdown(observations, &tMs, 85, 8)
+	observations = addTimerSeconds(observations, &tMs, 100, 2) // <20s from start, no score change
+	observations = addTimerCountdown(observations, &tMs, 98, 25)
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d rounds, want 1 (noise splits should be ignored): %+v", len(got), got)
+	}
+}

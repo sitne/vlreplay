@@ -8,6 +8,14 @@ import (
 	"github.com/sitne/vlreplay/internal/minimap"
 )
 
+const (
+	utilChunkFrames    = 600
+	utilMinSmokeMs     = 3500
+	utilMaxSmokeMs     = 24000
+	utilFragmentGapMs  = 3500
+	utilFragmentRadius = 0.045
+)
+
 type SpikeSample struct {
 	TMs    int64
 	X      float64
@@ -30,12 +38,33 @@ type utilFrameGrid struct {
 	tint []uint8
 }
 
+type utilSmokeObs struct {
+	tMs   int64
+	u     float64
+	v     float64
+	area  float64
+	isAtk bool
+}
+
+type utilSmokeCluster struct {
+	startMs  int64
+	endMs    int64
+	u        float64
+	v        float64
+	n        int
+	areaSum  float64
+	atkC     int
+	defC     int
+	overlapC int
+}
+
 type minimapUtilCollector struct {
 	tr       minimap.Transform
 	gridSize int
 	mapAlpha []bool
 	frames   []utilFrameGrid
 	spikes   []SpikeSample
+	obs      []utilSmokeObs
 }
 
 func newMinimapUtilCollector(mapImg image.Image, tr minimap.Transform) *minimapUtilCollector {
@@ -101,6 +130,9 @@ func (c *minimapUtilCollector) AddFrame(tMs int64, img image.Image) {
 	if c == nil || img == nil {
 		return
 	}
+	if tMs < 0 {
+		tMs = 0
+	}
 	b := img.Bounds()
 	x0, y0, size := c.tr.X0, c.tr.Y0, c.tr.Size
 	if x0 < b.Min.X || y0 < b.Min.Y || x0+size > b.Max.X || y0+size > b.Max.Y {
@@ -131,8 +163,9 @@ func (c *minimapUtilCollector) AddFrame(tMs int64, img image.Image) {
 			}
 		}
 	}
-	if len(c.frames) < 2400 {
-		c.frames = append(c.frames, utilFrameGrid{tMs: tMs, luma: luma, tint: tint})
+	c.frames = append(c.frames, utilFrameGrid{tMs: tMs, luma: luma, tint: tint})
+	if len(c.frames) >= utilChunkFrames {
+		c.flushChunk()
 	}
 	if len(spXs) >= 2 && len(spXs) <= 60 {
 		mx := medianFloat(spXs)
@@ -164,49 +197,20 @@ func (c *minimapUtilCollector) AddFrame(tMs int64, img image.Image) {
 	}
 }
 
-func (c *minimapUtilCollector) gridToNorm(gx, gy float64) (float64, float64) {
-	u := gx / float64(c.gridSize)
-	v := gy / float64(c.gridSize)
-	rotK := ((c.tr.RotK % 4) + 4) % 4
-	switch rotK {
-	case 1:
-		return v, 1.0 - u
-	case 2:
-		return 1.0 - u, 1.0 - v
-	case 3:
-		return 1.0 - v, u
-	default:
-		return u, v
+func (c *minimapUtilCollector) flushChunk() {
+	if len(c.frames) == 0 {
+		return
 	}
+	c.obs = append(c.obs, c.observeSmoke(c.frames)...)
+	c.frames = nil
 }
 
-func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []MinimapSmoke) {
-	if c == nil {
-		return nil, nil
-	}
-	spikes := filterSpikeOutliers(c.spikes)
-	if len(c.frames) < 10 {
-		return spikes, nil
+func (c *minimapUtilCollector) observeSmoke(frames []utilFrameGrid) []utilSmokeObs {
+	if len(frames) == 0 {
+		return nil
 	}
 	gs := c.gridSize
-	bgLuma := computeMedianBgLuma(c.frames, gs)
-
-	agentsByT := make(map[int64][]TrackedAgent, len(frames))
-	for _, fr := range frames {
-		agentsByT[fr.TMs] = fr.Agents
-	}
-
-	type smokeCluster struct {
-		startMs  int64
-		endMs    int64
-		u, v     float64
-		n        int
-		areaSum  float64
-		atkC     int
-		defC     int
-		overlapC int
-	}
-	var clusters []*smokeCluster
+	bgLuma := computeMedianBgLuma(frames, gs)
 
 	scaleFactor := float64(gs) / 192.0
 	minArea := int(math.Round(18.0 * scaleFactor * scaleFactor))
@@ -223,13 +227,13 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 	vis := make([]bool, gs*gs)
 	dark := make([]bool, gs*gs)
 	queue := make([]int, 0, 256)
+	var out []utilSmokeObs
 
-	for _, fr := range c.frames {
+	for _, fr := range frames {
 		for i := 0; i < gs*gs; i++ {
 			vis[i] = false
 			dark[i] = c.mapAlpha[i] && fr.luma[i] < 85 && int(bgLuma[i])-int(fr.luma[i]) > 24
 		}
-		agents := agentsByT[fr.tMs]
 		for y := 0; y < gs; y++ {
 			for x := 0; x < gs; x++ {
 				start := y*gs + x
@@ -295,14 +299,6 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 				cy := sumY / float64(area)
 				u, v := c.gridToNorm(cx, cy)
 
-				nearAgent := false
-				for _, ag := range agents {
-					if math.Hypot(ag.X-u, ag.Y-v) <= 0.042 {
-						nearAgent = true
-						break
-					}
-				}
-
 				redC, tealC := 0, 0
 				yLo, yHi := maxInt(0, int(cy)-ringPad), minInt(gs-1, int(cy)+ringPad)
 				xLo, xHi := maxInt(0, int(cx)-ringPad), minInt(gs-1, int(cx)+ringPad)
@@ -321,79 +317,198 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 						}
 					}
 				}
-				isAtk := redC >= tealC
 
-				var matched *smokeCluster
-				for _, cl := range clusters {
-					if fr.tMs-cl.endMs <= 2500 && math.Hypot(u-cl.u, v-cl.v) <= 0.035 {
-						matched = cl
-						break
-					}
-				}
-				if matched != nil {
-					n := float64(matched.n)
-					matched.u = (matched.u*n + u) / (n + 1)
-					matched.v = (matched.v*n + v) / (n + 1)
-					matched.endMs = fr.tMs
-					matched.n++
-					matched.areaSum += float64(area)
-					if isAtk {
-						matched.atkC++
-					} else {
-						matched.defC++
-					}
-					if nearAgent {
-						matched.overlapC++
-					}
-				} else {
-					cl := &smokeCluster{
-						startMs: fr.tMs,
-						endMs:   fr.tMs,
-						u:       u,
-						v:       v,
-						n:       1,
-						areaSum: float64(area),
-					}
-					if isAtk {
-						cl.atkC = 1
-					} else {
-						cl.defC = 1
-					}
-					if nearAgent {
-						cl.overlapC = 1
-					}
-					clusters = append(clusters, cl)
-				}
+				out = append(out, utilSmokeObs{
+					tMs:   fr.tMs,
+					u:     u,
+					v:     v,
+					area:  float64(area),
+					isAtk: redC >= tealC,
+				})
 			}
 		}
 	}
+	return out
+}
 
-	minMeanArea := 30.0 * scaleFactor * scaleFactor
+func (c *minimapUtilCollector) gridToNorm(gx, gy float64) (float64, float64) {
+	u := gx / float64(c.gridSize)
+	v := gy / float64(c.gridSize)
+	rotK := ((c.tr.RotK % 4) + 4) % 4
+	switch rotK {
+	case 1:
+		return v, 1.0 - u
+	case 2:
+		return 1.0 - u, 1.0 - v
+	case 3:
+		return 1.0 - v, u
+	default:
+		return u, v
+	}
+}
+
+func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []MinimapSmoke) {
+	if c == nil {
+		return nil, nil
+	}
+	c.flushChunk()
+	spikes := filterSpikeOutliers(c.spikes)
+	if len(c.obs) == 0 {
+		return spikes, nil
+	}
+	sort.SliceStable(c.obs, func(i, j int) bool { return c.obs[i].tMs < c.obs[j].tMs })
+
+	agentsByT := make(map[int64][]TrackedAgent, len(frames))
+	for _, fr := range frames {
+		agentsByT[fr.TMs] = fr.Agents
+	}
+
+	clusters := mergeSmokeFragments(clusterSmokeObs(c.obs, agentsByT))
+	minMeanArea := 30.0 * math.Pow(float64(c.gridSize)/192.0, 2)
+
 	var smokes []MinimapSmoke
 	for _, cl := range clusters {
-		durMs := cl.endMs - cl.startMs
-		avgArea := cl.areaSum / float64(cl.n)
-		overlapRatio := float64(cl.overlapC) / float64(cl.n)
-		if durMs >= 3500 && cl.n >= 5 && avgArea >= minMeanArea && overlapRatio < 0.65 {
-			team := "atk"
-			if cl.defC > cl.atkC {
-				team = "def"
-			}
-			smokes = append(smokes, MinimapSmoke{
-				StartMs: cl.startMs,
-				EndMs:   cl.endMs,
-				X:       cl.u,
-				Y:       cl.v,
-				Team:    team,
-				AvgArea: avgArea,
-			})
+		startMs, endMs := cl.startMs, cl.endMs
+		if startMs < 0 {
+			startMs = 0
 		}
+		if endMs <= 0 {
+			continue
+		}
+		durMs := endMs - startMs
+		if durMs < utilMinSmokeMs || durMs > utilMaxSmokeMs || cl.n < 5 {
+			continue
+		}
+		avgArea := cl.areaSum / float64(cl.n)
+		if avgArea < minMeanArea {
+			continue
+		}
+		overlapRatio := float64(cl.overlapC) / float64(cl.n)
+		if overlapRatio >= 0.65 {
+			continue
+		}
+		team := "atk"
+		if cl.defC > cl.atkC {
+			team = "def"
+		}
+		smokes = append(smokes, MinimapSmoke{
+			StartMs: startMs,
+			EndMs:   endMs,
+			X:       cl.u,
+			Y:       cl.v,
+			Team:    team,
+			AvgArea: avgArea,
+		})
 	}
 	return spikes, smokes
 }
 
+func clusterSmokeObs(obs []utilSmokeObs, agentsByT map[int64][]TrackedAgent) []*utilSmokeCluster {
+	var clusters []*utilSmokeCluster
+	for _, o := range obs {
+		nearAgent := false
+		for _, ag := range agentsByT[o.tMs] {
+			if math.Hypot(ag.X-o.u, ag.Y-o.v) <= 0.042 {
+				nearAgent = true
+				break
+			}
+		}
+
+		var matched *utilSmokeCluster
+		for _, cl := range clusters {
+			if o.tMs-cl.endMs <= 2500 && math.Hypot(o.u-cl.u, o.v-cl.v) <= 0.035 {
+				matched = cl
+				break
+			}
+		}
+		if matched != nil {
+			n := float64(matched.n)
+			matched.u = (matched.u*n + o.u) / (n + 1)
+			matched.v = (matched.v*n + o.v) / (n + 1)
+			matched.endMs = o.tMs
+			matched.n++
+			matched.areaSum += o.area
+			if o.isAtk {
+				matched.atkC++
+			} else {
+				matched.defC++
+			}
+			if nearAgent {
+				matched.overlapC++
+			}
+			continue
+		}
+		cl := &utilSmokeCluster{
+			startMs: o.tMs,
+			endMs:   o.tMs,
+			u:       o.u,
+			v:       o.v,
+			n:       1,
+			areaSum: o.area,
+		}
+		if o.isAtk {
+			cl.atkC = 1
+		} else {
+			cl.defC = 1
+		}
+		if nearAgent {
+			cl.overlapC = 1
+		}
+		clusters = append(clusters, cl)
+	}
+	return clusters
+}
+
+func mergeSmokeFragments(clusters []*utilSmokeCluster) []*utilSmokeCluster {
+	if len(clusters) < 2 {
+		return clusters
+	}
+	sort.SliceStable(clusters, func(i, j int) bool { return clusters[i].startMs < clusters[j].startMs })
+
+	out := make([]*utilSmokeCluster, 0, len(clusters))
+	for _, cl := range clusters {
+		merged := false
+		for _, dst := range out {
+			gap := cl.startMs - dst.endMs
+			if gap < 0 || gap > utilFragmentGapMs {
+				continue
+			}
+			if math.Hypot(cl.u-dst.u, cl.v-dst.v) > utilFragmentRadius {
+				continue
+			}
+			n := float64(dst.n)
+			m := float64(cl.n)
+			dst.u = (dst.u*n + cl.u*m) / (n + m)
+			dst.v = (dst.v*n + cl.v*m) / (n + m)
+			dst.endMs = cl.endMs
+			dst.n += cl.n
+			dst.areaSum += cl.areaSum
+			dst.atkC += cl.atkC
+			dst.defC += cl.defC
+			dst.overlapC += cl.overlapC
+			merged = true
+			break
+		}
+		if !merged {
+			out = append(out, cl)
+		}
+	}
+	kept := out[:0]
+	for _, cl := range out {
+		if cl.endMs-cl.startMs > utilMaxSmokeMs {
+			continue
+		}
+		kept = append(kept, cl)
+	}
+	return kept
+}
+
 func computeMedianBgLuma(frames []utilFrameGrid, gs int) []uint8 {
+	bg := make([]uint8, gs*gs)
 	n := len(frames)
+	if n == 0 {
+		return bg
+	}
 	sampleCount := 35
 	if n < sampleCount {
 		sampleCount = n
@@ -406,7 +521,6 @@ func computeMedianBgLuma(frames []utilFrameGrid, gs int) []uint8 {
 			picks[i] = i * (n - 1) / (sampleCount - 1)
 		}
 	}
-	bg := make([]uint8, gs*gs)
 	buf := make([]uint8, sampleCount)
 	for px := 0; px < gs*gs; px++ {
 		for k, fi := range picks {
@@ -425,7 +539,7 @@ func filterSpikeOutliers(in []SpikeSample) []SpikeSample {
 	out := make([]SpikeSample, 0, len(in))
 	for i, cur := range in {
 		if len(out) == 0 {
-			if math.Hypot(cur.X-in[i+1].X, cur.Y-in[i+1].Y) <= 0.18 {
+			if i+1 < len(in) && math.Hypot(cur.X-in[i+1].X, cur.Y-in[i+1].Y) <= 0.18 {
 				out = append(out, cur)
 			}
 			continue

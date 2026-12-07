@@ -292,6 +292,43 @@ func TestVODAgentListsForMapResolvesTheRoster(t *testing.T) {
 	}
 }
 
+// TestVLRRosterForMapKeepsTheTeamsApart is the V5 baseline: Team A and Team B
+// arrive as separate lists, not one flat roster.
+func TestVLRRosterForMapKeepsTheTeamsApart(t *testing.T) {
+	res := &VLRInspectResult{Maps: []VLRMapInfo{
+		{MapIndex: 1, MapSlug: "ascent", MapName: "Ascent", TeamAFirstHalfSide: "attacker", Players: []VLRPlayerInfo{
+			{Name: "a1", Team: "A", Agent: "jett"},
+			{Name: "a2", Team: "A", Agent: " Omen "},
+			{Name: "a3", Team: "A", Agent: "KAY/O"},
+			{Name: "b1", Team: "B", Agent: "sova"},
+			{Name: "b2", Team: "B", Agent: "killjoy"},
+			{Name: "c1", Agent: "sage"},
+		}},
+	}}
+
+	roster, ok := VLRRosterForMap(res, "ascent")
+	if !ok {
+		t.Fatal("VLRRosterForMap = false, want the map")
+	}
+	if roster.TeamAFirstHalfSide != "attacker" {
+		t.Errorf("TeamAFirstHalfSide = %q, want attacker", roster.TeamAFirstHalfSide)
+	}
+	if want := []string{"jett", "omen", "kayo"}; !reflect.DeepEqual(agentSlugs(roster.TeamA), want) {
+		t.Errorf("TeamA agents = %v, want %v", agentSlugs(roster.TeamA), want)
+	}
+	if want := []string{"sova", "killjoy"}; !reflect.DeepEqual(agentSlugs(roster.TeamB), want) {
+		t.Errorf("TeamB agents = %v, want %v", agentSlugs(roster.TeamB), want)
+	}
+	if roster.TeamA[0].Name != "a1" {
+		t.Errorf("TeamA[0].Name = %q, want a1", roster.TeamA[0].Name)
+	}
+	for _, player := range append(append([]VLRPlayerInfo(nil), roster.TeamA...), roster.TeamB...) {
+		if player.Name == "c1" {
+			t.Error("a player without a VLR team leaked into the team rosters")
+		}
+	}
+}
+
 // TestStartVODJobPassesTheVLRRosterToThePipeline is the fix for the real VOD
 // run that always failed with vodanalyze.ErrNoAgents: the request's VLR roster
 // reaches the pipeline options as the detector's agent lists.

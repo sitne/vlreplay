@@ -215,12 +215,16 @@ func TestExtractFramesBuildsTheCommands(t *testing.T) {
 		t.Fatalf("unexpected tool order: %q then %q", down.exe, enc.exe)
 	}
 
-	// yt-dlp: only the requested section, at most 1080p mp4, cut exactly.
+	// yt-dlp: only the requested section, video-only H.264 at most 1080p, cut
+	// exactly.
 	if got := argValue(t, down.args, "--download-sections"); got != "*60.000-120.000" {
 		t.Errorf("--download-sections = %q, want *60.000-120.000", got)
 	}
-	if got := argValue(t, down.args, "-f"); !strings.Contains(got, "height<=1080") || !strings.Contains(got, "mp4") {
-		t.Errorf("-f = %q, want an mp4 <=1080p selector", got)
+	if got := argValue(t, down.args, "-f"); got != downloadFormat {
+		t.Errorf("-f = %q, want the video-only selector %q", got, downloadFormat)
+	}
+	if got := argValue(t, down.args, "--merge-output-format"); got != "mp4" {
+		t.Errorf("--merge-output-format = %q, want mp4", got)
 	}
 	if got := argValue(t, down.args, "--ffmpeg-location"); got != filepath.Dir(fakeTools.FFmpeg) {
 		t.Errorf("--ffmpeg-location = %q, want %q", got, filepath.Dir(fakeTools.FFmpeg))
@@ -309,6 +313,34 @@ func TestExtractFramesBuildsTheCommands(t *testing.T) {
 	}
 	if last := events[len(events)-1]; last.stage != StageConvert || last.fraction != 1 {
 		t.Errorf("last progress = %v, want convert at 1", last)
+	}
+}
+
+// TestDownloadFormatPrefersH264VideoOnly pins the selector's priorities: the
+// first arm is a video-only H.264 1080p mp4 stream so the cut can be a copy,
+// and audio never appears because every strategy drops it anyway.
+func TestDownloadFormatPrefersH264VideoOnly(t *testing.T) {
+	if strings.Contains(downloadFormat, "bestaudio") || strings.Contains(downloadFormat, "+") {
+		t.Errorf("downloadFormat = %q, want a video-only selector", downloadFormat)
+	}
+	arms := strings.Split(downloadFormat, "/")
+	first := arms[0]
+	for _, want := range []string{"vcodec^=avc1", "height<=1080", "fps<=30", "protocol^=http", "ext=mp4"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("first arm %q is missing %q", first, want)
+		}
+	}
+	if !strings.HasPrefix(first, "bestvideo[") {
+		t.Errorf("first arm = %q, want a bestvideo selector", first)
+	}
+	// Every arm keeps the 1080p cap and the last ones stay playable.
+	for _, arm := range arms {
+		if !strings.Contains(arm, "height<=1080") {
+			t.Errorf("arm %q drops the 1080p cap", arm)
+		}
+	}
+	if last := arms[len(arms)-1]; last != "best[height<=1080]" {
+		t.Errorf("last arm = %q, want the best fallback", last)
 	}
 }
 

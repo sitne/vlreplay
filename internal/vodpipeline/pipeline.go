@@ -187,11 +187,15 @@ type Options struct {
 	// MapImage, AgentIcons and Background override the images the default
 	// detector loads from Store. AttackAgents and DefenseAgents are the agent
 	// slugs whose markers it looks for.
-	MapImage      image.Image
-	AgentIcons    map[string]image.Image
-	Background    image.Image
-	AttackAgents  []string
-	DefenseAgents []string
+	MapImage           image.Image
+	AgentIcons         map[string]image.Image
+	Background         image.Image
+	AttackAgents       []string
+	DefenseAgents      []string
+	TeamAAgents        []string
+	TeamBAgents        []string
+	TeamAFirstHalfSide string
+	RosterPlayers      []vodreplay.RosterPlayer
 	// Pad is the extra pixels around the minimap passed to the detector.
 	Pad int
 	// AlignOptions tunes the one-shot minimap alignment.
@@ -286,23 +290,26 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		report: cfg.progress,
 	}
 	analyzeOpts := vodanalyze.Options{
-		StartSec:      cfg.startSec,
-		EndSec:        cfg.endSec,
-		FPS:           cfg.fps,
-		MapName:       cfg.mapName,
-		Source:        observed,
-		Detector:      cfg.detector,
-		Transform:     cfg.transform,
-		Pad:           cfg.pad,
-		Store:         cfg.store,
-		MapImage:      cfg.mapImage,
-		AgentIcons:    cfg.agentIcons,
-		Background:    cfg.background,
-		AttackAgents:  cfg.attackAgents,
-		DefenseAgents: cfg.defenseAgents,
-		AlignOptions:  cfg.alignOptions,
-		MinAlignScore: cfg.minAlignScore,
-		Tracking:      cfg.tracking,
+		StartSec:           cfg.startSec,
+		EndSec:             cfg.endSec,
+		FPS:                cfg.fps,
+		MapName:            cfg.mapName,
+		Source:             observed,
+		Detector:           cfg.detector,
+		Transform:          cfg.transform,
+		Pad:                cfg.pad,
+		Store:              cfg.store,
+		MapImage:           cfg.mapImage,
+		AgentIcons:         cfg.agentIcons,
+		Background:         cfg.background,
+		AttackAgents:       cfg.attackAgents,
+		DefenseAgents:      cfg.defenseAgents,
+		TeamAAgents:        opts.TeamAAgents,
+		TeamBAgents:        opts.TeamBAgents,
+		TeamAFirstHalfSide: opts.TeamAFirstHalfSide,
+		AlignOptions:       cfg.alignOptions,
+		MinAlignScore:      cfg.minAlignScore,
+		Tracking:           cfg.tracking,
 	}
 	var analysis *vodanalyze.Analysis
 	if cfg.analyze != nil {
@@ -363,13 +370,24 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	cfg.progress.report(StageRounds, 1, 1)
 
 	cfg.progress.report(StageWrite, 0, 1)
+	cardEconomies := make([]vodreplay.CardEconomySample, 0, len(sampler.economies))
+	for _, ec := range sampler.economies {
+		cardEconomies = append(cardEconomies, vodreplay.CardEconomySample{
+			TMs:    ec.tMs,
+			Shield: ec.shield,
+			Money:  ec.money,
+		})
+	}
 	bundle, err := vodreplay.Build(analysis, estimated, cfg.meta, vodreplay.Options{
-		Dir:          cfg.bundleDir,
-		ReplayID:     opts.ReplayID,
-		MatchID:      opts.MatchID,
-		Branch:       opts.Branch,
-		TimestampUTC: opts.TimestampUTC,
-		BuyPhaseMs:   opts.BuyPhaseMs,
+		Dir:                cfg.bundleDir,
+		ReplayID:           opts.ReplayID,
+		MatchID:            opts.MatchID,
+		Branch:             opts.Branch,
+		TimestampUTC:       opts.TimestampUTC,
+		BuyPhaseMs:         opts.BuyPhaseMs,
+		RosterPlayers:      opts.RosterPlayers,
+		TeamAFirstHalfSide: opts.TeamAFirstHalfSide,
+		CardEconomies:      cardEconomies,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("vodpipeline: build replay bundle: %w", err)

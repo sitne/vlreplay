@@ -182,11 +182,12 @@ type Analysis struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Profiles is the per-template score evidence the label repair needs when
 	// a caller merges analyses. It is not part of the document.
-	Profiles      AgentProfiles  `json:"-"`
-	SideHUD       []SideHUDFrame `json:"-"`
-	SideHUDAgents [10]string     `json:"-"`
-	SpikeSamples  []SpikeSample  `json:"-"`
-	Smokes        []MinimapSmoke `json:"-"`
+	Profiles      AgentProfiles         `json:"-"`
+	SideHUD       []SideHUDFrame        `json:"-"`
+	SideHUDAgents [10]string            `json:"-"`
+	KillFeed      []KillFeedObservation `json:"-"`
+	SpikeSamples  []SpikeSample         `json:"-"`
+	Smokes        []MinimapSmoke        `json:"-"`
 }
 
 // RosterStats is the roster bound's report: how many track IDs the analysis
@@ -292,8 +293,11 @@ type Options struct {
 	Background image.Image
 	// AttackAgents and DefenseAgents list the agents whose markers the default
 	// detector looks for.
-	AttackAgents  []string
-	DefenseAgents []string
+	AttackAgents       []string
+	DefenseAgents      []string
+	TeamAAgents        []string
+	TeamBAgents        []string
+	TeamAFirstHalfSide string
 
 	// AlignOptions scopes the one-shot minimap alignment.
 	AlignOptions minimap.AlignOptions
@@ -401,8 +405,13 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	}
 
 	var pool *detectPool
-	var sideHUDMatched bool
 	var utilCol *minimapUtilCollector
+	var portraitMatcher *sideHUDPortraitMatcher
+	var kfCol *killFeedCollector
+	if len(cfg.agentIcons) > 0 {
+		portraitMatcher = newSideHUDPortraitMatcher(cfg.agentIcons)
+		kfCol = newKillFeedCollector(cfg.agentIcons, cfg.attack, cfg.defense)
+	}
 	defer func() {
 		if pool != nil {
 			_ = pool.close()
@@ -469,10 +478,12 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 		if sh := sampleBroadcastHUD(frame.Image, frame.TMs); sh.Visible || sh.SpikePlanted {
 			analysis.SideHUD = append(analysis.SideHUD, sh)
-			if sh.Visible && !sideHUDMatched && len(cfg.agentIcons) > 0 {
-				analysis.SideHUDAgents = matchSideHUDPortraits(frame.Image, cfg.agentIcons, opts.DefenseAgents, opts.AttackAgents)
-				sideHUDMatched = true
+			if sh.Visible && portraitMatcher != nil {
+				portraitMatcher.observe(frame.Image, sh)
 			}
+		}
+		if kfCol != nil {
+			kfCol.AddFrame(frame.TMs, frame.Image)
 		}
 		if pool == nil {
 			if _, safe := detector.(*minimap.ClassicalDetector); safe && runtime.NumCPU() > 1 {
@@ -517,11 +528,52 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if len(analysis.Frames) == 0 {
 		return nil, ErrNoFrames
 	}
+	if kfCol != nil {
+		analysis.KillFeed = kfCol.Finalize()
+	}
+	var atkUniverse, defUniverse []string
+	teamA := uniqueAgents(opts.TeamAAgents)
+	teamB := uniqueAgents(opts.TeamBAgents)
+	leftAtkVotes, leftDefVotes := 0, 0
+	for _, sh := range analysis.SideHUD {
+		if !sh.Visible {
+			continue
+		}
+		if sh.LeftIsAttacker {
+			leftAtkVotes++
+		} else {
+			leftDefVotes++
+		}
+	}
+	if portraitMatcher != nil {
+		if len(teamA) > 0 && len(teamB) > 0 {
+			resolved, leftIsTeamA := portraitMatcher.ResolveTeams(teamA, teamB)
+			analysis.SideHUDAgents = resolved
+			totalVotes := leftAtkVotes + leftDefVotes
+			if totalVotes > 0 {
+				singleLeftAtk := leftAtkVotes*100 >= totalVotes*85
+				singleLeftDef := leftDefVotes*100 >= totalVotes*85
+				leftTeam, rightTeam := teamB, teamA
+				if leftIsTeamA {
+					leftTeam, rightTeam = teamA, teamB
+				}
+				if singleLeftAtk {
+					atkUniverse, defUniverse = leftTeam, rightTeam
+				} else if singleLeftDef {
+					defUniverse, atkUniverse = leftTeam, rightTeam
+				}
+			}
+		} else if leftAtkVotes > leftDefVotes {
+			analysis.SideHUDAgents = portraitMatcher.Resolve(cfg.attack, cfg.defense)
+		} else {
+			analysis.SideHUDAgents = portraitMatcher.Resolve(cfg.defense, cfg.attack)
+		}
+	}
 	backfillAgentLabels(analysis.Frames)
 	var rosterStats RosterStats
 	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
 	analysis.Profiles = AgentProfiles(tracker.profiles)
-	rebalanceWarnings, _ := rebalanceAgentLabels(analysis.Frames, tracker.profiles)
+	rebalanceWarnings, _ := rebalanceAgentLabelsWithUniverse(analysis.Frames, tracker.profiles, atkUniverse, defUniverse)
 	if utilCol != nil {
 		analysis.SpikeSamples, analysis.Smokes = utilCol.Finalize(analysis.Frames)
 	}

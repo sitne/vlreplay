@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sitne/vlreplay/internal/config"
+	"golang.org/x/net/html"
 )
 
 const (
@@ -92,16 +93,17 @@ func TestInspectVLRParsesRealMatchPage(t *testing.T) {
 	}
 
 	wantMaps := []struct {
-		index     int
-		name      string
-		slug      string
-		scoreA    int
-		scoreB    int
-		supported bool
+		index         int
+		name          string
+		slug          string
+		scoreA        int
+		scoreB        int
+		supported     bool
+		firstHalfSide string
 	}{
-		{1, "Split", "split", 11, 13, true},
-		{2, "Sunset", "sunset", 13, 11, true},
-		{3, "Summit", "summit", 13, 10, true},
+		{1, "Split", "split", 11, 13, true, "defender"},
+		{2, "Sunset", "sunset", 13, 11, true, "defender"},
+		{3, "Summit", "summit", 13, 10, true, "defender"},
 	}
 	if len(res.Maps) != len(wantMaps) {
 		t.Fatalf("maps = %d, want %d: %+v", len(res.Maps), len(wantMaps), res.Maps)
@@ -117,6 +119,9 @@ func TestInspectVLRParsesRealMatchPage(t *testing.T) {
 		}
 		if got.Supported != want.supported {
 			t.Errorf("map %q supported = %v, want %v", got.MapName, got.Supported, want.supported)
+		}
+		if got.TeamAFirstHalfSide != want.firstHalfSide {
+			t.Errorf("map %q TeamAFirstHalfSide = %q, want %q", got.MapName, got.TeamAFirstHalfSide, want.firstHalfSide)
 		}
 	}
 
@@ -606,14 +611,15 @@ func TestVLRInspectResultJSONContract(t *testing.T) {
 		"Maps":      "maps",
 	})
 	assertJSONFields(t, reflect.TypeOf(VLRMapInfo{}), map[string]string{
-		"MapIndex":  "map_index",
-		"MapSlug":   "map_slug",
-		"MapName":   "map_name",
-		"ScoreA":    "score_a",
-		"ScoreB":    "score_b",
-		"VodURLs":   "vod_urls",
-		"Supported": "supported",
-		"Players":   "players",
+		"MapIndex":           "map_index",
+		"MapSlug":            "map_slug",
+		"MapName":            "map_name",
+		"ScoreA":             "score_a",
+		"ScoreB":             "score_b",
+		"VodURLs":            "vod_urls",
+		"Supported":          "supported",
+		"Players":            "players",
+		"TeamAFirstHalfSide": "teamAFirstHalfSide,omitempty",
 	})
 	assertJSONFields(t, reflect.TypeOf(VLRPlayerInfo{}), map[string]string{
 		"Name":  "name",
@@ -671,6 +677,156 @@ func TestVLRInspectResultJSONContract(t *testing.T) {
 		t.Fatalf("players = %T %v, want one object", mapObject["players"], mapObject["players"])
 	}
 	assertJSONKeys(t, "VLRPlayerInfo", players[0].(map[string]any), []string{"name", "team", "agent"})
+
+	withSide, err := json.Marshal(VLRMapInfo{TeamAFirstHalfSide: "attacker"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !bytes.Contains(withSide, []byte(`"teamAFirstHalfSide":"attacker"`)) {
+		t.Errorf("map with a first-half side = %s, want the field serialized", withSide)
+	}
+	withoutSide, err := json.Marshal(VLRMapInfo{})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if bytes.Contains(withoutSide, []byte("teamAFirstHalfSide")) {
+		t.Errorf("map without a first-half side = %s, want the field omitted", withoutSide)
+	}
+}
+
+// TestParseVLRMapBlockFirstHalfSide pins the mod-t/mod-ct detection in a team
+// block: the first class printed is the side that team started on, and a
+// swapped team order must still label match-header team A.
+func TestParseVLRMapBlockFirstHalfSide(t *testing.T) {
+	block := func(header string) *html.Node {
+		t.Helper()
+		doc, err := html.Parse(strings.NewReader(`<html><body><div class="vm-stats-game" data-game-id="1"><div class="vm-stats-game-header">` + header + `</div></div></body></html>`))
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		found := findElement(doc, "div", "vm-stats-game")
+		if found == nil {
+			t.Fatal("vm-stats-game block not found")
+		}
+		return found
+	}
+	const teams = `<div class="map"><div class="map-name">Ascent</div></div>`
+
+	cases := []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{
+			name: "team A starts attacking",
+			header: teams + `
+				<div class="team"><div class="score">13</div><div class="team-name">Alpha</div>
+					<span class="mod-t">9</span> / <span class="mod-ct">4</span></div>
+				<div class="team mod-right"><div class="team-name">Beta</div><div class="score">7</div>
+					<span class="mod-ct">3</span> / <span class="mod-t">4</span></div>`,
+			want: "attacker",
+		},
+		{
+			name: "team A starts defending",
+			header: teams + `
+				<div class="team"><div class="score">7</div><div class="team-name">Alpha</div>
+					<span class="mod-ct">2</span> / <span class="mod-t">5</span></div>
+				<div class="team mod-right"><div class="team-name">Beta</div><div class="score">13</div>
+					<span class="mod-t">10</span> / <span class="mod-ct">3</span></div>`,
+			want: "defender",
+		},
+		{
+			name: "swapped team order follows match-header team A",
+			header: teams + `
+				<div class="team"><div class="score">13</div><div class="team-name">Beta</div>
+					<span class="mod-ct">7</span> / <span class="mod-t">6</span></div>
+				<div class="team mod-right"><div class="team-name">Alpha</div><div class="score">11</div>
+					<span class="mod-t">10</span> / <span class="mod-ct">1</span></div>`,
+			want: "attacker",
+		},
+		{
+			name: "missing side markers",
+			header: teams + `
+				<div class="team"><div class="score">13</div><div class="team-name">Alpha</div></div>
+				<div class="team mod-right"><div class="team-name">Beta</div><div class="score">7</div></div>`,
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseVLRMapBlock(block(tc.header), 1, "", "Alpha", "Beta")
+			if got.TeamAFirstHalfSide != tc.want {
+				t.Errorf("TeamAFirstHalfSide = %q, want %q", got.TeamAFirstHalfSide, tc.want)
+			}
+			if tc.name == "swapped team order follows match-header team A" {
+				if got.ScoreA != 11 || got.ScoreB != 13 {
+					t.Errorf("swapped scores = %d-%d, want 11-13", got.ScoreA, got.ScoreB)
+				}
+			}
+		})
+	}
+}
+
+// TestVLRRosterForMapSplitsTheTeams checks the Team A / Team B hand-off: each
+// side keeps its own players with normalised agent slugs.
+func TestVLRRosterForMapSplitsTheTeams(t *testing.T) {
+	res := &VLRInspectResult{Maps: []VLRMapInfo{
+		{MapIndex: 1, MapSlug: "lotus", MapName: "Lotus", Players: []VLRPlayerInfo{
+			{Name: "a1", Team: "A", Agent: "jett"},
+		}},
+		{MapIndex: 2, MapSlug: "ascent", MapName: "Ascent", TeamAFirstHalfSide: "attacker", Players: []VLRPlayerInfo{
+			{Name: "a1", Team: "A", Agent: "jett"},
+			{Name: "a2", Team: "A", Agent: " Omen "},
+			{Name: "a3", Team: "A", Agent: "KAY/O"},
+			{Name: "b1", Team: "B", Agent: "sova"},
+			{Name: "b2", Team: "B", Agent: "killjoy"},
+			{Name: "c1", Agent: "sage"},
+		}},
+	}}
+
+	roster, ok := VLRRosterForMap(res, "ASCENT")
+	if !ok {
+		t.Fatal("VLRRosterForMap did not resolve the map")
+	}
+	if roster.TeamAFirstHalfSide != "attacker" {
+		t.Errorf("TeamAFirstHalfSide = %q, want attacker", roster.TeamAFirstHalfSide)
+	}
+	wantA := []VLRPlayerInfo{
+		{Name: "a1", Team: "A", Agent: "jett"},
+		{Name: "a2", Team: "A", Agent: "omen"},
+		{Name: "a3", Team: "A", Agent: "kayo"},
+	}
+	wantB := []VLRPlayerInfo{
+		{Name: "b1", Team: "B", Agent: "sova"},
+		{Name: "b2", Team: "B", Agent: "killjoy"},
+	}
+	if !reflect.DeepEqual(roster.TeamA, wantA) {
+		t.Errorf("TeamA = %+v, want %+v", roster.TeamA, wantA)
+	}
+	if !reflect.DeepEqual(roster.TeamB, wantB) {
+		t.Errorf("TeamB = %+v, want %+v", roster.TeamB, wantB)
+	}
+
+	if _, ok := VLRRosterForMap(res, "bind"); ok {
+		t.Error("a map that is not in the match must not report ok")
+	}
+	if _, ok := VLRRosterForMap(res, "  "); ok {
+		t.Error("an empty map must not report ok")
+	}
+	if _, ok := VLRRosterForMap(nil, "ascent"); ok {
+		t.Error("a nil match must not report ok")
+	}
+	if _, ok := VLRRosterForMap(&VLRInspectResult{Maps: []VLRMapInfo{{MapSlug: "bind", MapName: "Bind"}}}, "bind"); ok {
+		t.Error("a map without a roster must not report ok")
+	}
+}
+
+func agentSlugs(players []VLRPlayerInfo) []string {
+	slugs := make([]string, 0, len(players))
+	for _, player := range players {
+		slugs = append(slugs, player.Agent)
+	}
+	return slugs
 }
 
 func assertJSONFields(t *testing.T, typ reflect.Type, want map[string]string) {

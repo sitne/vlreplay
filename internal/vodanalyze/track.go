@@ -3,35 +3,40 @@ package vodanalyze
 import (
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const (
-	// gateReferenceFPS is the sampling rate the association gate is calibrated
-	// at. A marker's plausible displacement between two samples is proportional
-	// to the time between them, so the pixel gate has to scale with 1/fps. At
-	// the production VOD rate of 1 fps the unscaled DefaultMaxDistanceFraction
-	// gate is about 21 px on a 413 px minimap, while a walking player covers
-	// roughly 40 px in one second: the gate rejected the same marker on every
-	// step and split one player into a chain of IDs. Scaling the gate by
-	// gateReferenceFPS/fps widens it to about 41 px at 1 fps.
+	// gateReferenceFPS is the rate the pixel gate is calibrated at. A marker's
+	// displacement grows with the interval, so the gate scales by
+	// gateReferenceFPS/fps: at 1 fps a player step is about 40 px on a 413 px
+	// minimap, well past the 21 px reference gate.
 	gateReferenceFPS = 2.0
-	// reacquireGateFactor widens the same-agent reacquire radius beyond the
-	// association gate. A candidate that misses the gate by a small margin is
-	// much more likely to be the same player between two sparse samples than a
-	// new player, and within one role an agent is unique per team, so the wider
-	// radius cannot merge two different players. The factor is deliberately
-	// small: 2x the gate still refuses a marker that jumped across the minimap.
+	// reacquireGateFactor widens same-agent reacquire beyond the gate; 2x the
+	// gate still refuses a marker that jumped across the minimap.
 	reacquireGateFactor = 2.0
 	// agentMismatchPenaltyFraction and roleMismatchPenaltyFraction price a
-	// label disagreement into the association cost, as a fraction of the gate.
-	// The distance gate stays the only hard condition: a marker one template
-	// misread or a ring read as the other team still continues its track, while
-	// a same-label candidate at a comparable distance wins the assignment.
+	// label disagreement, as a fraction of the gate: distance stays the only
+	// hard condition.
 	agentMismatchPenaltyFraction = 0.5
 	roleMismatchPenaltyFraction  = 0.5
+	// Appearance and heading adjustments, as fractions of the gate.
+	appearanceBonusFraction    = 0.20
+	appearanceMismatchFraction = 0.25
+	headingPenaltyFraction     = 0.15
+	// velocityAlpha smooths the speed estimate; a gap past velocityResetSec or
+	// a jump past velocityResetGate clears it.
+	velocityAlpha     = 0.45
+	velocityResetSec  = 2.5
+	velocityResetGate = 2.0
+	// mobilityReacquireFactor is the wider radius of an agent that can cross
+	// ground between samples with a movement ability.
+	mobilityReacquireFactor = 4.0
+	// expiredRecycleFactor bounds how far an exhausted ID budget reaches for a
+	// retired ID.
+	expiredRecycleFactor = 4.0
 )
 
 // track is one live association target. Positions stay in frame pixels; the
@@ -43,11 +48,14 @@ type track struct {
 	role     string
 	px       float64
 	py       float64
+	vx       float64
+	vy       float64
 	viewDX   float64
 	viewDY   float64
 	viewConf float64
 	score    float64
 	last     int
+	lastTMs  int64
 	// agentVotes and roleVotes are the label evidence seen on this track. The
 	// most-seen label wins, so one misread frame cannot rename a player, while
 	// a genuinely different label (an agent flipped by both teams' picks, or a
@@ -69,15 +77,6 @@ type retiredTrack struct {
 	px    float64
 	py    float64
 	at    int
-}
-
-// match is one candidate-to-track assignment inside the gate. Cost is the
-// distance plus the label-mismatch penalties; it ranks the globally shortest
-// assignments.
-type match struct {
-	track     int
-	candidate int
-	cost      float64
 }
 
 // tracker associates minimap candidates across frames.
@@ -125,18 +124,62 @@ func (t *tracker) gate(transform minimap.Transform) float64 {
 
 // move assigns the candidate position to the track at index ti and records the
 // candidate's labels in the track's identity vote.
-func (t *tracker) move(ti int, c minimap.Candidate, frame int) {
+func (t *tracker) move(ti int, c minimap.Candidate, frame int, tMs int64, gate float64) {
 	tr := t.tracks[ti]
+	tr.observeMotion(c, frame, tMs, gate, t.fps)
 	tr.px, tr.py = c.PX, c.PY
 	tr.viewDX, tr.viewDY, tr.viewConf = c.ViewDX, c.ViewDY, c.ViewConf
 	tr.score = c.AgentScore
 	tr.last = frame
+	if tMs > 0 {
+		tr.lastTMs = tMs
+	}
 	tr.vote(c)
 }
 
+// observeMotion updates the speed estimate from the step to c. A gap or jump
+// too large to be walking clears it, so a teleport cannot skew prediction.
+func (tr *track) observeMotion(c minimap.Candidate, frame int, tMs int64, gate, fps float64) {
+	dt := 0.0
+	switch {
+	case tMs > 0 && tr.lastTMs > 0:
+		dt = float64(tMs-tr.lastTMs) / 1000
+	case frame > tr.last:
+		dt = float64(frame-tr.last) / fps
+	}
+	dx, dy := c.PX-tr.px, c.PY-tr.py
+	if dt > velocityResetSec || math.Hypot(dx, dy) > velocityResetGate*gate {
+		tr.vx, tr.vy = 0, 0
+		return
+	}
+	if dt <= 0 {
+		return
+	}
+	vx, vy := dx/dt, dy/dt
+	if tr.vx == 0 && tr.vy == 0 {
+		tr.vx, tr.vy = vx, vy
+		return
+	}
+	tr.vx += velocityAlpha * (vx - tr.vx)
+	tr.vy += velocityAlpha * (vy - tr.vy)
+}
+
+// predict extrapolates the track to frame or tMs, at most one second ahead.
+func (tr *track) predict(frame int, fps float64, tMs int64) (float64, float64) {
+	dt := 0.0
+	switch {
+	case tMs > 0 && tr.lastTMs > 0:
+		dt = float64(tMs-tr.lastTMs) / 1000
+	case frame > tr.last:
+		dt = float64(frame-tr.last) / fps
+	}
+	dt = math.Max(0, math.Min(dt, 1))
+	return tr.px + tr.vx*dt, tr.py + tr.vy*dt
+}
+
 // newTrack starts a track at the candidate's position and labels.
-func newTrack(id string, num int, c minimap.Candidate, frame int, profiles agentProfiles) *track {
-	tr := &track{id: id, num: num, px: c.PX, py: c.PY, viewDX: c.ViewDX, viewDY: c.ViewDY, viewConf: c.ViewConf, score: c.AgentScore, last: frame, profiles: profiles}
+func newTrack(id string, num int, c minimap.Candidate, frame int, tMs int64, profiles agentProfiles) *track {
+	tr := &track{id: id, num: num, px: c.PX, py: c.PY, viewDX: c.ViewDX, viewDY: c.ViewDY, viewConf: c.ViewConf, score: c.AgentScore, last: frame, lastTMs: tMs, profiles: profiles}
 	tr.vote(c)
 	return tr
 }
@@ -183,111 +226,105 @@ func majorityLabel(votes map[string]int, current string) string {
 	return best
 }
 
-// update consumes one frame's candidates and returns the tracks observed in
+// update consumes one frame's candidates at an unknown time.
+func (t *tracker) update(frame int, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
+	return t.updateAt(frame, 0, candidates, transform)
+}
+
+// updateAt consumes one frame's candidates and returns the tracks observed in
 // that frame. A track is emitted only on frames where it was detected; it stays
 // alive for maxAge missed frames so a short occlusion keeps the same ID.
 //
-// Association is proximity-first: the only hard condition is the distance gate.
-// A label mismatch adds a penalty to the assignment cost, so a candidate of the
-// other team or a misread agent continues the nearby track instead of starting
-// a new ID. The track then updates its labels by majority, which is what keeps
-// a one-frame misread from renaming the player.
-func (t *tracker) update(frame int, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
+// Association is a global minimum-cost assignment: the distance gate is the
+// only hard condition, and label, appearance, heading and predicted-position
+// evidence only rank the in-gate pairs.
+func (t *tracker) updateAt(frame int, tMs int64, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
 	transform = transform.Normalized()
 	gate := t.gate(transform)
-	agentPenalty := gate * agentMismatchPenaltyFraction
-	rolePenalty := gate * roleMismatchPenaltyFraction
+	forbidden := gate * 100
+	padCost := gate * 2.5
 
-	// Collect every in-gate pair first, then take the globally cheapest
-	// matches. Greedy per-candidate matching would let a nearby candidate steal
-	// a track from a slightly farther but better-labelled one.
-	var matches []match
+	active := make([]int, 0, len(t.tracks))
 	for ti, tr := range t.tracks {
-		if frame-tr.last > t.maxAge {
-			continue
-		}
-		for ci, c := range candidates {
-			distance := math.Hypot(c.PX-tr.px, c.PY-tr.py)
-			if distance > gate {
-				continue
-			}
-			cost := distance
-			if c.Agent != "" && tr.agent != "" && c.Agent != tr.agent {
-				cost += agentPenalty
-			}
-			if c.Role != "" && tr.role != "" && c.Role != tr.role {
-				cost += rolePenalty
-			}
-			matches = append(matches, match{track: ti, candidate: ci, cost: cost})
+		if frame-tr.last <= t.maxAge {
+			active = append(active, ti)
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].cost != matches[j].cost {
-			return matches[i].cost < matches[j].cost
-		}
-		if matches[i].track != matches[j].track {
-			return matches[i].track < matches[j].track
-		}
-		return matches[i].candidate < matches[j].candidate
-	})
-
-	usedTrack := make([]bool, len(t.tracks))
-	usedCandidate := make([]bool, len(candidates))
 	emitted := make(map[int]bool, len(t.tracks))
-	for _, m := range matches {
-		if usedTrack[m.track] || usedCandidate[m.candidate] {
-			continue
+	usedCandidate := make([]bool, len(candidates))
+	if len(active) > 0 && len(candidates) > 0 {
+		// A square matrix lets the solver leave a track or candidate unmatched
+		// through a padCost dummy; a forbidden pair is never chosen over one.
+		n := len(active)
+		if len(candidates) > n {
+			n = len(candidates)
 		}
-		usedTrack[m.track] = true
-		usedCandidate[m.candidate] = true
-		t.move(m.track, candidates[m.candidate], frame)
-		emitted[m.track] = true
+		cost := make([][]float64, n)
+		for i := range cost {
+			cost[i] = make([]float64, n)
+			for j := range cost[i] {
+				cost[i][j] = padCost
+			}
+		}
+		for i, ti := range active {
+			for j, c := range candidates {
+				pair, ok := t.pairCost(t.tracks[ti], c, gate, frame, tMs)
+				if !ok {
+					pair = forbidden
+				}
+				cost[i][j] = pair
+			}
+		}
+		for row, col := range solveHungarian(cost) {
+			if row >= len(active) || col >= len(candidates) || cost[row][col] >= padCost {
+				continue
+			}
+			usedCandidate[col] = true
+			t.move(active[row], candidates[col], frame, tMs, gate)
+			emitted[active[row]] = true
+		}
 	}
 
 	// Every unmatched candidate is placed by, in order of preference: a live
-	// same-role same-agent track within the wider reacquire radius, a retired
-	// ID of the same role, a new ID, an expired ID recycled once the budget is
-	// spent, or a nearby existing same-role track. Candidate order keeps the
-	// result deterministic.
-	//
-	// The reacquire step stops one marker from becoming two IDs: a candidate
-	// just outside the gate is still the same player when the agent matches,
-	// and a new ID there would split the player while the old one stays alive.
+	// same-role same-agent track within the reacquire radius, a retired ID of
+	// the same role, a new ID, an expired ID recycled once the budget is spent,
+	// or a nearby existing same-role track. Candidate order keeps it
+	// deterministic.
 	reacquireRadius := gate * reacquireGateFactor
 	for ci, c := range candidates {
 		if usedCandidate[ci] {
 			continue
 		}
 		usedCandidate[ci] = true
-		if ti, ok := t.reacquire(frame, c, emitted, reacquireRadius); ok {
-			t.move(ti, c, frame)
+		if ti, ok := t.reacquire(frame, c, emitted, gate); ok {
+			t.move(ti, c, frame, tMs, gate)
 			emitted[ti] = true
 			continue
 		}
 		if ri, ok := t.takeRetired(frame, c, gate); ok {
 			r := t.retired[ri]
 			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
-			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, t.profiles))
+			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, tMs, t.profiles))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
 		if t.nextID < t.maxIDs {
 			t.nextID++
-			t.tracks = append(t.tracks, newTrack(fmt.Sprintf("a%d", t.nextID), t.nextID, c, frame, t.profiles))
+			t.tracks = append(t.tracks, newTrack(fmt.Sprintf("a%d", t.nextID), t.nextID, c, frame, tMs, t.profiles))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
-		// The budget is spent: recycle the longest-retired ID of the role
-		// before stapling the marker onto a live track or losing it.
-		if ri, ok := t.takeExpired(frame, c); ok {
+		// The budget is spent: recycle a retired ID of the role before
+		// stapling the marker onto a live track or losing it.
+		if ri, ok := t.takeExpired(frame, c, gate); ok {
 			r := t.retired[ri]
 			t.retired = append(t.retired[:ri], t.retired[ri+1:]...)
-			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, t.profiles))
+			t.tracks = append(t.tracks, newTrack(r.id, r.num, c, frame, tMs, t.profiles))
 			emitted[len(t.tracks)-1] = true
 			continue
 		}
 		if ti, ok := t.assignToExisting(frame, c, emitted, reacquireRadius); ok {
-			t.move(ti, c, frame)
+			t.move(ti, c, frame, tMs, gate)
 			emitted[ti] = true
 			continue
 		}
@@ -337,11 +374,141 @@ func (t *tracker) update(frame int, candidates []minimap.Candidate, transform mi
 	return out
 }
 
+// pairCost prices one candidate against one track; ok is false outside the
+// gate. Prediction is used only when it beats the raw distance.
+func (t *tracker) pairCost(tr *track, c minimap.Candidate, gate float64, frame int, tMs int64) (float64, bool) {
+	predX, predY := tr.predict(frame, t.fps, tMs)
+	dist := math.Min(math.Hypot(c.PX-tr.px, c.PY-tr.py), math.Hypot(c.PX-predX, c.PY-predY))
+	if dist > gate {
+		return 0, false
+	}
+	cost := dist
+	if c.Agent != "" && tr.agent != "" && c.Agent != tr.agent {
+		cost += gate * agentMismatchPenaltyFraction
+	}
+	if c.Role != "" && tr.role != "" && c.Role != tr.role {
+		cost += gate * roleMismatchPenaltyFraction
+	}
+	cost += appearanceCost(tr, c, gate)
+	if c.ViewConf >= 0.15 && tr.viewConf >= 0.15 {
+		if cos, ok := viewCos(tr.viewDX, tr.viewDY, c.ViewDX, c.ViewDY); ok {
+			cost += gate * headingPenaltyFraction * (1 - cos) / 2
+		}
+	}
+	return cost, true
+}
+
+// appearanceCost rewards a marker whose template scores put the track's agent
+// on top and punishes one where another agent clearly outscores it.
+func appearanceCost(tr *track, c minimap.Candidate, gate float64) float64 {
+	if tr.agent == "" || len(c.AgentScores) == 0 {
+		return 0
+	}
+	score := c.AgentScores[tr.agent]
+	top, better := true, false
+	for agent, other := range c.AgentScores {
+		if agent == tr.agent {
+			continue
+		}
+		if other > score {
+			top = false
+		}
+		if other >= 0.45 {
+			better = true
+		}
+	}
+	switch {
+	case top && score >= 0.40:
+		return -gate * appearanceBonusFraction
+	case score < 0.25 && better:
+		return gate * appearanceMismatchFraction
+	}
+	return 0
+}
+
+// viewCos returns the cosine between two view directions.
+func viewCos(ax, ay, bx, by float64) (float64, bool) {
+	an, bn := math.Hypot(ax, ay), math.Hypot(bx, by)
+	if an == 0 || bn == 0 {
+		return 0, false
+	}
+	return math.Max(-1, math.Min(1, (ax*bx+ay*by)/(an*bn))), true
+}
+
+// solveHungarian returns the minimum-cost column for each row of a square cost
+// matrix, using the Kuhn-Munkres shortest augmenting path form.
+func solveHungarian(cost [][]float64) []int {
+	n := len(cost)
+	assignment := make([]int, n)
+	if n == 0 {
+		return assignment
+	}
+	const inf = math.MaxFloat64 / 4
+	u := make([]float64, n+1)
+	v := make([]float64, n+1)
+	p := make([]int, n+1)
+	way := make([]int, n+1)
+	for i := 1; i <= n; i++ {
+		p[0] = i
+		j0 := 0
+		minv := make([]float64, n+1)
+		used := make([]bool, n+1)
+		for j := range minv {
+			minv[j] = inf
+		}
+		for {
+			used[j0] = true
+			i0 := p[j0]
+			delta := inf
+			j1 := 0
+			for j := 1; j <= n; j++ {
+				if used[j] {
+					continue
+				}
+				cur := cost[i0-1][j-1] - u[i0] - v[j]
+				if cur < minv[j] {
+					minv[j] = cur
+					way[j] = j0
+				}
+				if minv[j] < delta {
+					delta = minv[j]
+					j1 = j
+				}
+			}
+			for j := 0; j <= n; j++ {
+				if used[j] {
+					u[p[j]] += delta
+					v[j] -= delta
+				} else {
+					minv[j] -= delta
+				}
+			}
+			j0 = j1
+			if p[j0] == 0 {
+				break
+			}
+		}
+		for {
+			j1 := way[j0]
+			p[j0] = p[j1]
+			j0 = j1
+			if j0 == 0 {
+				break
+			}
+		}
+	}
+	for j := 1; j <= n; j++ {
+		if p[j] != 0 {
+			assignment[p[j]-1] = j - 1
+		}
+	}
+	return assignment
+}
+
 // takeRetired returns the index of the retired ID that should be reused for c.
 // A recent retirement is eligible with any agent, because the marker was just
 // lost and the role is all the association can trust; an older one only with the
-// same agent, because within a role an agent names exactly one player. Same-agent
-// IDs win, then the most recently retired, so a returning marker keeps its ID.
+// same agent. Same-agent IDs win, then the most recently retired.
 func (t *tracker) takeRetired(frame int, c minimap.Candidate, gate float64) (int, bool) {
 	best := -1
 	for i, r := range t.retired {
@@ -377,13 +544,17 @@ func (t *tracker) takeRetired(frame int, c minimap.Candidate, gate float64) (int
 	return best, best >= 0
 }
 
-// takeExpired returns the longest-retired ID of c's role, so a spent budget
-// recycles an identity instead of dropping the detection. Only IDs retired past
-// maxAge are candidates; a recent one is still the association pool.
-func (t *tracker) takeExpired(frame int, c minimap.Candidate) (int, bool) {
+// takeExpired returns the longest-retired ID of c's role that is near c or has
+// the same agent, so a spent budget cannot recycle a distant player's identity.
+// Only IDs retired past maxAge are candidates.
+func (t *tracker) takeExpired(frame int, c minimap.Candidate, gate float64) (int, bool) {
 	best := -1
 	for i, r := range t.retired {
 		if r.role != c.Role || frame-r.at <= t.maxAge {
+			continue
+		}
+		same := c.Agent != "" && r.agent == c.Agent
+		if !same && math.Hypot(c.PX-r.px, c.PY-r.py) > gate*expiredRecycleFactor {
 			continue
 		}
 		if best < 0 {
@@ -400,20 +571,30 @@ func (t *tracker) takeExpired(frame int, c minimap.Candidate) (int, bool) {
 
 // reacquire returns the live track of the same role that most plausibly owns
 // the candidate within radius, or -1. Only tracks that have not emitted a
-// position this frame are eligible, because one marker cannot belong to two
-// IDs. A known agent must match; an empty one is unknown, not a disagreement,
-// so a frame the margin check refused can still continue its player's track.
-func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool, radius float64) (int, bool) {
+// position this frame are eligible. A mobility or teleport agent may reacquire
+// up to mobilityReacquireFactor times the gate when the agent matches by label
+// or by template score; every other track stays at reacquireGateFactor.
+func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool, gate float64) (int, bool) {
+	spec := replay.DefaultMobilitySpec()
 	best := -1
 	bestDist := math.Inf(1)
 	for ti, tr := range t.tracks {
-		if frame-tr.last > t.maxAge {
+		if frame-tr.last > t.maxAge || emitted[ti] || tr.role != c.Role {
 			continue
 		}
-		if emitted[ti] || tr.role != c.Role {
-			continue
+		same := c.Agent != "" && tr.agent != "" && c.Agent == tr.agent
+		score := 0.0
+		if tr.agent != "" {
+			score = c.AgentScores[tr.agent]
 		}
-		if c.Agent != "" && tr.agent != "" && tr.agent != c.Agent {
+		radius := gate * reacquireGateFactor
+		if replay.AgentHasMobility(spec, tr.agent) {
+			if same || score >= 0.40 {
+				radius = gate * mobilityReacquireFactor
+			} else if c.Agent != "" && tr.agent != "" {
+				continue
+			}
+		} else if c.Agent != "" && tr.agent != "" && tr.agent != c.Agent {
 			continue
 		}
 		dist := math.Hypot(c.PX-tr.px, c.PY-tr.py)
@@ -426,8 +607,8 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 
 // assignToExisting picks the live track of c's role that most plausibly owns the
 // candidate: a same-agent track first, then the nearest one, and only within
-// radius. That radius is what keeps the last-resort assignment from stapling a
-// marker onto whichever track of its role happens to be left.
+// radius. That radius keeps the last-resort assignment from stapling a marker
+// onto whichever track of its role happens to be left.
 func (t *tracker) assignToExisting(frame int, c minimap.Candidate, emitted map[int]bool, radius float64) (int, bool) {
 	best := -1
 	bestDist := math.Inf(1)

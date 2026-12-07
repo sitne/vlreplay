@@ -1,0 +1,518 @@
+package vodreplay
+
+import (
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/sitne/vlreplay/internal/assets"
+	"github.com/sitne/vlreplay/internal/replay"
+)
+
+type resolvedTrackPoint struct {
+	trackPoint
+	worldX    float64
+	worldY    float64
+	snapBreak bool
+	ruleTag   string
+}
+
+func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg buildConfig) [][]resolvedTrackPoint {
+	numPlayers := len(tracks)
+	winStart := round.ResetMs - cfg.maxGap
+	winEnd := round.EndMs + cfg.maxGap
+
+	windowed := make([][]trackPoint, numPlayers)
+	for slot := 0; slot < numPlayers; slot++ {
+		tr := tracks[slot]
+		lo := sort.Search(len(tr), func(k int) bool { return tr[k].tMs >= winStart })
+		hi := sort.Search(len(tr), func(k int) bool { return tr[k].tMs > winEnd })
+		if lo < hi {
+			cp := make([]trackPoint, hi-lo)
+			copy(cp, tr[lo:hi])
+			windowed[slot] = cp
+		}
+	}
+
+	spec := replay.DefaultMobilitySpec()
+	mapSlug := mapSlugFromAsset(cfg.mapAsset)
+	teamSpeedBuff := teamSpeedBuffByStartTeam(cfg.players)
+
+	repairTeamTrackSwaps(windowed, cfg.players, cfg.mapAsset, mapSlug, spec, teamSpeedBuff)
+
+	resolved := make([][]resolvedTrackPoint, numPlayers)
+	for slot := 0; slot < numPlayers; slot++ {
+		agentName := playerAgentKey(cfg.players, slot)
+		allowBuff := false
+		if slot < len(cfg.players) {
+			allowBuff = teamSpeedBuff[cfg.players[slot].StartTeam]
+		}
+		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff)
+		resolved[slot] = smoothResolvedTrack(pts)
+	}
+	return resolved
+}
+
+func mapSlugFromAsset(m *assets.MapAsset) string {
+	if m == nil {
+		return ""
+	}
+	if strings.TrimSpace(m.DisplayName) != "" {
+		return strings.ToLower(strings.TrimSpace(m.DisplayName))
+	}
+	return strings.ToLower(strings.TrimSpace(m.MapURL))
+}
+
+func playerAgentKey(players []replay.Player, slot int) string {
+	if slot < 0 || slot >= len(players) {
+		return ""
+	}
+	if s := strings.TrimSpace(players[slot].AgentName); s != "" {
+		return s
+	}
+	return strings.TrimSpace(players[slot].DeveloperName)
+}
+
+func teamSpeedBuffByStartTeam(players []replay.Player) map[string]bool {
+	byTeam := make(map[string][]string, 2)
+	for i := range players {
+		team := players[i].StartTeam
+		byTeam[team] = append(byTeam[team], playerAgentKey(players, i))
+	}
+	out := make(map[string]bool, len(byTeam))
+	for team, agents := range byTeam {
+		out[team] = replay.TeamHasSpeedBuffAgent(agents)
+	}
+	return out
+}
+
+func repairTeamTrackSwaps(
+	windowed [][]trackPoint,
+	players []replay.Player,
+	mapAsset *assets.MapAsset,
+	mapSlug string,
+	spec replay.MobilitySpec,
+	teamSpeedBuff map[string]bool,
+) {
+	if mapAsset == nil || len(windowed) < 2 {
+		return
+	}
+	const (
+		crossTimeMs = 700
+		crossDistCm = 700.0
+		swapMargin  = 320.0
+	)
+	for a := 0; a < len(windowed); a++ {
+		if len(windowed[a]) < 3 {
+			continue
+		}
+		for b := a + 1; b < len(windowed); b++ {
+			if len(windowed[b]) < 3 {
+				continue
+			}
+			if a < len(players) && b < len(players) && players[a].StartTeam != "" && players[b].StartTeam != "" &&
+				players[a].StartTeam != players[b].StartTeam {
+				continue
+			}
+			agentA := playerAgentKey(players, a)
+			agentB := playerAgentKey(players, b)
+			buff := false
+			if a < len(players) {
+				buff = teamSpeedBuff[players[a].StartTeam]
+			}
+			ia, ib := 1, 1
+			for ia < len(windowed[a])-1 && ib < len(windowed[b])-1 {
+				pa := windowed[a][ia]
+				pb := windowed[b][ib]
+				if pa.tMs < pb.tMs-crossTimeMs {
+					ia++
+					continue
+				}
+				if pb.tMs < pa.tMs-crossTimeMs {
+					ib++
+					continue
+				}
+				ax, ay, okA := normToWorld(pa.u, pa.v, mapAsset)
+				bx, by, okB := normToWorld(pb.u, pb.v, mapAsset)
+				if !okA || !okB || math.Hypot(ax-bx, ay-by) > crossDistCm {
+					if pa.tMs <= pb.tMs {
+						ia++
+					} else {
+						ib++
+					}
+					continue
+				}
+				prevA, nextA := windowed[a][ia-1], windowed[a][ia+1]
+				prevB, nextB := windowed[b][ib-1], windowed[b][ib+1]
+				if nextA.tMs-pa.tMs > 2000 || nextB.tMs-pb.tMs > 2000 {
+					ia++
+					ib++
+					continue
+				}
+				keepCost := transitionNLL(prevA, pa, nextA, agentA, mapSlug, mapAsset, spec, buff) +
+					transitionNLL(prevB, pb, nextB, agentB, mapSlug, mapAsset, spec, buff)
+				swapCost := transitionNLL(prevA, pa, nextB, agentA, mapSlug, mapAsset, spec, buff) +
+					transitionNLL(prevB, pb, nextA, agentB, mapSlug, mapAsset, spec, buff)
+				if swapCost+swapMargin < keepCost && swapCost < keepCost*0.65 {
+					tailA := append([]trackPoint(nil), windowed[a][ia+1:]...)
+					tailB := append([]trackPoint(nil), windowed[b][ib+1:]...)
+					windowed[a] = append(windowed[a][:ia+1], tailB...)
+					windowed[b] = append(windowed[b][:ib+1], tailA...)
+				}
+				ia++
+				ib++
+			}
+		}
+	}
+}
+
+func transitionNLL(
+	prev, cur, next trackPoint,
+	agentName, mapSlug string,
+	mapAsset *assets.MapAsset,
+	spec replay.MobilitySpec,
+	allowBuff bool,
+) float64 {
+	px, py, ok0 := normToWorld(prev.u, prev.v, mapAsset)
+	cx, cy, ok1 := normToWorld(cur.u, cur.v, mapAsset)
+	nx, ny, ok2 := normToWorld(next.u, next.v, mapAsset)
+	if !ok0 || !ok1 || !ok2 {
+		return 1e6
+	}
+	dtPrev := float64(cur.tMs-prev.tMs) / 1000.0
+	dtNext := next.tMs - cur.tMs
+	if dtNext <= 0 {
+		return 1e6
+	}
+	res := replay.CheckPhysicalMoveEnvelope(spec, replay.MoveCheckInput{
+		AgentName: agentName,
+		MapSlug:   mapSlug,
+		FromCm:    [2]float64{cx, cy},
+		ToCm:      [2]float64{nx, ny},
+		DtMs:      dtNext,
+	}, allowBuff)
+
+	cost := 0.0
+	if !res.Plausible {
+		cost += 10000.0 + (res.DistanceCm - res.MaxAllowCm)
+	} else if res.IsTeleport {
+		cost += 1500.0
+	}
+
+	predX, predY := cx, cy
+	if dtPrev >= 0.05 && dtPrev <= 1.5 {
+		vx := (cx - px) / dtPrev
+		vy := (cy - py) / dtPrev
+		speed := math.Hypot(vx, vy)
+		maxV := replay.AgentMaxNormalSpeedCmPerSec(spec, agentName, allowBuff)
+		if speed > maxV && speed > 0 {
+			scale := maxV / speed
+			vx *= scale
+			vy *= scale
+		}
+		dtNextSec := math.Min(1.2, float64(dtNext)/1000.0)
+		predX += vx * dtNextSec
+		predY += vy * dtNextSec
+	}
+	cost += math.Hypot(nx-predX, ny-predY)
+
+	if cur.viewConf >= 0.15 && next.viewConf >= 0.15 {
+		cLen := math.Hypot(cur.viewDX, cur.viewDY)
+		nLen := math.Hypot(next.viewDX, next.viewDY)
+		if cLen > 0 && nLen > 0 {
+			cosD := (cur.viewDX*next.viewDX + cur.viewDY*next.viewDY) / (cLen * nLen)
+			if cosD < -1 {
+				cosD = -1
+			} else if cosD > 1 {
+				cosD = 1
+			}
+			cost += 120.0 * (1.0 - cosD)
+		}
+	}
+	return cost
+}
+
+func lintSlotTrajectory(
+	points []trackPoint,
+	roundResetMs int64,
+	agentName, mapSlug string,
+	mapAsset *assets.MapAsset,
+	spec replay.MobilitySpec,
+	allowBuff bool,
+) []resolvedTrackPoint {
+	if len(points) == 0 || mapAsset == nil {
+		return nil
+	}
+	proj := make([]resolvedTrackPoint, 0, len(points))
+	for _, p := range points {
+		wx, wy, ok := normToWorld(p.u, p.v, mapAsset)
+		if !ok {
+			continue
+		}
+		proj = append(proj, resolvedTrackPoint{
+			trackPoint: p,
+			worldX:     wx,
+			worldY:     wy,
+			ruleTag:    "base",
+		})
+	}
+	if len(proj) == 0 {
+		return nil
+	}
+
+	out := make([]resolvedTrackPoint, 0, len(proj))
+	out = append(out, proj[0])
+	lastAbilityAt := make(map[string]int64, 4)
+	usedPerRound := make(map[string]int, 4)
+
+	for i := 1; i < len(proj); i++ {
+		prev := out[len(out)-1]
+		cur := proj[i]
+		dtMs := cur.tMs - prev.tMs
+		if dtMs <= 0 {
+			continue
+		}
+		if prev.tMs < roundResetMs && cur.tMs >= roundResetMs {
+			cur.snapBreak = true
+			cur.ruleTag = "respawn"
+			out = append(out, cur)
+			continue
+		}
+		res := replay.CheckPhysicalMoveEnvelope(spec, replay.MoveCheckInput{
+			AgentName: agentName,
+			MapSlug:   mapSlug,
+			FromCm:    [2]float64{prev.worldX, prev.worldY},
+			ToCm:      [2]float64{cur.worldX, cur.worldY},
+			DtMs:      dtMs,
+		}, allowBuff)
+
+		if res.Plausible && res.Reason == "base" {
+			cur.ruleTag = "base"
+			out = append(out, cur)
+			continue
+		}
+
+		if res.Plausible {
+			if res.MaxPerRound > 0 && usedPerRound[res.AbilityID] >= res.MaxPerRound {
+				continue
+			}
+			if res.CooldownMs > 0 {
+				if last, ok := lastAbilityAt[res.AbilityID]; ok && cur.tMs-last < res.CooldownMs {
+					continue
+				}
+			}
+			if res.IsTeleport || res.DistanceCm > 1000 {
+				if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff) {
+					continue
+				}
+				if res.IsTeleport && i+1 < len(proj) {
+					need := 2
+					if i+2 >= len(proj) {
+						need = 1
+					}
+					if !isSettledAtDestination(proj, i, need, spec, agentName, allowBuff) {
+						continue
+					}
+				}
+			}
+			cur.snapBreak = res.IsTeleport
+			cur.ruleTag = res.Reason
+			if res.AbilityID != "" {
+				lastAbilityAt[res.AbilityID] = cur.tMs
+				usedPerRound[res.AbilityID]++
+			}
+			out = append(out, cur)
+			continue
+		}
+
+		if dtMs < 1500 {
+			continue
+		}
+		if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff) {
+			continue
+		}
+		if !isSettledAtDestination(proj, i, 2, spec, agentName, allowBuff) {
+			continue
+		}
+		cur.snapBreak = true
+		cur.ruleTag = "gap"
+		out = append(out, cur)
+	}
+	return out
+}
+
+func isBounceBackSpike(
+	proj []resolvedTrackPoint,
+	idx int,
+	prev resolvedTrackPoint,
+	spec replay.MobilitySpec,
+	agentName string,
+	allowBuff bool,
+) bool {
+	cur := proj[idx]
+	maxSpeed := replay.AgentMaxNormalSpeedCmPerSec(spec, agentName, allowBuff)
+	for look := 1; look <= 3 && idx+look < len(proj); look++ {
+		nxt := proj[idx+look]
+		dtSincePrev := nxt.tMs - prev.tMs
+		if dtSincePrev > 1800 {
+			break
+		}
+		dtFromCur := nxt.tMs - cur.tMs
+		distToPrev := math.Hypot(nxt.worldX-prev.worldX, nxt.worldY-prev.worldY)
+		distFromCur := math.Hypot(nxt.worldX-cur.worldX, nxt.worldY-cur.worldY)
+		normalReachFromPrev := maxSpeed*math.Max(0.05, float64(dtSincePrev)/1000.0) + spec.TrackerMarginCm
+		if distToPrev <= normalReachFromPrev && distFromCur > 800 && dtFromCur <= 1500 {
+			return true
+		}
+	}
+	return false
+}
+
+func isSettledAtDestination(
+	proj []resolvedTrackPoint,
+	idx, need int,
+	spec replay.MobilitySpec,
+	agentName string,
+	allowBuff bool,
+) bool {
+	cur := proj[idx]
+	maxSpeed := replay.AgentMaxNormalSpeedCmPerSec(spec, agentName, allowBuff)
+	sustained := 0
+	for look := 1; look <= 4 && idx+look < len(proj); look++ {
+		nxt := proj[idx+look]
+		dtMs := nxt.tMs - cur.tMs
+		if dtMs <= 0 || dtMs > 3500 {
+			break
+		}
+		allow := maxSpeed*(float64(dtMs)/1000.0) + spec.TrackerMarginCm + 250
+		if math.Hypot(nxt.worldX-cur.worldX, nxt.worldY-cur.worldY) <= allow {
+			sustained++
+			if sustained >= need {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func smoothResolvedTrack(pts []resolvedTrackPoint) []resolvedTrackPoint {
+	if len(pts) < 3 {
+		return pts
+	}
+	out := make([]resolvedTrackPoint, len(pts))
+	copy(out, pts)
+	for i := 1; i < len(pts)-1; i++ {
+		a, b, c := pts[i-1], pts[i], pts[i+1]
+		if b.snapBreak || c.snapBreak {
+			continue
+		}
+		if b.tMs-a.tMs > 1100 || c.tMs-b.tMs > 1100 {
+			continue
+		}
+		if math.Hypot(b.worldX-a.worldX, b.worldY-a.worldY) < 850 &&
+			math.Hypot(c.worldX-b.worldX, c.worldY-b.worldY) < 850 {
+			out[i].u = 0.2*a.u + 0.6*b.u + 0.2*c.u
+			out[i].v = 0.2*a.v + 0.6*b.v + 0.2*c.v
+			out[i].worldX = 0.2*a.worldX + 0.6*b.worldX + 0.2*c.worldX
+			out[i].worldY = 0.2*a.worldY + 0.6*b.worldY + 0.2*c.worldY
+		}
+	}
+	return out
+}
+
+func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (float64, float64, bool) {
+	n := len(points)
+	if n == 0 {
+		return 0, 0, false
+	}
+	if maxGapMs < 0 {
+		maxGapMs = 0
+	}
+	i := sort.Search(n, func(k int) bool { return points[k].tMs > tMs })
+	switch {
+	case i == 0:
+		first := points[0]
+		if absI64(first.tMs-tMs) > maxGapMs {
+			return 0, 0, false
+		}
+		return first.worldX, first.worldY, true
+	case i == n:
+		last := points[n-1]
+		if absI64(last.tMs-tMs) > maxGapMs {
+			return 0, 0, false
+		}
+		return last.worldX, last.worldY, true
+	}
+
+	lo, hi := points[i-1], points[i]
+	gap := hi.tMs - lo.tMs
+	if hi.snapBreak {
+		if tMs == hi.tMs {
+			return hi.worldX, hi.worldY, true
+		}
+		if hi.ruleTag == "gap" || gap > maxGapMs {
+			edgeHold := int64(300)
+			if edgeHold > gap/4 {
+				edgeHold = gap / 4
+			}
+			if tMs-lo.tMs <= edgeHold {
+				return lo.worldX, lo.worldY, true
+			}
+			if hi.tMs-tMs <= edgeHold {
+				return hi.worldX, hi.worldY, true
+			}
+			return 0, 0, false
+		}
+		if tMs-lo.tMs <= maxGapMs {
+			return lo.worldX, lo.worldY, true
+		}
+		return 0, 0, false
+	}
+	if gap > maxGapMs {
+		edgeHold := maxGapMs / 4
+		if edgeHold > 600 {
+			edgeHold = 600
+		}
+		if edgeHold > gap/4 {
+			edgeHold = gap / 4
+		}
+		if tMs-lo.tMs <= edgeHold {
+			return lo.worldX, lo.worldY, true
+		}
+		if hi.tMs-tMs <= edgeHold {
+			return hi.worldX, hi.worldY, true
+		}
+		return 0, 0, false
+	}
+	alpha := 0.0
+	if gap > 0 {
+		alpha = float64(tMs-lo.tMs) / float64(gap)
+	}
+	return lo.worldX + (hi.worldX-lo.worldX)*alpha, lo.worldY + (hi.worldY-lo.worldY)*alpha, true
+}
+
+func sampleResolvedYawAt(points []resolvedTrackPoint, tMs, maxGapMs int64, m *assets.MapAsset) (float64, bool) {
+	if len(points) == 0 {
+		return 0, false
+	}
+	i := sort.Search(len(points), func(k int) bool { return points[k].tMs >= tMs })
+	best := -1
+	bestDt := maxGapMs + 1
+	for _, idx := range []int{i - 1, i} {
+		if idx < 0 || idx >= len(points) {
+			continue
+		}
+		if points[idx].viewConf < 0.08 || (points[idx].viewDX == 0 && points[idx].viewDY == 0) {
+			continue
+		}
+		dt := absI64(points[idx].tMs - tMs)
+		if dt < bestDt {
+			bestDt = dt
+			best = idx
+		}
+	}
+	if best < 0 {
+		return 0, false
+	}
+	return rawUVVecToYawDeg(points[best].viewDX, points[best].viewDY, m)
+}

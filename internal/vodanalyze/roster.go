@@ -1,30 +1,26 @@
 package vodanalyze
 
 // Roster assembly: turn the tracker's IDs into the ten players a replay bundle
-// can hold.
+// can hold. An ID is not a player: a marker that steps past the gate, or is lost
+// longer than MaxAge, starts a second ID, and vodreplay allocates one bundle slot
+// per ID.
 //
-// The tracker gives every marker a short ID, but an ID is not a player: a sparse
-// sample that steps past the association gate, or a track lost for longer than
-// MaxAge, starts a second ID for the same marker. vodreplay allocates one bundle
-// slot per ID, so handing those IDs on draws one player twice and pushes real
-// players out of the five-attack, five-defense roster.
+// The game rule makes the merge safe: each team picks a given agent at most
+// once, so two non-overlapping tracks with the same role and agent are one
+// player. Overlapping tracks are two players, and a track without an agent name
+// carries no identity.
 //
-// What makes the merge safe is the game rule, not the pixels: each team picks a
-// given agent at most once, so two non-overlapping tracks with the same role and
-// agent are the same player. Overlapping tracks cannot be one player, and a track
-// without an agent name carries no identity at all, so it is never merged.
-//
-// Merging is not enough: deleting the extras removes real positions, so their
-// observations are remapped onto the nearest kept player of the same role within
-// the spatial gate, however far apart in time the two were seen. A round boundary
-// leaves no history inside any short window, and dropping there is what shrank a
-// full roster to five markers per frame. RosterStats reports what could not be
-// placed, and selection follows that coverage, not raw detection count.
+// A merged-away ID still carries real positions, so its observations are
+// remapped onto the nearest kept player of the same role within the spatial
+// gate, however far apart in time the two were seen. RosterStats reports what
+// could not be placed.
 
 import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const (
@@ -42,6 +38,13 @@ const (
 	// rosterIDAgentSeparator keeps the role and agent halves of a merge key
 	// apart. Agent slugs cannot contain a NUL byte.
 	rosterIDAgentSeparator = "\x00"
+	// rosterTeleportGapSeconds is the window treated as one live round: a
+	// same-agent jump across the map inside it is two mislabeled players, not
+	// one player teleporting, unless the agent names a mobility ability.
+	rosterTeleportGapSeconds = 4.0
+	// rosterTeleportDistanceUV is the normalized map distance above which such
+	// a short-gap merge is refused.
+	rosterTeleportDistanceUV = 0.24
 )
 
 // rosterTrack summarizes one track ID and the evidence the roster ranking uses.
@@ -54,6 +57,10 @@ type rosterTrack struct {
 	first  int
 	last   int
 	order  int
+	// firstPos and lastPos are the track's first and last marker positions in
+	// normalized map coordinates, the endpoints the teleport check compares.
+	firstPos [2]float64
+	lastPos  [2]float64
 	// roleVotes and agentVotes are the labels the tracker reported for the ID
 	// over its lifetime. The roster uses the majority, not the first frame,
 	// because the tracker's identity vote can correct a misread first label.
@@ -73,6 +80,7 @@ type rosterPlayer struct {
 	last    int
 	frames  int
 	score   float64
+	lastPos [2]float64
 	members []string
 	slots   map[int]struct{}
 }
@@ -80,16 +88,8 @@ type rosterPlayer struct {
 // trimRoster merges the track IDs that can only be the same player, keeps the
 // attack and defense players with the widest coverage, and remaps the
 // observations of the players that are not kept onto the nearest kept player of
-// the same role.
-//
-// The remap keeps a label-confused marker in the analysis: an ID the tracker
-// split still carries real positions, and dropping them is how a ten-player
-// round shrank to five positions per frame. An observation is remapped when a
-// kept player of its role was seen close enough in space, whenever that was;
-// everything else is dropped and counted in the returned RosterStats.
-//
-// Evidence is covered round slots times observed frames, then summed score, then
-// creation order, so the selection is deterministic.
+// the same role. Evidence is covered round slots times observed frames, then
+// summed score, then creation order, so the selection is deterministic.
 func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStats) {
 	return trimRosterWith(frames, maxRoster, fps, false, 0)
 }
@@ -104,7 +104,7 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 	if len(tracks) == 0 {
 		return frames, RosterStats{}
 	}
-	players := mergeRosterTracks(tracks, rosterMergeGapFrames(fps))
+	players := mergeRosterTracks(tracks, rosterMergeGapFrames(fps), normalizeFPS(fps))
 	var kept []*rosterPlayer
 	if merged {
 		kept = selectMergedRosterPlayers(players, maxRoster, mergedRosterCoverage(frames, players, slotFrames, halfStartMs))
@@ -340,6 +340,10 @@ func collectRosterTracks(frames []Frame, slotFrames int) []*rosterTrack {
 			tr.frames++
 			tr.score += agent.Score
 			tr.last = fi
+			if tr.frames == 1 {
+				tr.firstPos = [2]float64{agent.X, agent.Y}
+			}
+			tr.lastPos = [2]float64{agent.X, agent.Y}
 			tr.slots[fi/slotFrames] = struct{}{}
 		}
 	}
@@ -351,8 +355,10 @@ func collectRosterTracks(frames []Frame, slotFrames int) []*rosterTrack {
 // player), ordered by first frame, and each joins the most recently ended
 // compatible cluster of its group: one whose last frame is before the track
 // starts, with at most gap silent frames between them. The earliest ID of a
-// cluster becomes its representative.
-func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
+// cluster becomes its representative. Inside one live round a same-agent jump
+// across the map is not a merge: two mislabeled non-mobility players would fuse
+// into a teleport, so those tracks stay separate.
+func mergeRosterTracks(tracks []*rosterTrack, gap int, fps float64) []*rosterPlayer {
 	players := make([]*rosterPlayer, 0, len(tracks))
 	groups := make(map[string][]*rosterTrack, len(tracks))
 	groupOrder := make([]string, 0, len(tracks))
@@ -368,7 +374,7 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 		}
 		groups[key] = append(groups[key], tr)
 	}
-
+	spec := replay.DefaultMobilitySpec()
 	for _, key := range groupOrder {
 		group := groups[key]
 		sort.SliceStable(group, func(i, j int) bool {
@@ -389,6 +395,9 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 				if tr.first-player.last-1 > gap {
 					continue
 				}
+				if isRosterTeleport(spec, tr, player, fps) {
+					continue
+				}
 				// Attach to the nearest preceding player; ties go to the
 				// player created first, so the result does not depend on map
 				// iteration order.
@@ -406,6 +415,7 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 			target.frames += tr.frames
 			target.score += tr.score
 			target.last = tr.last
+			target.lastPos = tr.lastPos
 			target.members = append(target.members, tr.id)
 			for slot := range tr.slots {
 				target.slots[slot] = struct{}{}
@@ -413,6 +423,18 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int) []*rosterPlayer {
 		}
 	}
 	return players
+}
+
+// isRosterTeleport reports whether rejoining tr after player would move a
+// non-mobility agent across the map inside one live round.
+func isRosterTeleport(spec replay.MobilitySpec, tr *rosterTrack, player *rosterPlayer, fps float64) bool {
+	if float64(tr.first-player.last)/fps > rosterTeleportGapSeconds {
+		return false
+	}
+	if replay.AgentHasMobility(spec, tr.agent) {
+		return false
+	}
+	return math.Hypot(tr.firstPos[0]-player.lastPos[0], tr.firstPos[1]-player.lastPos[1]) > rosterTeleportDistanceUV
 }
 
 // newRosterPlayer starts a player from one track.
@@ -428,6 +450,7 @@ func newRosterPlayer(tr *rosterTrack) *rosterPlayer {
 		last:    tr.last,
 		frames:  tr.frames,
 		score:   tr.score,
+		lastPos: tr.lastPos,
 		members: []string{tr.id},
 		slots:   slots,
 	}

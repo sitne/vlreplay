@@ -117,3 +117,25 @@ func LookupAbilityByName(name string) (ActorAbilityRule, bool) {
 	}
 	return best, found
 }
+
+var agentSmokeAbilitySlug = map[string]string{
+	"astra":     "nebula",
+	"brimstone": "sky-smoke",
+	"clove":     "ruse",
+	"cypher":    "cyber-cage",
+	"harbor":    "cove",
+	"omen":      "dark-cover",
+	"viper":     "poison-cloud",
+}
+
+func SmokeRadiusCmForAgent(agentSlug string) float64 {
+	if slug, ok := agentSmokeAbilitySlug[normalizeMobilityAgentKey(agentSlug)]; ok {
+		if d, ok := smokeDefaults[slug]; ok && d.radiusCm > 0 {
+			return d.radiusCm
+		}
+	}
+	if d, ok := smokeDefaults["smoke"]; ok && d.radiusCm > 0 {
+		return d.radiusCm
+	}
+	return 410
+}

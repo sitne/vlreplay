@@ -56,7 +56,69 @@ func TestCheckPhysicalMove(t *testing.T) {
 		AgentName: "Sage", MapSlug: "bind",
 		FromCm: [2]float64{7600, -3150}, ToCm: [2]float64{3120, 4920}, DtMs: 500,
 	})
-	if !rBindTP.Plausible || rBindTP.Reason == "base" {
-		t.Fatalf("Bind teleporter should be plausible for Sage: %+v", rBindTP)
+	if !rBindTP.Plausible || rBindTP.Reason == "base" || !rBindTP.IsTeleport {
+		t.Fatalf("Bind teleporter should be plausible teleport for Sage: %+v", rBindTP)
+	}
+}
+
+func TestCheckPhysicalMoveEnvelope(t *testing.T) {
+	spec := DefaultMobilitySpec()
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Sova", FromCm: [2]float64{0, 0}, ToCm: [2]float64{1500, 0}, DtMs: 500,
+	}, false); r.Plausible {
+		t.Fatalf("Sova 15m/0.5s jump must be implausible: %+v", r)
+	}
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Omen", FromCm: [2]float64{0, 0}, ToCm: [2]float64{1400, 0}, DtMs: 500,
+	}, false); !r.Plausible || r.Reason != "ability:shrouded-step" || !r.IsTeleport {
+		t.Fatalf("Omen 14m envelope should match shrouded-step teleport: %+v", r)
+	}
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Omen", FromCm: [2]float64{0, 0}, ToCm: [2]float64{7000, 0}, DtMs: 1000,
+	}, false); !r.Plausible || r.Reason != "ability:from-the-shadows" || !r.IsTeleport {
+		t.Fatalf("Omen 70m envelope should match global ult: %+v", r)
+	}
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Yoru", FromCm: [2]float64{0, 0}, ToCm: [2]float64{4500, 0}, DtMs: 500,
+	}, false); !r.Plausible || r.Reason != "ability:gatecrash" || !r.IsTeleport {
+		t.Fatalf("Yoru 45m envelope should match gatecrash teleport: %+v", r)
+	}
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Jett", FromCm: [2]float64{0, 0}, ToCm: [2]float64{1300, 0}, DtMs: 500,
+	}, false); !r.Plausible || r.Reason != "ability:tailwind" || r.IsTeleport {
+		t.Fatalf("Jett 13m envelope should match tailwind dash (non-teleport): %+v", r)
+	}
+
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Sova", MapSlug: "/Game/Maps/Duality/Duality",
+		FromCm: [2]float64{7600, -3150}, ToCm: [2]float64{3120, 4920}, DtMs: 500,
+	}, false); !r.Plausible || !r.IsTeleport {
+		t.Fatalf("Bind teleporter by MapURL should be plausible for Sova: %+v", r)
+	}
+
+	if got := SmokeRadiusCmForAgent("omen"); got != 400 {
+		t.Fatalf("omen smoke radius = %v, want 400", got)
+	}
+	if got := SmokeRadiusCmForAgent("brimstone"); got != 450 {
+		t.Fatalf("brimstone smoke radius = %v, want 450", got)
+	}
+	if got := SmokeRadiusCmForAgent("astra"); got != 475 {
+		t.Fatalf("astra smoke radius = %v, want 475", got)
+	}
+	if got := SmokeRadiusCmForAgent("Wraith"); got != 400 {
+		t.Fatalf("Wraith (Omen dev name) smoke radius = %v, want 400", got)
+	}
+	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
+		AgentName: "Wraith", FromCm: [2]float64{0, 0}, ToCm: [2]float64{1400, 0}, DtMs: 500,
+	}, false); !r.Plausible || r.Reason != "ability:shrouded-step" {
+		t.Fatalf("Wraith (Omen dev name) Shrouded Step should match: %+v", r)
+	}
+	if !TeamHasReviveAgent([]string{"Thorne"}) || !TeamHasReviveAgent([]string{"Smonk"}) {
+		t.Fatalf("TeamHasReviveAgent must resolve Thorne (Sage) and Smonk (Clove)")
 	}
 }

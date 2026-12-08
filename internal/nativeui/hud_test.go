@@ -518,11 +518,27 @@ func countGold(img *image.RGBA, r image.Rectangle) int {
 
 func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
 	meta, err := assets.NewStore(config.Resolve("")).GetMetadata()
-	if err != nil {
-		t.Fatalf("GetMetadata: %v", err)
-	}
-	if replay.ResolveMapAsset("sunset", meta) == nil {
-		t.Skip("sunset map asset unavailable")
+	if err != nil || replay.ResolveMapAsset("sunset", meta) == nil {
+		meta = &assets.Metadata{
+			MapsByUrl: map[string]assets.MapAsset{
+				"/Game/Maps/Juliett/Juliett": {
+					MapURL:       "/Game/Maps/Juliett/Juliett",
+					DisplayName:  "Sunset",
+					XMultiplier:  7.8e-5,
+					YMultiplier:  -7.8e-5,
+					XScalarToAdd: 0.5,
+					YScalarToAdd: 0.515625,
+				},
+			},
+			AgentsByUuid: map[string]assets.AgentAsset{
+				"ag-chamber": {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+				"ag-neon":    {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+			},
+			AgentsByDev: map[string]assets.AgentAsset{
+				"deadeye":  {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+				"sprinter": {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+			},
+		}
 	}
 
 	dataDir := t.TempDir()
@@ -578,6 +594,9 @@ func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
 	paths := config.Resolve("")
 	paths.DataDir = dataDir
 	a := New(paths)
+	if a.meta == nil || replay.ResolveMapAsset("sunset", a.meta) == nil {
+		a.meta = meta
+	}
 	if err := a.Open(replayID); err != nil {
 		t.Fatalf("Open(%q): %v", replayID, err)
 	}

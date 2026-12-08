@@ -663,4 +663,229 @@ func TestIgnoresShortTimerNoiseSplits(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d rounds, want 1 (noise splits should be ignored): %+v", len(got), got)
 	}
+	if got[0].Number != 1 || got[0].Winner != "" || got[0].ScoreAtk != 0 || got[0].ScoreDef != 0 {
+		t.Fatalf("round = %+v, want Number=1 Score=0-0 with no winner", got[0])
+	}
+}
+
+// phantom is a mid-match span that has no score result: a timer-reset glitch
+// or a tech pause. Its buy flag rises like a real round's so the segmenter
+// makes a boundary for it.
+type phantom struct {
+	afterLive int // the round index whose live phase is interrupted
+	pauseMs   int
+}
+
+// addScoredRound appends a buy phase, a live phase and the score result. A
+// phantom pause inside the live phase holds the already-scored result.
+func addScoredRound(dst []Observation, tMs *int64, atk, def int, winner string, pauseMs int) []Observation {
+	dst = addCountdown(dst, tMs, 30, 2, atk, def, true)
+	dst = addCountdown(dst, tMs, 100, 10, atk, def, false)
+	nextAtk, nextDef := atk, def
+	switch winner {
+	case WinnerAtk:
+		nextAtk++
+	case WinnerDef:
+		nextDef++
+	}
+	dst = addCountdown(dst, tMs, 90, 2, nextAtk, nextDef, false)
+	if pauseMs > 0 {
+		dst = addCountdown(dst, tMs, 88, 1, nextAtk, nextDef, false)
+		// A tech pause or timer glitch: the buy flag rises again but the score
+		// keeps the result it already showed.
+		dst = addCountdown(dst, tMs, 87, 1, nextAtk, nextDef, true)
+		dst = addCountdown(dst, tMs, 86, pauseMs/1000, nextAtk, nextDef, false)
+	}
+	return dst
+}
+
+func TestTechPausesAndTimerGlitchesDoNotInflateRounds(t *testing.T) {
+	winners := make([]string, 0, 24)
+	for i := 0; i < 22; i++ {
+		if i%2 == 0 {
+			winners = append(winners, WinnerAtk)
+		} else {
+			winners = append(winners, WinnerDef)
+		}
+	}
+	winners = append(winners, WinnerAtk, WinnerAtk) // 13-11
+
+	phantoms := []phantom{
+		{afterLive: 2, pauseMs: 14_000},  // short timer reset
+		{afterLive: 4, pauseMs: 33_000},  // tech pause
+		{afterLive: 6, pauseMs: 15_000},  // short timer reset
+		{afterLive: 9, pauseMs: 45_000},  // tech pause
+		{afterLive: 11, pauseMs: 19_000}, // short timer reset
+		{afterLive: 17, pauseMs: 17_000}, // short timer reset
+	}
+
+	var (
+		observations []Observation
+		tMs          int64
+		pauses       = make([]int, len(winners))
+	)
+	for _, p := range phantoms {
+		pauses[p.afterLive] = p.pauseMs
+	}
+	atk, def := 0, 0
+	for i, winner := range winners {
+		observations = addScoredRound(observations, &tMs, atk, def, winner, pauses[i])
+		if winner == WinnerAtk {
+			atk++
+		} else {
+			def++
+		}
+	}
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 24 {
+		t.Fatalf("got %d rounds, want the 24-round 13-11 map: %+v", len(got), got)
+	}
+	wantAtk, wantDef := 0, 0
+	for i, round := range got {
+		if winners[i] == WinnerAtk {
+			wantAtk++
+		} else {
+			wantDef++
+		}
+		if round.Number != i+1 {
+			t.Errorf("round %d Number = %d, want %d", i, round.Number, i+1)
+		}
+		if round.ScoreAtk != wantAtk || round.ScoreDef != wantDef {
+			t.Errorf("round %d score = %d-%d, want %d-%d", i, round.ScoreAtk, round.ScoreDef, wantAtk, wantDef)
+		}
+		if round.Winner != winners[i] {
+			t.Errorf("round %d winner = %q, want %q", i, round.Winner, winners[i])
+		}
+	}
+	if last := got[len(got)-1]; last.Number != 24 || last.ScoreAtk != 13 || last.ScoreDef != 11 || last.Winner != WinnerAtk {
+		t.Fatalf("final round = %+v, want R24 13-11 atk", last)
+	}
+	// Round 18's span runs through the 17 s timer glitch that interrupted it:
+	// 2 s buy, 10 s live, 2 s result, two 1 s lead-ins and the glitch itself.
+	const glitchedRound = 17
+	wantMs := int64((2 + 10 + 2 + 1 + 1 + 17) * 1000)
+	if span := got[glitchedRound].EndMs - got[glitchedRound].StartMs; span != wantMs {
+		t.Errorf("round %d spans %dms, want the glitch folded into the %dms round", glitchedRound, span, wantMs)
+	}
+}
+
+func TestCollapseUnscored(t *testing.T) {
+	scored := func(atk, def int) roundSpan {
+		return roundSpan{winner: WinnerAtk, scoreAtk: atk, scoreDef: def, hasResult: true}
+	}
+	unscored := func() roundSpan { return roundSpan{} }
+
+	tests := []struct {
+		name  string
+		spans []roundSpan
+		want  []roundSpan
+	}{
+		{
+			name:  "missing next score collapses every span",
+			spans: []roundSpan{scored(1, 0), unscored(), unscored(), scored(2, 0)},
+			want:  []roundSpan{scored(1, 0), scored(2, 0)},
+		},
+		{
+			name:  "skipped score keeps one missed round",
+			spans: []roundSpan{scored(1, 0), unscored(), unscored(), scored(3, 0)},
+			want:  []roundSpan{scored(1, 0), unscored(), scored(3, 0)},
+		},
+		{
+			name:  "leading no-score span collapses into the first scored round",
+			spans: []roundSpan{unscored(), unscored(), scored(1, 0), scored(2, 0)},
+			want:  []roundSpan{scored(1, 0), scored(2, 0)},
+		},
+		{
+			name:  "trailing in-progress span stays",
+			spans: []roundSpan{scored(1, 0), scored(2, 0), unscored()},
+			want:  []roundSpan{scored(1, 0), scored(2, 0), unscored()},
+		},
+		{
+			name:  "a span before a skipped score is kept",
+			spans: []roundSpan{scored(1, 0), unscored(), scored(3, 0), unscored(), scored(4, 0)},
+			want:  []roundSpan{scored(1, 0), unscored(), scored(3, 0), scored(4, 0)},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := collapseUnscored(test.spans)
+			if len(got) != len(test.want) {
+				t.Fatalf("collapseUnscored = %+v, want %+v", got, test.want)
+			}
+			for i := range test.want {
+				if got[i].hasResult != test.want[i].hasResult {
+					t.Errorf("span %d hasResult = %v, want %v", i, got[i].hasResult, test.want[i].hasResult)
+				}
+				if got[i].hasResult && (got[i].scoreAtk != test.want[i].scoreAtk || got[i].scoreDef != test.want[i].scoreDef) {
+					t.Errorf("span %d score = %d-%d, want %d-%d", i,
+						got[i].scoreAtk, got[i].scoreDef, test.want[i].scoreAtk, test.want[i].scoreDef)
+				}
+			}
+		})
+	}
+}
+
+func TestMissedScoreGapPreservesMissedRound(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	// Round one ends 1-0. The OCR then misses the 2-0 result: no score event
+	// fires for the second round, whose buy edge still makes a boundary. The
+	// third round's result arrives as a +2 jump, so the missed round is real
+	// and must survive the collapse.
+	observations = addScoredRound(observations, &tMs, 0, 0, WinnerAtk, 0)
+	observations = addCountdown(observations, &tMs, 30, 2, 1, 0, true)
+	observations = addCountdown(observations, &tMs, 100, 12, 1, 0, false)
+	observations = addCountdown(observations, &tMs, 30, 2, 1, 0, true)
+	observations = addCountdown(observations, &tMs, 100, 4, 1, 0, false)
+	observations = addCountdown(observations, &tMs, 96, 3, 3, 0, false)
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d rounds, want the missed round preserved: %+v", len(got), got)
+	}
+	if got[0].Number != 1 || got[0].ScoreAtk != 1 || got[0].ScoreDef != 0 || got[0].Winner != WinnerAtk {
+		t.Errorf("R1 = %+v, want 1-0 atk", got[0])
+	}
+	if got[1].Number != 2 || got[1].Winner != "" || got[1].ScoreAtk != 1 || got[1].ScoreDef != 0 {
+		t.Errorf("R2 = %+v, want the unobserved 1-0 round", got[1])
+	}
+	if got[2].Number != 3 || got[2].ScoreAtk != 3 || got[2].ScoreDef != 0 || got[2].Winner != WinnerAtk {
+		t.Errorf("R3 = %+v, want 3-0 atk", got[2])
+	}
+}
+
+func TestTrailingWinnerlessRoundNumbersAfterCarry(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	// A 13-11 match cut after the final result, then one more buy phase whose
+	// result never arrives: the in-progress round is R25, not a rescored R24.
+	atk, def := 12, 11
+	observations = addScoredRound(observations, &tMs, atk, def, WinnerAtk, 0)
+	observations = addCountdown(observations, &tMs, 30, 2, 13, 11, true)
+	observations = addCountdown(observations, &tMs, 100, 4, 13, 11, false)
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rounds, want the result and the in-progress round: %+v", len(got), got)
+	}
+	if got[0].Number != 24 || got[0].ScoreAtk != 13 || got[0].ScoreDef != 11 || got[0].Winner != WinnerAtk {
+		t.Errorf("R24 = %+v, want 13-11 atk", got[0])
+	}
+	if got[1].Number != 25 || got[1].Winner != "" || got[1].ScoreAtk != 13 || got[1].ScoreDef != 11 {
+		t.Errorf("in-progress round = %+v, want R25 at 13-11", got[1])
+	}
 }

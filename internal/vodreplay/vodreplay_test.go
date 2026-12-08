@@ -215,7 +215,7 @@ func TestBuildWritesLoadableBundle(t *testing.T) {
 		t.Errorf("round 0 timing = reset %d start %d buyEnd %d end %d, want 0/0/30000/40000",
 			first.ResetMs, first.StartMs, first.BuyEndMs, first.EndMs)
 	}
-	if first.RoundNumber != 1 || first.Index != 0 || first.AttackerStartTeam != "attacker" {
+	if first.RoundNumber != 0 || first.Index != 0 || first.AttackerStartTeam != "attacker" {
 		t.Errorf("round 0 identity = %+v", first)
 	}
 	if first.WinningSide == nil || *first.WinningSide != "attacker" {

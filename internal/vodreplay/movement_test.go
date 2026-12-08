@@ -492,3 +492,41 @@ func TestMovementBinaryEnforcesRoundChargeAndCooldownLimits(t *testing.T) {
 		t.Fatalf("chamber rendezvous count within 5.5s = %d, want 1 (cooldown 30s)", tpCount)
 	}
 }
+
+func TestMovementBinaryDropsPreRoundRespawnGhost(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	// Previous round tail at t=9500 (x=4500) -> next round respawn at t=10500 (x=-4500), 90m apart.
+	// ResetMs is 10000: frames in [10000, 10500) must NOT carry the previous round's (4500, 0) ghost!
+	track := []trackPoint{
+		pt(9000, 4500, 0),
+		pt(9500, 4500, 0),
+		pt(10500, -4500, 0),
+		pt(11000, -4500, 0),
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "Thorne", AgentName: "Sage", StartTeam: "defender"}},
+		frameStep: 40,
+		maxGap:    2500,
+	}
+	round := replay.Round{Index: 1, ResetMs: 10000, EndMs: 11000}
+	raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+	if err != nil {
+		t.Fatalf("movementBinary: %v", err)
+	}
+	bundle := &replay.Bundle{Rounds: []replay.Round{round}}
+	if err := bundle.SetMovementBytes(0, raw); err != nil {
+		t.Fatalf("SetMovementBytes: %v", err)
+	}
+	// Every valid frame in the new round must already be near spawn (-4500, 0), never the old (4500, 0).
+	for tMs := int64(10000); tMs <= 11000; tMs += 40 {
+		pose := bundle.PoseAtMs(0, tMs)[0]
+		if pose.Valid && math.Abs(pose.X-(-4500)) > 50 {
+			t.Fatalf("frame at %dms leaked previous-round ghost position %+v", tMs, pose)
+		}
+	}
+}

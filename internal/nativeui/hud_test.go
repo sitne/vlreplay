@@ -2,13 +2,19 @@ package nativeui
 
 import (
 	"image"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/config"
 	"github.com/sitne/vlreplay/internal/library"
 	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/rounds"
+	"github.com/sitne/vlreplay/internal/vodanalyze"
+	"github.com/sitne/vlreplay/internal/vodreplay"
 )
 
 // openFirstVLRR opens the first vlrr replay of the local library and seeks it
@@ -508,4 +514,165 @@ func imgAround(x, y float32, radius int) image.Rectangle {
 // countGold counts the theme's focus-ring gold pixels in r.
 func countGold(img *image.RGBA, r image.Rectangle) int {
 	return countColor(img, r, ui.Hex(colorGold))
+}
+
+func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
+	meta, err := assets.NewStore(config.Resolve("")).GetMetadata()
+	if err != nil || replay.ResolveMapAsset("sunset", meta) == nil {
+		meta = &assets.Metadata{
+			MapsByUrl: map[string]assets.MapAsset{
+				"/Game/Maps/Juliett/Juliett": {
+					MapURL:       "/Game/Maps/Juliett/Juliett",
+					DisplayName:  "Sunset",
+					XMultiplier:  7.8e-5,
+					YMultiplier:  -7.8e-5,
+					XScalarToAdd: 0.5,
+					YScalarToAdd: 0.515625,
+				},
+			},
+			AgentsByUuid: map[string]assets.AgentAsset{
+				"ag-chamber": {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+				"ag-neon":    {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+			},
+			AgentsByDev: map[string]assets.AgentAsset{
+				"deadeye":  {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+				"sprinter": {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+			},
+		}
+	}
+
+	dataDir := t.TempDir()
+	replayID := "vod_hud_vlr_names"
+	bundleDir := filepath.Join(dataDir, "replays", replayID, "bundle")
+	analysis := &vodanalyze.Analysis{
+		MapName: "Sunset",
+		FPS:     2,
+		Frames: []vodanalyze.Frame{
+			{TMs: 0, Agents: []vodanalyze.TrackedAgent{
+				{ID: "a1", Role: "atk", Agent: "chamber", X: 0.45, Y: 0.45, Score: 0.9},
+				{ID: "a2", Role: "def", Agent: "neon", X: 0.55, Y: 0.55, Score: 0.9},
+			}},
+			{TMs: 2000, Agents: []vodanalyze.TrackedAgent{
+				{ID: "a1", Role: "atk", Agent: "chamber", X: 0.46, Y: 0.46, Score: 0.9},
+				{ID: "a2", Role: "def", Agent: "neon", X: 0.54, Y: 0.54, Score: 0.9},
+			}},
+		},
+	}
+	roundInput := make([]rounds.Round, 24)
+	atkScore, defScore := 0, 0
+	for i := 0; i < 24; i++ {
+		win := rounds.WinnerAtk
+		if i%2 == 1 && defScore < 11 {
+			win = rounds.WinnerDef
+			defScore++
+		} else {
+			atkScore++
+		}
+		roundInput[i] = rounds.Round{
+			Number:     i + 1,
+			StartMs:    int64(i * 4000),
+			EndMs:      int64((i + 1) * 4000),
+			Winner:     win,
+			ScoreAtk:   atkScore,
+			ScoreDef:   defScore,
+			Confidence: 1,
+		}
+	}
+	_, err = vodreplay.Build(analysis, roundInput, meta, vodreplay.Options{
+		Dir:      bundleDir,
+		ReplayID: replayID,
+		RosterPlayers: []vodreplay.RosterPlayer{
+			{Name: "YamadaTaroNO1", Team: "A", Agent: "chamber"},
+			{Name: "Dep", Team: "B", Agent: "neon"},
+		},
+		TeamAFirstHalfSide: "atk",
+	})
+	if err != nil {
+		t.Fatalf("vodreplay.Build: %v", err)
+	}
+
+	paths := config.Resolve("")
+	paths.DataDir = dataDir
+	a := New(paths)
+	if a.meta == nil || replay.ResolveMapAsset("sunset", a.meta) == nil {
+		a.meta = meta
+	}
+	if err := a.Open(replayID); err != nil {
+		t.Fatalf("Open(%q): %v", replayID, err)
+	}
+	tt := ui.NewTester(a.View, 1280, 860)
+	a.rep.clock.seek(1000, tt.Now())
+	tt.Frame()
+
+	for _, want := range []string{"YamadaTaroNO1", "Dep", "1 / 24", "24"} {
+		if !tt.HasText(want) {
+			t.Errorf("HUD did not render expected text %q; rendered texts: %q", want, tt.Texts())
+		}
+	}
+	for _, forbid := range []string{"OT", "25"} {
+		if tt.HasText(forbid) {
+			t.Errorf("24-round regulation match unexpectedly rendered %q; rendered texts: %q", forbid, tt.Texts())
+		}
+	}
+
+	if proofDir := os.Getenv("VLREPLAY_VOD_PROOF_DIR"); proofDir != "" {
+		if err := os.MkdirAll(proofDir, 0o755); err != nil {
+			t.Fatalf("mkdir proof dir: %v", err)
+		}
+		targetApp := a
+		targetID := replayID
+		if extBundle := os.Getenv("VLREPLAY_VOD_BUNDLE_DIR"); extBundle != "" {
+			extRoot := t.TempDir()
+			extID := "vod_proof_real"
+			dstBundle := filepath.Join(extRoot, "replays", extID, "bundle")
+			copyDir(t, extBundle, dstBundle)
+			p2 := config.Resolve("")
+			p2.DataDir = extRoot
+			targetApp = New(p2)
+			targetID = extID
+			if err := targetApp.Open(targetID); err != nil {
+				t.Fatalf("Open real bundle: %v", err)
+			}
+		}
+		pt := ui.NewTester(targetApp.View, 1280, 860)
+		roundsList := targetApp.rep.bundle.Rounds
+		if len(roundsList) > 0 {
+			r := roundsList[0]
+			targetApp.rep.clock.seek(float64(r.ResetMs+r.EndMs)/2, pt.Now())
+			pt.Frame()
+			writeCapture(t, filepath.Join(proofDir, "proof_r1_mid.png"), pt.Image())
+		}
+		if len(roundsList) > 1 {
+			r := roundsList[1]
+			targetApp.rep.clock.seek(float64(r.ResetMs+r.EndMs)/2, pt.Now())
+			pt.Frame()
+			writeCapture(t, filepath.Join(proofDir, "proof_r2_mid.png"), pt.Image())
+		}
+	}
+}
+
+func copyDir(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dst, err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatalf("readdir %s: %v", src, err)
+	}
+	for _, e := range entries {
+		sp := filepath.Join(src, e.Name())
+		dp := filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			copyDir(t, sp, dp)
+			continue
+		}
+		b, err := os.ReadFile(sp)
+		if err != nil {
+			t.Fatalf("read %s: %v", sp, err)
+		}
+		if err := os.WriteFile(dp, b, 0o644); err != nil {
+			t.Fatalf("write %s: %v", dp, err)
+		}
+	}
 }

@@ -239,7 +239,7 @@ type TrackingOptions struct {
 	// MaxIDs bounds the number of IDs the tracker issues over one analysis.
 	// Zero selects DefaultMaxIDs; negative values are an error. Retired IDs are
 	// reused, and once the budget is spent the oldest same-role ID is recycled
-	// before candidates are assigned to a nearby track or dropped and counted.
+	// before a nearby track is used or the candidate dropped and counted.
 	MaxIDs int
 }
 
@@ -318,13 +318,15 @@ type Options struct {
 	// players covering the most of the window are kept, at most half the bound
 	// each (an odd bound gives the extra slot to attack). IDs that can only be
 	// the same player are merged first: same role and agent, non-overlapping in
-	// time, with at most a short gap between them. The observations of players
+	// time, with at most a short gap between them. Observations of players
 	// outside the bound are remapped onto the nearest kept player of the same
-	// role when it was close in space, and RosterStats reports what could not be
-	// placed. Zero selects DefaultMaxRoster (10); a negative value disables the
-	// bound, which a caller that merges windows needs so the identity pass can
-	// see every track before the merge bounds the roster once.
+	// role, and RosterStats reports what could not be placed. Zero selects
+	// DefaultMaxRoster (10); a negative value disables the bound.
 	MaxRoster int
+
+	// DeferRosterTrim skips the window roster bound and label rebalance so a
+	// caller can consolidate the whole match after round estimation.
+	DeferRosterTrim bool
 
 	// align is a test seam for the one-shot alignment. Nil uses
 	// minimap.AlignMinimap with MapImage.
@@ -570,20 +572,22 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 	}
 	backfillAgentLabels(analysis.Frames)
-	var rosterStats RosterStats
-	analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
 	analysis.Profiles = AgentProfiles(tracker.profiles)
-	rebalanceWarnings, _ := rebalanceAgentLabelsWithUniverse(analysis.Frames, tracker.profiles, atkUniverse, defUniverse)
+	if !cfg.deferRosterTrim {
+		var rosterStats RosterStats
+		analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+		rebalanceWarnings, _ := rebalanceAgentLabelsWithUniverse(analysis.Frames, tracker.profiles, atkUniverse, defUniverse)
+		analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
+		if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
+			analysis.RosterStats = &rosterStats
+			analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
+				"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept same-role player; dropped %d observations with no kept player within the remap gate",
+				rosterStats.KeptPlayers, rosterStats.TrackIDs,
+				rosterStats.RemappedObservations, rosterStats.DroppedObservations))
+		}
+	}
 	if utilCol != nil {
 		analysis.SpikeSamples, analysis.Smokes = utilCol.Finalize(analysis.Frames)
-	}
-	analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
-	if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
-		analysis.RosterStats = &rosterStats
-		analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
-			"the roster bound kept %d players from %d track IDs: remapped %d observations to the nearest kept same-role player; dropped %d observations with no kept player within the remap gate",
-			rosterStats.KeptPlayers, rosterStats.TrackIDs,
-			rosterStats.RemappedObservations, rosterStats.DroppedObservations))
 	}
 	return analysis, nil
 }
@@ -615,17 +619,18 @@ type config struct {
 	detector  minimap.Detector
 	transform minimap.Transform
 
-	mapImage    image.Image
-	agentIcons  map[string]image.Image
-	background  image.Image
-	attack      []string
-	defense     []string
-	minAlign    float64
-	alignSkip   int
-	acceptAlign float64
-	locate      func(image.Image) (minimap.Transform, error)
-	tracking    TrackingOptions
-	maxRoster   int
+	mapImage        image.Image
+	agentIcons      map[string]image.Image
+	background      image.Image
+	attack          []string
+	defense         []string
+	minAlign        float64
+	alignSkip       int
+	acceptAlign     float64
+	locate          func(image.Image) (minimap.Transform, error)
+	tracking        TrackingOptions
+	maxRoster       int
+	deferRosterTrim bool
 }
 
 // prepare validates Options and resolves the default detector's inputs.
@@ -655,15 +660,16 @@ func prepare(opts Options) (*config, error) {
 	}
 
 	cfg := &config{
-		mapName:   mapName,
-		fps:       fps,
-		start:     start,
-		end:       end,
-		pad:       opts.Pad,
-		source:    opts.Source,
-		detector:  opts.Detector,
-		tracking:  tracking,
-		maxRoster: maxRoster,
+		mapName:         mapName,
+		fps:             fps,
+		start:           start,
+		end:             end,
+		pad:             opts.Pad,
+		source:          opts.Source,
+		detector:        opts.Detector,
+		tracking:        tracking,
+		maxRoster:       maxRoster,
+		deferRosterTrim: opts.DeferRosterTrim,
 	}
 	if cfg.detector != nil {
 		transform := opts.Transform.Normalized()

@@ -175,6 +175,9 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 	if cfg.maxGap <= 0 {
 		cfg.maxGap = DefaultMaxSampleGapMs
+		if analysis.FPS > 0 && analysis.FPS < 1.5 {
+			cfg.maxGap = 3_500
+		}
 	}
 	if cfg.buyPhase == 0 {
 		cfg.buyPhase = DefaultBuyPhaseMs
@@ -191,7 +194,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	if err := checkBundleRoster(players); err != nil {
 		return nil, err
 	}
-	applyVLRPlayerNames(players, opts.RosterPlayers, opts.TeamAFirstHalfSide)
+	defaultCustomNames := applyVLRPlayerNames(players, opts.RosterPlayers, opts.TeamAFirstHalfSide)
 	cfg.players = players
 
 	if len(players) != 10 {
@@ -244,6 +247,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 			ProgressTimeline: []replay.SpikeProgressPoint{},
 			PlantedEvents:    plantedEvents,
 		},
+		DefaultCustomNames: defaultCustomNames,
 	}
 
 	if err := writeBundle(dir, bundle, tracks, cfg, warnings); err != nil {
@@ -541,7 +545,7 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 		winSide := winningSideForRound(round.Winner, atkStart)
 		out = append(out, replay.Round{
 			Index:              i,
-			RoundNumber:        number,
+			RoundNumber:        number - 1,
 			ResetMs:            resetMs,
 			StartMs:            resetMs,
 			BuyEndMs:           buyEndMs,

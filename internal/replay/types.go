@@ -135,10 +135,10 @@ type Bundle struct {
 	// Provenance describes the actual underlying source engine & fidelity
 	// (VRF vs RIB+VOD vs VLR+VOD vs RIB snapshot vs VOD-only).
 	Provenance SourceProvenance `json:"-"`
-	// DefaultCustomNames maps v2t player subjects ("v2t_<actorId>") to the
-	// names in the document's roster, as adaptV2tReplay's
-	// extras.defaultCustomNames does. Empty for vlrr bundles.
-	DefaultCustomNames map[string]string `json:"-"`
+	// DefaultCustomNames maps player subjects to their display names from the
+	// source roster (e.g. v2t or VLR+VOD), as adaptV2tReplay's
+	// extras.defaultCustomNames does. Empty for raw vrf bundles.
+	DefaultCustomNames map[string]string `json:"defaultCustomNames,omitempty"`
 
 	// Warnings lists recoverable anomalies the loaders found: data they could
 	// read, but that does not match the shape the package expects (an unknown

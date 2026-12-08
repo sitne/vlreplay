@@ -310,6 +310,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		AlignOptions:       cfg.alignOptions,
 		MinAlignScore:      cfg.minAlignScore,
 		Tracking:           cfg.tracking,
+		DeferRosterTrim:    cfg.analyze == nil,
 	}
 	var analysis *vodanalyze.Analysis
 	if cfg.analyze != nil {
@@ -367,6 +368,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if len(estimated) == 0 {
 		return nil, fmt.Errorf("%w: %d HUD observations over %d frames", ErrNoRounds, len(sampler.observations), len(analysis.Frames))
 	}
+	halfStartMs := int64(0)
+	if start, ok := rounds.HalftimeStartMs(estimated); ok {
+		halfStartMs = start
+	}
+	vodanalyze.ConsolidateMatchRoster(analysis, halfStartMs, effectiveFPS, opts.TeamAAgents, opts.TeamBAgents, opts.TeamAFirstHalfSide)
 	cfg.progress.report(StageRounds, 1, 1)
 
 	cfg.progress.report(StageWrite, 0, 1)

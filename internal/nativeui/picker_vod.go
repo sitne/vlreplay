@@ -172,35 +172,38 @@ func (a *App) vodAnalyzeRequest() (ingest.StartVODJobRequest, string) {
 		return ingest.StartVODJobRequest{}, "マップを選択してください（VOD 解析では必須です）"
 	}
 	mapName := mapChoiceName(a.availableMaps(), key)
+	var players []ingest.VLRPlayerInfo
+	var teamAFirstHalfSide string
+	if vlrMap, ok := a.vodAnalyzeVLRMap(mapName); ok {
+		players = vlrMap.Players
+		teamAFirstHalfSide = vlrMap.TeamAFirstHalfSide
+	}
 	return ingest.StartVODJobRequest{
-		VODURL:   url,
-		StartSec: start,
-		EndSec:   end,
-		FPS:      fps,
-		MapName:  mapName,
-		Players:  a.vodAnalyzeVLRPlayers(mapName),
-		Title:    strings.TrimSpace(p.vodAnalyzeTitle),
+		VODURL:             url,
+		StartSec:           start,
+		EndSec:             end,
+		FPS:                fps,
+		MapName:            mapName,
+		Players:            players,
+		TeamAFirstHalfSide: teamAFirstHalfSide,
+		Title:              strings.TrimSpace(p.vodAnalyzeTitle),
 	}, ""
 }
 
-// vodAnalyzeVLRPlayers returns the roster of the inspected VLR.gg map that
-// matches the form's map. The pipeline's default detector has to know which
-// agents to look for and fails without a roster (vodanalyze.ErrNoAgents); the
-// VOD URL alone cannot provide one, but 検査 on the VLR.gg match page does, and
-// that inspection also pre-fills the VOD URL and range this form uses. An empty
-// result is passed through honestly: the job then reports the missing roster
-// instead of the form guessing agents that were never on the map.
-func (a *App) vodAnalyzeVLRPlayers(mapName string) []ingest.VLRPlayerInfo {
+// vodAnalyzeVLRMap returns the inspected VLR.gg map entry matching mapName,
+// coupling Players and TeamAFirstHalfSide so callers cannot pass one without
+// the other.
+func (a *App) vodAnalyzeVLRMap(mapName string) (*ingest.VLRMapInfo, bool) {
 	p := &a.picker
 	if p.vlr == nil || strings.TrimSpace(mapName) == "" {
-		return nil
+		return nil, false
 	}
 	for i := range p.vlr.Maps {
 		if strings.EqualFold(strings.TrimSpace(p.vlr.Maps[i].MapName), strings.TrimSpace(mapName)) {
-			return p.vlr.Maps[i].Players
+			return &p.vlr.Maps[i], true
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // parseVODAnalyzeRange turns the form's two time fields into seconds. Both are

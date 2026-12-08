@@ -242,6 +242,9 @@ const (
 	confidenceScoreJump      = 0.7
 	confidenceScoreBothSides = 0.5
 	confidenceNoScore        = 0.3
+
+	// phantomPrefixMs bounds a no-result run before the first score.
+	phantomPrefixMs = 30_000
 )
 
 func (s *Segmenter) segment() []Round {
@@ -466,11 +469,19 @@ func normalizeBoundaries(boundaries []boundary) []boundary {
 	return merged
 }
 
+type roundSpan struct {
+	startMs    int64
+	endMs      int64
+	winner     string
+	scoreAtk   int
+	scoreDef   int
+	confidence float64
+	hasResult  bool
+}
+
 func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, lastMs int64, accepted scorePair, haveAccepted bool) []Round {
-	// Drop a leading span that is provably not a round: it has a next boundary
-	// but no timer countdown, no buy phase and no score result. This is the
-	// pre-match or post-round prefix that appears when a scan starts before the
-	// first round rather than mid-round.
+	// Drop a leading span with no countdown, buy phase or score result: the
+	// pre-match prefix a scan sees when it starts before round one.
 	if len(boundaries) > 1 {
 		firstEnd := boundaries[1].tMs
 		if !spanHasRoundEvidence(samples, events, boundaries[0].tMs, firstEnd) {
@@ -478,12 +489,11 @@ func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, l
 		}
 	}
 
-	rounds := make([]Round, 0, len(boundaries))
+	spans := make([]roundSpan, 0, len(boundaries))
 	carryAtk, carryDef := 0, 0
 	if haveAccepted {
 		carryAtk, carryDef = accepted.atk, accepted.def
 	}
-	lastNumber := 0
 	eventIndex := 0
 	for i, start := range boundaries {
 		end := lastMs
@@ -508,44 +518,101 @@ func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, l
 			eventIndex++
 		}
 
-		winner := ""
-		resultConfidence := confidenceNoScore
+		span := roundSpan{
+			startMs:    start.tMs,
+			endMs:      end,
+			scoreAtk:   carryAtk,
+			scoreDef:   carryDef,
+			confidence: confidenceNoScore,
+		}
 		if resultIndex >= 0 {
 			event := events[resultIndex]
 			carryAtk, carryDef = event.atk, event.def
-			winner = event.winner
-			resultConfidence = event.confidence
+			span.winner = event.winner
+			span.scoreAtk, span.scoreDef = carryAtk, carryDef
+			span.confidence = event.confidence
+			span.hasResult = true
 		}
+		if startConfidence := start.kind.confidence(); startConfidence < span.confidence {
+			span.confidence = startConfidence
+		}
+		spans = append(spans, span)
+	}
 
-		number := carryAtk + carryDef + 1
-		if resultIndex >= 0 {
-			number = carryAtk + carryDef
+	if len(events) > 0 {
+		spans = collapseUnscored(spans)
+	}
+
+	rounds := make([]Round, 0, len(spans))
+	lastNumber := 0
+	for _, span := range spans {
+		number := span.scoreAtk + span.scoreDef + 1
+		if span.hasResult {
+			number = span.scoreAtk + span.scoreDef
 		}
 		if number <= lastNumber {
 			number = lastNumber + 1
 		}
 		lastNumber = number
-
-		startConfidence := start.kind.confidence()
-		if resultConfidence < startConfidence {
-			startConfidence = resultConfidence
-		}
 		rounds = append(rounds, Round{
 			Number:     number,
-			StartMs:    start.tMs,
-			EndMs:      end,
-			Winner:     winner,
-			ScoreAtk:   carryAtk,
-			ScoreDef:   carryDef,
-			Confidence: startConfidence,
+			StartMs:    span.startMs,
+			EndMs:      span.endMs,
+			Winner:     span.winner,
+			ScoreAtk:   span.scoreAtk,
+			ScoreDef:   span.scoreDef,
+			Confidence: span.confidence,
 		})
 	}
 	return rounds
 }
 
+// collapseUnscored folds no-result spans the score proves are not separate
+// rounds into the scored round beside them; a trailing run stays.
+func collapseUnscored(spans []roundSpan) []roundSpan {
+	merged := make([]roundSpan, 0, len(spans))
+	for i := 0; i < len(spans); {
+		if spans[i].hasResult {
+			merged = append(merged, spans[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(spans) && !spans[j].hasResult {
+			j++
+		}
+		prev := -1
+		for k := len(merged) - 1; k >= 0; k-- {
+			if merged[k].hasResult {
+				prev = k
+				break
+			}
+		}
+		switch {
+		case prev < 0 && j < len(spans) && spans[j].startMs-spans[i].startMs < phantomPrefixMs:
+			spans[j].startMs = spans[i].startMs
+		case prev < 0 || j == len(spans):
+			merged = append(merged, spans[i:j]...)
+		default:
+			keep := spans[j].scoreAtk + spans[j].scoreDef - merged[prev].scoreAtk - merged[prev].scoreDef - 1
+			if keep < 0 {
+				keep = 0
+			} else if keep > j-i {
+				keep = j - i
+			}
+			drop := j - i - keep
+			if drop > 0 {
+				merged[prev].endMs = spans[i+drop].startMs
+			}
+			merged = append(merged, spans[i+drop:j]...)
+		}
+		i = j
+	}
+	return merged
+}
+
 // spanHasRoundEvidence reports whether [startMs, endMs) contains a positive
-// timer reading, a buy phase or a score result. A post-round prefix with only
-// 0:00 timer reads and BuyPhase=false has none of these.
+// timer reading, a buy phase or a score result.
 func spanHasRoundEvidence(samples []sample, events []scoreEvent, startMs, endMs int64) bool {
 	for _, current := range samples {
 		if current.tMs < startMs {

@@ -27,9 +27,9 @@ const (
 	spikeExplodeMinMs  = int64(43500)
 )
 
-func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) {
+func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) map[string]string {
 	if len(players) == 0 || len(roster) == 0 {
-		return
+		return nil
 	}
 	teamSide := map[string]string{}
 	switch strings.ToLower(strings.TrimSpace(teamAFirstHalfSide)) {
@@ -41,6 +41,7 @@ func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFi
 		teamSide["B"] = "attacker"
 	}
 	used := make([]bool, len(roster))
+	names := make(map[string]string, len(players))
 	for i := range players {
 		pl := &players[i]
 		for j, rp := range roster {
@@ -51,12 +52,18 @@ func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFi
 				continue
 			}
 			if agentSlugMatches(pl, rp.Agent) {
-				pl.Subject = strings.TrimSpace(rp.Name)
+				name := strings.TrimSpace(rp.Name)
+				pl.Subject = name
+				names[name] = name
 				used[j] = true
 				break
 			}
 		}
 	}
+	if len(names) == 0 {
+		return nil
+	}
+	return names
 }
 
 func agentSlugMatches(pl *replay.Player, slug string) bool {

@@ -115,7 +115,7 @@ func TestVODAnalyzeRequestCarriesTheInspectedVLRRoster(t *testing.T) {
 		TeamA: "Alpha", TeamB: "Bravo",
 		Maps: []ingest.VLRMapInfo{
 			{MapIndex: 1, MapName: "Lotus", Players: []ingest.VLRPlayerInfo{{Name: "x", Agent: "omen"}}},
-			{MapIndex: 2, MapName: maps[0].name, Players: roster},
+			{MapIndex: 2, MapName: maps[0].name, Players: roster, TeamAFirstHalfSide: "atk"},
 		},
 	}
 	h.app.picker.vodAnalyzeURL = vodAnalyzeTestURL
@@ -130,6 +130,9 @@ func TestVODAnalyzeRequestCarriesTheInspectedVLRRoster(t *testing.T) {
 	if !reflect.DeepEqual(req.Players, roster) {
 		t.Fatalf("Players = %+v, want the inspected map's roster %+v", req.Players, roster)
 	}
+	if req.TeamAFirstHalfSide != "atk" {
+		t.Fatalf("TeamAFirstHalfSide = %q, want %q", req.TeamAFirstHalfSide, "atk")
+	}
 
 	// Without an inspection there is no roster to attach; the job reports the
 	// missing agents instead of the form inventing them.
@@ -140,6 +143,9 @@ func TestVODAnalyzeRequestCarriesTheInspectedVLRRoster(t *testing.T) {
 	}
 	if req.Players != nil {
 		t.Errorf("Players = %+v, want nil without an inspected match", req.Players)
+	}
+	if req.TeamAFirstHalfSide != "" {
+		t.Errorf("TeamAFirstHalfSide = %q, want empty without an inspected match", req.TeamAFirstHalfSide)
 	}
 }
 

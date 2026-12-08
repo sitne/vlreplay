@@ -1450,6 +1450,88 @@ func oppositeTestRole(role string) string {
 	return minimap.RoleAttack
 }
 
+// TestConsolidateMatchRosterSurvivesDeathGapsAndHalftimeFlip is the full-map
+// regression: each player's tracker ID restarts after a 90-second death gap in
+// every round and the sides swap at halftime. Consolidation must merge the
+// fragments per canonical team and keep all ten mirrored players across the
+// whole match without losing a single observed frame.
+func TestConsolidateMatchRosterSurvivesDeathGapsAndHalftimeFlip(t *testing.T) {
+	const (
+		fps            = 2.0
+		roundFrames    = 60
+		deathGapFrames = 180 // 90 seconds at 2 fps
+		rounds         = 8
+		firstHalf      = 4
+	)
+	halfStartFrame := firstHalf * (roundFrames + deathGapFrames)
+	halfStartMs := int64(halfStartFrame) * 500
+	frames := make([]Frame, rounds*roundFrames+(rounds-1)*deathGapFrames)
+	for i := range frames {
+		frames[i].TMs = int64(i) * 500
+	}
+
+	agents := []string{"jett", "omen", "raze", "sage", "sova"}
+	for round := 0; round < rounds; round++ {
+		start := round * (roundFrames + deathGapFrames)
+		secondHalf := round >= firstHalf
+		for f := 0; f < roundFrames; f++ {
+			frame := &frames[start+f]
+			for player := 0; player < 10; player++ {
+				role := minimap.RoleAttack
+				if player >= 5 {
+					role = minimap.RoleDefense
+				}
+				if secondHalf {
+					role = oppositeTestRole(role)
+				}
+				frame.Agents = append(frame.Agents, TrackedAgent{
+					ID:    fmt.Sprintf("p%d_r%d", player, round+1),
+					Role:  role,
+					Agent: agents[player%len(agents)],
+					X:     0.05 + float64(player)*0.09,
+					Y:     0.5,
+					Score: 0.9,
+				})
+			}
+		}
+	}
+
+	analysis := &Analysis{Frames: frames}
+	ConsolidateMatchRoster(analysis, halfStartMs, fps, nil, nil, "")
+
+	observed := 0
+	for i, frame := range analysis.Frames {
+		if len(frame.Agents) == 0 {
+			continue
+		}
+		observed++
+		if len(frame.Agents) != 10 {
+			t.Fatalf("frame %d has %d agents, want all 10", i, len(frame.Agents))
+		}
+	}
+	if want := rounds * roundFrames; observed != want {
+		t.Fatalf("observed frames = %d, want %d: frames were lost", observed, want)
+	}
+
+	first := make(map[float64]string, 10)
+	for _, agent := range analysis.Frames[0].Agents {
+		first[agent.X] = agent.ID
+	}
+	if len(first) != 10 {
+		t.Fatalf("round 1 roster = %v, want 10 players", first)
+	}
+	for i, frame := range analysis.Frames {
+		for _, agent := range frame.Agents {
+			if id := first[agent.X]; id != agent.ID {
+				t.Fatalf("frame %d player at x=%.2f has ID %q, want the round-1 %q", i, agent.X, agent.ID, id)
+			}
+		}
+	}
+	if analysis.RosterStats != nil {
+		t.Fatalf("RosterStats = %+v, want no remap or drop", *analysis.RosterStats)
+	}
+}
+
 // TestTrimRosterRemapsDroppedObservations pins the remap rule: an ID that the
 // roster bound does not keep is not deleted wholesale. Its observations are
 // attributed to the nearest kept player of the same role when that player was

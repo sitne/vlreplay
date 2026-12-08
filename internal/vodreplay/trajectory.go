@@ -273,7 +273,8 @@ func lintSlotTrajectory(
 			continue
 		}
 		if prev.tMs < roundResetMs && cur.tMs >= roundResetMs {
-			cur.snapBreak = true
+			out = out[:0]
+			cur.snapBreak = false
 			cur.ruleTag = "respawn"
 			out = append(out, cur)
 			continue
@@ -317,6 +318,18 @@ func lintSlotTrajectory(
 			}
 			cur.snapBreak = res.IsTeleport
 			cur.ruleTag = res.Reason
+			if res.IsTeleport {
+				instant := replay.CheckPhysicalMoveEnvelope(spec, replay.MoveCheckInput{
+					AgentName: agentName,
+					MapSlug:   mapSlug,
+					FromCm:    [2]float64{prev.worldX, prev.worldY},
+					ToCm:      [2]float64{cur.worldX, cur.worldY},
+					DtMs:      40,
+				}, allowBuff)
+				if !instant.Plausible {
+					cur.ruleTag = "gap"
+				}
+			}
 			if res.AbilityID != "" {
 				lastAbilityAt[res.AbilityID] = cur.tMs
 				usedPerRound[res.AbilityID]++
@@ -337,6 +350,9 @@ func lintSlotTrajectory(
 		cur.snapBreak = true
 		cur.ruleTag = "gap"
 		out = append(out, cur)
+	}
+	if len(out) > 0 && out[len(out)-1].tMs < roundResetMs {
+		return nil
 	}
 	return out
 }

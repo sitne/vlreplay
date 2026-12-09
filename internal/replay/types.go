@@ -104,15 +104,18 @@ type Round struct {
 // the caller sets it with SetDir. PoseAt reads those binaries lazily through a
 // small cache. v2t bundles keep their poses in memory and ignore Dir.
 type Bundle struct {
-	Version      int      `json:"version"`
-	ReplayID     string   `json:"replayId"`
-	MatchID      string   `json:"matchId"`
-	Branch       string   `json:"branch"`
-	MapURL       string   `json:"mapUrl"`
-	DurationMs   int64    `json:"durationMs"`
-	TimestampUTC string   `json:"timestampUtc"`
-	Players      []Player `json:"players"`
-	Rounds       []Round  `json:"rounds"`
+	Version           int      `json:"version"`
+	ReplayID          string   `json:"replayId"`
+	MatchID           string   `json:"matchId"`
+	Branch            string   `json:"branch"`
+	MapURL            string   `json:"mapUrl"`
+	SourceVODURL      string   `json:"sourceVodUrl,omitempty"`
+	SourceVODFile     string   `json:"sourceVodFile,omitempty"`
+	SourceVODStartSec float64  `json:"sourceVodStartSec,omitempty"`
+	DurationMs        int64    `json:"durationMs"`
+	TimestampUTC      string   `json:"timestampUtc"`
+	Players           []Player `json:"players"`
+	Rounds            []Round  `json:"rounds"`
 
 	Kills                 []KillEvent            `json:"kills"`
 	Damages               []DamageEvent          `json:"damages"`

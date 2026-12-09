@@ -17,10 +17,8 @@ import (
 	"golang.org/x/net/html"
 )
 
-// VLR.gg match pages are fetched and parsed here, in pure Go, so inspecting a
-// match no longer depends on the Python v2t server. The selectors and the
-// normalisation match v2t's src/v2t/ingest/vlr.py so both report the same maps,
-// scores, rosters, and VOD URLs.
+// VLR.gg match pages are fetched and parsed here in pure Go. The selectors and
+// normalisation match v2t's src/v2t/ingest/vlr.py, so both report the same data.
 const (
 	vlrDefaultOrigin = "https://www.vlr.gg"
 	vlrUserAgent     = "vlreplay-ingest/0.1 (polite research client)"
@@ -45,9 +43,8 @@ var vlrAgentSlugOverrides = map[string]string{
 	"kayo":  "kayo",
 }
 
-// vlrTacticalMapSlugs is v2t's TACTICAL_MAP_SLUGS: the maps the extraction
-// pipeline (still run by v2t) can render. A map outside this set is offered as
-// "unsupported" instead of being hidden.
+// vlrTacticalMapSlugs is v2t's TACTICAL_MAP_SLUGS, the maps it can render; any
+// other map is offered as "unsupported" instead of being hidden.
 var vlrTacticalMapSlugs = map[string]bool{
 	"abyss":    true,
 	"ascent":   true,
@@ -64,6 +61,16 @@ var vlrTacticalMapSlugs = map[string]bool{
 	"sunset":   true,
 }
 
+// VLRRoundOutcome is one completed round in a map's round-by-round strip.
+// WinnerTeam is "A" or "B" (match-header order), WinnerSide is "attacker" or
+// "defender", and Outcome is "elim", "defuse", "detonate", "time" or "".
+type VLRRoundOutcome struct {
+	Number     int    `json:"number"`
+	WinnerTeam string `json:"winner_team"`
+	WinnerSide string `json:"winner_side"`
+	Outcome    string `json:"outcome"`
+}
+
 // vlrVodEntry is one VOD link found on a match page, before it is attached to
 // the map whose label or number it names.
 type vlrVodEntry struct {
@@ -73,9 +80,8 @@ type vlrVodEntry struct {
 	Label    string
 }
 
-// InspectVLR fetches match metadata, maps, rosters, and VOD URLs straight from
-// VLR.gg. It validates the input URL first, so lookalike hosts are rejected
-// before any network call.
+// InspectVLR fetches match metadata, maps, rosters and VOD URLs from VLR.gg.
+// It validates the input URL first, so lookalike hosts are rejected.
 func (m *Manager) InspectVLR(vlrURL string) (*VLRInspectResult, error) {
 	matchURL, err := validateVLRURL(vlrURL)
 	if err != nil {
@@ -112,10 +118,8 @@ func (m *Manager) vlrHTTPClient() *http.Client {
 	return &http.Client{Timeout: vlrFetchTimeout}
 }
 
-// fetchVLRMatchPage GETs the match page. Responses that cannot be the page this
-// parser understands — a non-200 status, a non-HTML content type, an empty or
-// oversized body — fail with the reason instead of being parsed into an empty
-// result.
+// fetchVLRMatchPage GETs the match page. A non-200 status, a non-HTML content
+// type or an empty/oversized body fails with the reason instead of parsing empty.
 func (m *Manager) fetchVLRMatchPage(matchURL string) ([]byte, error) {
 	pageURL, err := vlrMatchPageURL(m.vlrOrigin(), matchURL)
 	if err != nil {
@@ -342,10 +346,9 @@ func vlrHeaderTeamName(header *html.Node, modClass string) string {
 	return elementText(node)
 }
 
-// parseVLRMapBlock reads one map's scoreboard: map name, both scores, and both
-// rosters. VLR sometimes lists the teams in the opposite order from the match
-// header; when it does, the scores and rosters are swapped back so team A is
-// always the match header's team A.
+// parseVLRMapBlock reads one map's scoreboard: map name, both scores and both
+// rosters. When VLR lists the teams opposite to the match header, the scores and
+// rosters are swapped back so team A stays the header's team A.
 func parseVLRMapBlock(block *html.Node, mapIndex int, fallbackName, headerTeamA, headerTeamB string) VLRMapInfo {
 	display := fallbackName
 	scoreA, scoreB := 0, 0
@@ -409,7 +412,134 @@ func parseVLRMapBlock(block *html.Node, mapIndex int, fallbackName, headerTeamA,
 		VodURLs:            make([]string, 0, 1),
 		Players:            players,
 		TeamAFirstHalfSide: teamAFirstHalfSide,
+		Rounds:             parseVLRRoundOutcomes(block, swapped, scoreA, scoreB),
 	}
+}
+
+// parseVLRRoundOutcomes reads the per-round strip: each column is one round,
+// with one square per team and the winning square carrying mod-win plus the
+// side (mod-t/mod-ct) and outcome icon.
+func parseVLRRoundOutcomes(block *html.Node, swapped bool, scoreA, scoreB int) []VLRRoundOutcome {
+	rounds := make([]VLRRoundOutcome, 0, 24)
+	root := findElement(block, "div", "vlr-rounds")
+	if root == nil {
+		return rounds
+	}
+
+	type column struct {
+		number    int
+		scoreOne  int
+		scoreTwo  int
+		hasScore  bool
+		winnerIdx int
+		square    *html.Node
+	}
+	columns := make([]column, 0, 24)
+	for _, col := range findElements(root, "div", "vlr-rounds-row-col") {
+		if hasVLRClass(col, "mod-teams") || hasVLRClass(col, "mod-spacing") {
+			continue
+		}
+		number := len(columns) + 1
+		if numNode := findElement(col, "div", "rnd-num"); numNode != nil {
+			if parsed, ok := vlrParseInt(elementText(numNode)); ok && parsed > 0 {
+				number = parsed
+			}
+		}
+		one, two, hasScore := vlrParseRoundScoreTitle(vlrAttr(col, "title"))
+		current := column{number: number, scoreOne: one, scoreTwo: two, hasScore: hasScore, winnerIdx: -1}
+		for index, square := range findElements(col, "div", "rnd-sq") {
+			if hasVLRClass(square, "mod-win") {
+				current.winnerIdx = index
+				current.square = square
+				break
+			}
+		}
+		columns = append(columns, current)
+	}
+	if len(columns) == 0 {
+		return rounds
+	}
+
+	firstTeam := "A"
+	if swapped {
+		firstTeam = "B"
+	}
+	if len(columns) > 0 && columns[len(columns)-1].hasScore {
+		last := columns[len(columns)-1]
+		switch {
+		case last.scoreOne == scoreA && last.scoreTwo == scoreB:
+			firstTeam = "A"
+		case last.scoreOne == scoreB && last.scoreTwo == scoreA:
+			firstTeam = "B"
+		}
+	}
+
+	for _, current := range columns {
+		outcome := VLRRoundOutcome{Number: current.number}
+		if current.winnerIdx == 0 {
+			outcome.WinnerTeam = firstTeam
+		} else if current.winnerIdx == 1 {
+			if firstTeam == "A" {
+				outcome.WinnerTeam = "B"
+			} else {
+				outcome.WinnerTeam = "A"
+			}
+		}
+		if current.square != nil {
+			switch {
+			case hasVLRClass(current.square, "mod-t"):
+				outcome.WinnerSide = "attacker"
+			case hasVLRClass(current.square, "mod-ct"):
+				outcome.WinnerSide = "defender"
+			}
+			outcome.Outcome = vlrRoundOutcomeIcon(current.square)
+		}
+		rounds = append(rounds, outcome)
+	}
+	return rounds
+}
+
+// vlrParseRoundScoreTitle reads the cumulative "a-b" score a round column
+// carries in its title attribute.
+func vlrParseRoundScoreTitle(raw string) (int, int, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), "-")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	one, okOne := vlrParseInt(parts[0])
+	two, okTwo := vlrParseInt(parts[1])
+	if !okOne || !okTwo {
+		return 0, 0, false
+	}
+	return one, two, true
+}
+
+// vlrRoundOutcomeIcon maps the winning square's round icon to a win type.
+func vlrRoundOutcomeIcon(square *html.Node) string {
+	img := findElement(square, "img")
+	raw := ""
+	if img != nil {
+		raw = strings.TrimSpace(vlrAttr(img, "src"))
+		if raw == "" {
+			raw = strings.TrimSpace(vlrAttr(img, "alt"))
+		}
+	}
+	if raw == "" {
+		return ""
+	}
+	cleaned := path.Base(strings.ReplaceAll(raw, `\`, "/"))
+	cleaned = strings.TrimSuffix(cleaned, path.Ext(cleaned))
+	switch strings.ToLower(strings.TrimSpace(cleaned)) {
+	case "elim":
+		return "elim"
+	case "defuse":
+		return "defuse"
+	case "boom", "detonate":
+		return "detonate"
+	case "time":
+		return "time"
+	}
+	return ""
 }
 
 func vlrFirstHalfSide(teamDiv *html.Node) string {
@@ -503,7 +633,7 @@ func parseVLRLegacyPlayers(table *html.Node, team string) []VLRPlayerInfo {
 	return players
 }
 
-// extractVLRVodEntries collects match VOD links from the modern VOD pane and the
+// extractVLRVodEntries collects VOD links from the modern VOD pane and the
 // legacy match-vods container, keeping the map number and label the page states
 // so the links can be attached to the right map afterwards.
 func extractVLRVodEntries(doc *html.Node) []vlrVodEntry {
@@ -583,9 +713,8 @@ func extractVLRVodEntries(doc *html.Node) []vlrVodEntry {
 	return entries
 }
 
-// attachVLRVodsToMaps assigns each VOD link to its map: by the numbered VOD
-// slot, else by the map name in the label, else to the only map when the link
-// is the whole match's.
+// attachVLRVodsToMaps assigns each VOD link to its map by numbered VOD slot, or
+// by the map name in the label, or to the only map when the link is the match's.
 func attachVLRVodsToMaps(maps []VLRMapInfo, entries []vlrVodEntry) {
 	if len(maps) == 0 || len(entries) == 0 {
 		return
@@ -754,8 +883,7 @@ func isVLRDigits(s string) bool {
 	return true
 }
 
-// vlrParseInt parses a cell that holds only digits, like v2t's
-// _parse_optional_int. Anything else ("–", "TBD", "") is not a score.
+// vlrParseInt parses a digits-only cell (v2t's _parse_optional_int).
 func vlrParseInt(raw string) (int, bool) {
 	cleaned := collapseVLRWhitespace(raw)
 	if !isVLRDigits(cleaned) {

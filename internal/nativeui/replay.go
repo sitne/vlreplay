@@ -113,6 +113,7 @@ func (a *App) replayView(c *ui.Context) {
 					canvas.HandleInput(func(ev ui.InputEvent) bool { return p.mapInput(ev) })
 					a.killFeedOverlay(c, p)
 					a.mapFloatingContextOverlay(c, p)
+					a.vodPreviewPanel(c, p)
 					if menu := p.mapMenuState(); menu.open {
 						anchor := ui.Box(c.Key("map-context-anchor")).Absolute().
 							Left(menu.x).Top(menu.y).Width(1).Height(1)
@@ -308,6 +309,11 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		} else {
 			a.pendingClose = true
 		}
+		c.Invalidate()
+		return
+	}
+	if !c.FocusTakesText() && c.Shortcut(ui.Shift, ui.KeyV) && !c.ShortcutRepeated() {
+		a.toggleVODPreview(p)
 		c.Invalidate()
 		return
 	}
@@ -812,6 +818,7 @@ func (a *App) replayActions(c *ui.Context, p *replaySession, ladder labelLadder)
 	// 共有 publishes the board read-only to a loopback URL (share.go): a
 	// second browser follows the host's marks without being able to edit them.
 	a.shareControl(c, p)
+	a.vodPreviewControl(c, p)
 	// 書き出し opens the video-export dialog; it stays disabled while an export
 	// runs so the same replay cannot start a second one.
 	var exportButton ui.Element

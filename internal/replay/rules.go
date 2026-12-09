@@ -55,7 +55,7 @@ const (
 	minSpikeMs = 10_000
 	maxSpikeMs = 120_000
 	minRoundMs = 30_000
-	maxRoundMs = 600_000
+	maxRoundMs = 180_000
 )
 
 // ruleNoiseMs is the measurement slack the derivation tolerates before it
@@ -162,28 +162,24 @@ func deriveSpikeMs(rounds []Round) (int64, bool) {
 	return roundToWholeMs(median, 1_000), true
 }
 
-// deriveRoundMs returns the live round clock the bundle's plant-free rounds
-// prove. Such a round can only have ended by elimination or by the round clock
-// running out, so its lived span is a lower bound on the clock; the longest one
-// wins. A span that does not outlast the default by ruleSlackMs proves nothing
-// (early eliminations are normal and producers place buyEndMs a little early),
-// so the default stands. The derived value is rounded up to the next second: a
-// round that lived 119.9 s means the clock is at least 120 s.
+// deriveRoundMs returns the live round clock the bundle's observed post-round
+// timestamps prove. Only a plant-free round whose postRoundMs really opens a
+// post-round window is evidence: a VOD round carries no such timestamp and its
+// span also covers pauses and the post-round, so it may not move the clock. A
+// span must outlast the default by ruleSlackMs (early eliminations are normal
+// and producers place buyEndMs a little early) and is rounded up to the next
+// second: a round that lived 119.9 s means the clock is at least 120 s.
 func deriveRoundMs(rounds []Round) (int64, bool) {
 	var longest int64
 	observed := false
 	for i := range rounds {
 		round := &rounds[i]
-		if round.PlantMs != nil {
-			// The spike timer replaces the round clock after a plant, so a
-			// planted round may legitimately outlive the round clock.
+		if round.PlantMs != nil || !hasPostPhase(round) {
+			// The spike timer replaces the clock after a plant, and a VOD
+			// round without a post window says nothing about the clock.
 			continue
 		}
-		stop := round.EndMs
-		if round.PostRoundMs != nil && *round.PostRoundMs >= round.BuyEndMs && *round.PostRoundMs <= round.EndMs {
-			stop = *round.PostRoundMs
-		}
-		if span := stop - round.BuyEndMs; span > longest {
+		if span := *round.PostRoundMs - round.BuyEndMs; span > longest {
 			longest = span
 		}
 		observed = true

@@ -181,9 +181,11 @@ func (a *App) vodAnalyzeRequest() (ingest.StartVODJobRequest, string) {
 	}
 	mapName := mapChoiceName(a.availableMaps(), key)
 	var players []ingest.VLRPlayerInfo
+	var vlrRounds []ingest.VLRRoundOutcome
 	var teamAFirstHalfSide string
 	if vlrMap, ok := a.vodAnalyzeVLRMap(mapName); ok {
 		players = vlrMap.Players
+		vlrRounds = vlrMap.Rounds
 		teamAFirstHalfSide = vlrMap.TeamAFirstHalfSide
 	}
 	return ingest.StartVODJobRequest{
@@ -193,6 +195,7 @@ func (a *App) vodAnalyzeRequest() (ingest.StartVODJobRequest, string) {
 		FPS:                fps,
 		MapName:            mapName,
 		Players:            players,
+		Rounds:             vlrRounds,
 		TeamAFirstHalfSide: teamAFirstHalfSide,
 		Title:              strings.TrimSpace(p.vodAnalyzeTitle),
 	}, ""

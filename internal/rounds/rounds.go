@@ -6,9 +6,8 @@ import (
 	"sort"
 )
 
-// Vote window bounds. Three samples is the default: it rejects a single-frame
-// misread while keeping boundary detection close to the frame where a value
-// changed. Five samples smooths more but confirms later.
+// Vote window bounds. Three samples rejects a single-frame misread while keeping
+// boundary detection close to the change; five smooths more but confirms later.
 const (
 	// MinVoteWindow is the smallest supported vote window.
 	MinVoteWindow = 3
@@ -48,8 +47,8 @@ const (
 var (
 	// ErrVoteWindow reports an Options.VoteWindow outside the supported range.
 	ErrVoteWindow = errors.New("rounds: vote window must be between 3 and 5")
-	// ErrObservationOrder reports an observation that is earlier than the
-	// previous one. Observations must stay in non-decreasing time order.
+	// ErrObservationOrder reports an observation earlier than the previous one
+	// (observations stay in non-decreasing time order).
 	ErrObservationOrder = errors.New("rounds: observations must be in non-decreasing time order")
 )
 
@@ -93,9 +92,12 @@ type Round struct {
 	ScoreDef   int       `json:"scoreDef"`
 	Confidence float64   `json:"confidence"`
 	StartKind  StartKind `json:"startKind"`
-	// BuyEndMs is the observed barrier drop after a StartBuy start; 0 means
-	// the buy window was not measured.
+	// BuyEndMs is the observed barrier drop after a StartBuy start; 0 means the
+	// buy window was not measured.
 	BuyEndMs int64 `json:"buyEndMs"`
+	// Result is the authoritative win type ("elim", "defuse", "detonate",
+	// "time"), when one was supplied by VLR alignment.
+	Result string `json:"result,omitempty"`
 }
 
 // Segmenter accumulates HUD observations and estimates round segments. It is
@@ -413,9 +415,8 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 			lastT = ts.tMs
 		}
 		primary = append(primary, filtered...)
-		// An initial buy-phase reading is not a rising edge, but it is still
-		// evidence that the stream starts in a buy phase. Keep it when it lands
-		// on the stream start so the first boundary gets the stronger evidence.
+		// An initial buy-phase reading is not a rising edge, but it is evidence
+		// that the stream starts in a buy phase: keep it on the stream start.
 		for _, start := range buyStarts {
 			if start.tMs == firstMs {
 				primary = append(primary, start)

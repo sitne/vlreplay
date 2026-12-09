@@ -345,10 +345,11 @@ func TestBuildRejectsAnOverfullRoster(t *testing.T) {
 	}
 }
 
-// TestBuildHidesStaleTrack checks a track that stops being detected disappears
-// instead of freezing: an unobserved frame is written as the zero pose with the
-// valid bit clear, which the viewer hides.
-func TestBuildHidesStaleTrack(t *testing.T) {
+// TestBuildHoldsStaleTrackAtTheLastConfirmedSpot checks a track that stops
+// being detected stays on the map: the last confirmed coordinates are held with
+// the valid bit clear, which the viewer draws as a dimmed estimated icon
+// instead of dropping the player.
+func TestBuildHoldsStaleTrackAtTheLastConfirmedSpot(t *testing.T) {
 	dir := t.TempDir()
 	m := testMapAsset(t)
 	// slot 0 is tracked for the whole round, slot 1 only for its first 500 ms.
@@ -380,8 +381,10 @@ func TestBuildHidesStaleTrack(t *testing.T) {
 	if pose.Valid {
 		t.Fatalf("stale track is still valid at 9000 ms: %+v", pose)
 	}
-	if pose.X != 0 || pose.Y != 0 {
-		t.Errorf("stale pose = (%.3f, %.3f), want the hidden (0, 0)", pose.X, pose.Y)
+	wantX, wantY := worldPath(500, 1)
+	if math.Abs(pose.X-wantX) > 1 || math.Abs(pose.Y-wantY) > 1 {
+		t.Errorf("stale pose = (%.3f, %.3f), want the last confirmed (%.3f, %.3f)",
+			pose.X, pose.Y, wantX, wantY)
 	}
 	if live := bundle.PoseAt(0, 9_000)[0]; !live.Valid {
 		t.Errorf("the continuously tracked slot lost its pose at 9000 ms: %+v", live)

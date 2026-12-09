@@ -1656,9 +1656,9 @@ func drawDeathMarks(p *replaySession, pt *ui.Painter, vp mapViewport) {
 }
 
 // drawPlayerIcons paints the living players as their agent icon in a
-// team-colored ring, with a facing arrow, an hp/shield/overheal arc around the
-// ring, a spike badge and a focus ring. A dead player without a death mark is
-// shown as a dim disc at the frozen pose the movement stream keeps.
+// team-colored ring, with a facing arrow, hp/overheal arcs and a spike badge. An
+// alive player at an unconfirmed position is dimmed with a dashed ring; a dead
+// player without a death mark is a dim disc.
 //
 // The icon bitmaps come from the session's own map (p.icons), not the App, so
 // the export worker can paint a snapshot whose bitmaps belong to it alone.
@@ -1672,11 +1672,10 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		if !pv.present {
 			continue
 		}
-		if !pv.poseValid {
-			// No live movement sample yet (the buy phase of some vlrr replays):
-			// the frame keeps the spawn coordinates but marks the pose invalid.
-			// A dim disc at that spot explains the map instead of an empty one.
-			if pv.x == 0 && pv.y == 0 {
+		if !pv.alive {
+			// The death cross already marks where this player fell; draw the
+			// dim disc only when the frame gave no death position.
+			if pv.hasDeath || (pv.x == 0 && pv.y == 0) {
 				continue
 			}
 			x, y := vp.worldToCanvas(p.mapAsset, p.rotation, pv.x, pv.y)
@@ -1684,8 +1683,11 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 				continue
 			}
 			col := teamColor(pv.team)
-			fillCircle(pt, float32(x), float32(y), radius*0.6, col.Alpha(0.25))
-			strokeCircle(pt, float32(x), float32(y), radius*0.6, 1, col.Alpha(0.45))
+			fillCircle(pt, float32(x), float32(y), radius*0.7, col.Alpha(0.22))
+			strokeCircle(pt, float32(x), float32(y), radius*0.7, 1, col.Alpha(0.4))
+			continue
+		}
+		if pv.x == 0 && pv.y == 0 {
 			continue
 		}
 		x, y := vp.worldToCanvas(p.mapAsset, p.rotation, pv.x, pv.y)
@@ -1696,14 +1698,10 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		col := teamColor(pv.team)
 		ring := teamRingColor(pv.team)
 
-		if !pv.alive {
-			// The death cross already marks where this player fell; draw the
-			// dim disc only when the frame gave no death position.
-			if pv.hasDeath {
-				continue
-			}
-			fillCircle(pt, cx, cy, radius*0.7, col.Alpha(0.22))
-			strokeCircle(pt, cx, cy, radius*0.7, 1, col.Alpha(0.4))
+		if !pv.poseValid {
+			// Alive but unobserved: the real icon dimmed with a dashed ring
+			// keeps every agent on the map while the estimate stays visible.
+			drawEstimatedPlayerIcon(p, pt, pv, cx, cy, radius)
 			continue
 		}
 
@@ -1757,6 +1755,25 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			strokeCircle(pt, cx+r*0.78, cy-r*0.78, 4.5, 1.2, ui.Hex(colorBGDeep))
 		}
 	}
+}
+
+// drawEstimatedPlayerIcon paints an alive player's icon at reduced opacity.
+func drawEstimatedPlayerIcon(p *replaySession, pt *ui.Painter, pv *playerVisual, cx, cy, r float32) {
+	const alpha float32 = 0.55
+	box := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
+	fillCircle(pt, cx, cy, r+1.5, ui.Hex(colorBGDeep).Alpha(0.45))
+	fillCircle(pt, cx, cy, r, ui.Hex("#0f172a").Alpha(0.45))
+	if bm := agentIconFrom(p.icons, pv.agentUUID); bm != nil {
+		w, h := bm.Size()
+		pt.Clip(box, r, func() {
+			pt.ImageRegion(bm, ui.Rect{W: float32(w), H: float32(h)}, box,
+				ui.ImageOptions{Tint: ui.Hex(colorText).Alpha(alpha)})
+		})
+	} else if initials := agentInitials(pv.agentName); initials != "" {
+		size := r * 0.85
+		pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText).Alpha(alpha))
+	}
+	strokeCircleDashed(pt, cx, cy, r, 1.6, teamRingColor(pv.team).Alpha(alpha))
 }
 
 // The hp arc around a player icon's team ring (MAP-25), drawn as drawPlayer in

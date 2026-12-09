@@ -128,6 +128,8 @@ type App struct {
 
 	rep *replaySession
 
+	vodPreview vodPreviewState
+
 	drawer     drawerState
 	watchparty watchpartyState
 
@@ -304,6 +306,9 @@ func (a *App) View(c *ui.Context) {
 	c.SetTheme(a.theme)
 	a.globalKeys(c)
 	a.applyPending()
+	if a.screen != screenReplay && a.vodPreview.open {
+		a.closeVODPreview()
+	}
 	a.applyShell()
 	a.pumpJobs(c)
 	a.pumpExport(c)
@@ -350,7 +355,11 @@ func (a *App) hasActiveWorkForClose() bool {
 		a.picker.vodCancelBusy || a.picker.vrfScanning || a.picker.vrfUploading {
 		return true
 	}
-	return activeJobCount(a.jobs) > 0
+	if activeJobCount(a.jobs) > 0 {
+		return true
+	}
+	a.closeVODPreview()
+	return false
 }
 
 func (a *App) globalKeys(c *ui.Context) {
@@ -438,6 +447,7 @@ func (a *App) applyPending() {
 	}
 	if a.pendingClose {
 		a.pendingClose = false
+		a.closeVODPreview()
 		if a.rep != nil {
 			a.lastReplayID = a.rep.id
 		}

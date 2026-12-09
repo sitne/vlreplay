@@ -27,9 +27,8 @@ const (
 	// internal/rounds vote window assumes.
 	DefaultFPS = vodanalyze.DefaultFPS
 
-	// Stage names reported through Options.Progress, in execution order, plus
-	// the per-window StageWindow. StageOCR and StageDetect are reported once per
-	// analyzed frame.
+	// Stage names reported through Options.Progress in execution order, plus the
+	// per-window StageWindow; StageOCR and StageDetect repeat per analyzed frame.
 	StageTools   = "tools"
 	StageExtract = "extract"
 	StageOCR     = "ocr"
@@ -42,7 +41,7 @@ const (
 	// DefaultMaxConsecutiveOCRFailures is the zero-fps fallback at the default 2 FPS.
 	DefaultMaxConsecutiveOCRFailures = 10
 
-	// defaultMaxOCROutageSeconds is the wall-clock span the frame threshold scales from.
+	// defaultMaxOCROutageSeconds is the wall-clock span the threshold scales from.
 	defaultMaxOCROutageSeconds = 5.0
 
 	// BuyPhaseSeconds is the VALORANT buy-phase length the timer-based inference
@@ -57,8 +56,8 @@ const (
 
 // Errors callers can match with errors.Is.
 var (
-	// ErrNoMapName reports that Options.MapName is empty. The map name is part
-	// of both the analysis and the bundle contract.
+	// ErrNoMapName reports that Options.MapName is empty, for the analysis and
+	// the bundle alike.
 	ErrNoMapName = errors.New("vodpipeline: map name is required")
 	// ErrNoBundleDir reports that Options.BundleDir is empty.
 	ErrNoBundleDir = errors.New("vodpipeline: bundle directory is required")
@@ -121,8 +120,8 @@ type OCR interface {
 
 // Options describes one VOD-to-bundle run.
 type Options struct {
-	// URL is the VOD page URL. It is required when Source is nil and is
-	// validated by internal/vod (YouTube or Twitch http(s) only).
+	// URL is the VOD page URL. It is required when Source is nil and must be a
+	// YouTube or Twitch http(s) URL; it is copied into the bundle for preview.
 	URL string
 	// StartSec and EndSec select the analyzed range on the VOD clock. They are
 	// required and validated by internal/vodanalyze and internal/vod.
@@ -132,9 +131,8 @@ type Options struct {
 	// The extraction may lower it to fit its frame budget; Result.EffectiveFPS
 	// reports the rate the analysis used.
 	FPS float64
-	// MaxWindowSeconds bounds one analysis window. Zero keeps the whole range in
-	// one window; a negative or non-finite value is an error. Values above
-	// internal/vodanalyze's range limit are capped, and the CLI/ingest pass 1800.
+	// MaxWindowSeconds bounds one analysis window; zero keeps the whole range in
+	// one window and a negative or non-finite value is an error. The CLI passes 1800.
 	MaxWindowSeconds float64
 	// MapName is the map slug (for example "ascent") recorded in the analysis
 	// and resolved in the asset metadata for the bundle.
@@ -211,6 +209,9 @@ type Options struct {
 	// VoteWindow is the internal/rounds vote window (3..5). Zero selects the
 	// package default.
 	VoteWindow int
+	// VLRRounds, when non-empty, is the authoritative per-round winner/outcome
+	// table from VLR.gg used to correct the estimated rounds.
+	VLRRounds []rounds.VLRRoundTruth
 	// MaxConsecutiveOCRFailures is how many consecutive frames with no
 	// readable HUD field are tolerated before a warning is recorded. Zero
 	// selects five seconds scaled by the run's effective FPS (10 frames at the
@@ -347,6 +348,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vodpipeline: estimate rounds: %w", err)
 	}
+	if len(opts.VLRRounds) > 0 {
+		estimated = rounds.AlignWithVLR(estimated, opts.VLRRounds)
+	}
 	var (
 		stoppedAt  float64
 		stopReason string
@@ -359,6 +363,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			estimated, err = estimateToStop(sampler, stop, cfg.voteWindow)
 			if err != nil {
 				return nil, err
+			}
+			if len(opts.VLRRounds) > 0 {
+				estimated = rounds.AlignWithVLR(estimated, opts.VLRRounds)
 			}
 		}
 		if stopCuts(stop, dataEndMs, cfg.startSec, cfg.endSec) {
@@ -396,6 +403,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		RosterPlayers:      opts.RosterPlayers,
 		TeamAFirstHalfSide: opts.TeamAFirstHalfSide,
 		CardEconomies:      cardEconomies,
+		SourceVODURL:       cfg.url,
+		SourceVODStartSec:  cfg.startSec,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("vodpipeline: build replay bundle: %w", err)

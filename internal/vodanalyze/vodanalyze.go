@@ -12,7 +12,7 @@
 //     vod.EnsureTools and vod.ExtractFrames; tests can inject a synthetic
 //     source and never touch the network.
 //   - minimap.Detector finds markers in one frame. The default is
-//     minimap.ClassicalDetector, built from the caller's assets.
+//     minimap.ClassicalDetector; an ONNX model under the data directory wins.
 //
 // Alignment happens once, on the first frame that aligns: a broadcast keeps the
 // minimap slot fixed, and minimap.ClassicalDetector is built for one Transform,
@@ -30,11 +30,14 @@ import (
 	"image"
 	"image/draw"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/sitne/vlreplay/internal/assets"
+	"github.com/sitne/vlreplay/internal/infer"
 	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/vod"
@@ -383,6 +386,13 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		roi = transform.ROI(cfg.pad)
 	}
 	tracker := newTracker(cfg.tracking, cfg.fps, cfg.mapAsset)
+	fixedTracker := newFixedSlotTracker(cfg.attack, cfg.defense, cfg.fps, cfg.mapAsset, cfg.mapName)
+	var updater frameUpdater = tracker
+	profiles := agentProfiles(tracker.profiles)
+	if fixedTracker != nil {
+		updater = fixedTracker
+		profiles = fixedTracker.profiles
+	}
 
 	// Until the minimap slot is known every leading frame is only a candidate
 	// for alignment. Frames whose alignment fails or is too weak are skipped;
@@ -409,6 +419,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	var utilCol *minimapUtilCollector
 	var portraitMatcher *sideHUDPortraitMatcher
 	var kfCol *killFeedCollector
+	var onnxDetector *minimap.ONNXDetector
 	if len(cfg.agentIcons) > 0 {
 		portraitMatcher = newSideHUDPortraitMatcher(cfg.agentIcons)
 		kfCol = newKillFeedCollector(cfg.agentIcons, cfg.attack, cfg.defense)
@@ -416,6 +427,9 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	defer func() {
 		if pool != nil {
 			_ = pool.close()
+		}
+		if onnxDetector != nil {
+			_ = onnxDetector.Close()
 		}
 	}()
 
@@ -456,17 +470,24 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			default:
 				return nil
 			}
-			classical, err := cfg.newDetector(best)
+			next, onnxDet, err := cfg.newDetector(ctx, best)
 			if err != nil {
 				return err
 			}
-			if missing := classical.MissingTemplates(); len(missing) > 0 {
-				analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
-					"%d agent templates are missing: %s", len(missing), strings.Join(missing, ", ")))
+			if onnxDet != nil {
+				onnxDetector = onnxDet
+				roi = best.ROI(cfg.pad)
+				analysis.Warnings = append(analysis.Warnings,
+					fmt.Sprintf("minimap detector: using the ONNX model %s", cfg.onnxModel))
+			} else if classical, ok := next.(*minimap.ClassicalDetector); ok {
+				if missing := classical.MissingTemplates(); len(missing) > 0 {
+					analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
+						"%d agent templates are missing: %s", len(missing), strings.Join(missing, ", ")))
+				}
+				roi = classical.ROI()
 			}
-			detector = classical
+			detector = next
 			transform = best
-			roi = classical.ROI()
 			analysis.Transform = transformRecord(best)
 			searching = false
 		}
@@ -488,7 +509,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 		if pool == nil {
 			if _, safe := detector.(*minimap.ClassicalDetector); safe && runtime.NumCPU() > 1 {
-				pool = startDetectPool(detector, roi, transform, tracker, analysis)
+				pool = startDetectPool(detector, roi, transform, updater, analysis)
 			}
 		}
 		if pool != nil {
@@ -505,7 +526,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 		analysis.Frames = append(analysis.Frames, Frame{
 			TMs:    frame.TMs,
-			Agents: tracker.updateAt(frameIndex, frame.TMs, candidates, transform),
+			Agents: updater.updateAt(frameIndex, frame.TMs, candidates, transform),
 		})
 		frameIndex++
 		return nil
@@ -571,7 +592,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 	}
 	backfillAgentLabels(analysis.Frames)
-	analysis.Profiles = AgentProfiles(tracker.profiles)
+	analysis.Profiles = AgentProfiles(profiles)
 	if !cfg.deferRosterTrim {
 		var rosterStats RosterStats
 		analysis.Frames, rosterStats = trimRosterOn(analysis.Frames, cfg.maxRoster, cfg.fps,
@@ -633,6 +654,11 @@ type config struct {
 	tracking        TrackingOptions
 	maxRoster       int
 	deferRosterTrim bool
+
+	dataDir     string
+	onnxModel   string
+	onnxClasses string
+	onnxReady   bool
 }
 
 // prepare validates Options and resolves the default detector's inputs.
@@ -680,6 +706,8 @@ func prepare(opts Options) (*config, error) {
 		}
 	}
 	cfg.uvPerCm = uvPerCmForMap(cfg.mapAsset)
+	cfg.attack = uniqueAgents(opts.AttackAgents)
+	cfg.defense = uniqueAgents(opts.DefenseAgents)
 	if cfg.detector != nil {
 		transform := opts.Transform.Normalized()
 		if transform.Size <= 0 {
@@ -688,9 +716,6 @@ func prepare(opts Options) (*config, error) {
 		cfg.transform = transform
 		return cfg, nil
 	}
-
-	cfg.attack = uniqueAgents(opts.AttackAgents)
-	cfg.defense = uniqueAgents(opts.DefenseAgents)
 	if len(cfg.attack)+len(cfg.defense) == 0 {
 		return nil, ErrNoAgents
 	}
@@ -751,11 +776,72 @@ func prepare(opts Options) (*config, error) {
 			return minimap.AlignMinimap(frame, mapImage, alignOptions)
 		}
 	}
+	cfg.dataDir = onnxDataDir(opts)
+	cfg.onnxModel, cfg.onnxClasses, cfg.onnxReady = minimap.ResolveONNXModel(cfg.dataDir)
 	return cfg, nil
 }
 
-// newDetector builds the default classical detector for the aligned transform.
-func (c *config) newDetector(transform minimap.Transform) (*minimap.ClassicalDetector, error) {
+func onnxDataDir(opts Options) string {
+	if dir := strings.TrimSpace(opts.DataDir); dir != "" {
+		return dir
+	}
+	if opts.Store == nil {
+		return ""
+	}
+	for _, key := range []string{"VLREPLAY_DATA_DIR", "V2T_GO_DATA_DIR"} {
+		if dir := strings.TrimSpace(os.Getenv(key)); dir != "" {
+			return dir
+		}
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, "vlreplay")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".vlreplay")
+	}
+	return ""
+}
+
+func onnxRuntimePath(ctx context.Context, dataDir string) (string, bool) {
+	if path := strings.TrimSpace(os.Getenv("VLREPLAY_ONNXRUNTIME_DLL")); path != "" {
+		if st, err := os.Stat(path); err == nil && !st.IsDir() {
+			return path, true
+		}
+		return "", false
+	}
+	if strings.TrimSpace(dataDir) == "" {
+		return "", false
+	}
+	dll := filepath.Join(dataDir, "runtime", "onnxruntime.dll")
+	if st, err := os.Stat(dll); err != nil || st.IsDir() {
+		return "", false
+	}
+	path, err := infer.ResolveRuntime(ctx, dataDir)
+	if err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+// newDetector builds the default detector for the aligned transform.
+func (c *config) newDetector(ctx context.Context, transform minimap.Transform) (minimap.Detector, *minimap.ONNXDetector, error) {
+	if c.onnxReady {
+		if runtimePath, ok := onnxRuntimePath(ctx, c.dataDir); ok {
+			detector, err := minimap.NewONNXDetector(minimap.ONNXConfig{
+				ModelPath:     c.onnxModel,
+				ClassesPath:   c.onnxClasses,
+				RuntimePath:   runtimePath,
+				Transform:     transform,
+				AttackAgents:  c.attack,
+				DefenseAgents: c.defense,
+				Map:           c.mapImage,
+				Background:    c.background,
+			})
+			if err == nil {
+				return detector, detector, nil
+			}
+		}
+	}
 	detector, err := minimap.NewClassicalDetector(minimap.ClassicalConfig{
 		Transform:     transform,
 		AgentIcons:    c.agentIcons,
@@ -766,9 +852,9 @@ func (c *config) newDetector(transform minimap.Transform) (*minimap.ClassicalDet
 		Pad:           c.pad,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("vodanalyze: build classical detector: %w", err)
+		return nil, nil, fmt.Errorf("vodanalyze: build classical detector: %w", err)
 	}
-	return detector, nil
+	return detector, nil, nil
 }
 
 // normalizeRange validates the requested window.
@@ -910,7 +996,7 @@ type detectPool struct {
 	wg       sync.WaitGroup
 }
 
-func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform minimap.Transform, tracker *tracker, analysis *Analysis) *detectPool {
+func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform minimap.Transform, tracker frameUpdater, analysis *Analysis) *detectPool {
 	workers := runtime.NumCPU()
 	if workers > 8 {
 		workers = 8

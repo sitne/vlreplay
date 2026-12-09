@@ -98,12 +98,7 @@ type ClassicalDetector struct {
 	nmsDist       int
 	nmsRadius     int
 	mergeDist     float64
-	viewRad       int
-	coneMask      []bool
-	tipMask       []bool
-	coneBins      []int
-	tipBins       []int
-	binAngles     [72]float64
+	view          *viewCone
 	mapAlpha      *floatImage
 	background    *rgbImage
 	backgroundOK  bool
@@ -206,32 +201,7 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 		d.sameAgentDistance = floor
 	}
 
-	// View cone bins: 72 bins over a radius-25*scale patch.
-	d.viewRad = int(math.Ceil(25 * d.scale))
-	grid := 2*d.viewRad + 1
-	d.coneMask = make([]bool, grid*grid)
-	d.tipMask = make([]bool, grid*grid)
-	d.coneBins = make([]int, grid*grid)
-	d.tipBins = make([]int, grid*grid)
-	for y := 0; y < grid; y++ {
-		vy := float64(y - d.viewRad)
-		for x := 0; x < grid; x++ {
-			vx := float64(x - d.viewRad)
-			dist := math.Hypot(vx, vy)
-			i := y*grid + x
-			d.coneMask[i] = dist >= 10.5*d.scale && dist <= 24.5*d.scale
-			d.tipMask[i] = dist >= 7.0*d.scale && dist <= 12.5*d.scale
-			bin := int((math.Atan2(vy, vx)+math.Pi)/(2*math.Pi)*72) % 72
-			if bin < 0 {
-				bin += 72
-			}
-			d.coneBins[i] = bin
-			d.tipBins[i] = bin
-		}
-	}
-	for i := 0; i < 72; i++ {
-		d.binAngles[i] = -math.Pi + (float64(i)+0.5)*(2*math.Pi/72)
-	}
+	d.view = newViewCone(d.scale)
 
 	if cfg.Map != nil {
 		alpha := alphaMask01(cfg.Map)
@@ -310,33 +280,7 @@ func (d *ClassicalDetector) Detect(frame image.Image, roi image.Rectangle) ([]Ca
 	}
 
 	// HSV ring masks.
-	red := make([]bool, n)
-	teal := make([]bool, n)
-	white := make([]bool, n)
-	for i := 0; i < n; i++ {
-		hh, ss, vv := hue[i], sat[i], val[i]
-		red[i] = (hh <= 16 || hh >= 158) && ss >= 50 && vv >= 75
-		teal[i] = hh >= 70 && hh <= 108 && ss >= 45 && vv >= 85
-		white[i] = ss <= 55 && vv >= 195
-	}
-
-	ringAtkRaw, atkMaskF := donutRing(andMask(red, playable), w, h, d.ringRIn, d.ringROut, d.centerR)
-	ringDefRaw, defMaskF := donutRing(andMask(teal, playable), w, h, d.ringRIn, d.ringROut, d.centerR)
-	ringWhite, _ := donutRing(andMask(white, playable), w, h, d.ringRIn, d.ringROut, d.centerR)
-
-	// Suppress cross-team ring bleed in a local 7x7 ellipse.
-	atkDil := crossDilate(ringAtkRaw, w, h)
-	defDil := crossDilate(ringDefRaw, w, h)
-	ringAtk := make([]float32, n)
-	ringDef := make([]float32, n)
-	for i := 0; i < n; i++ {
-		if ringAtkRaw[i] > defDil[i] {
-			ringAtk[i] = ringAtkRaw[i]
-		}
-		if ringDefRaw[i] > atkDil[i] {
-			ringDef[i] = ringDefRaw[i]
-		}
-	}
+	rings := computeRingField(crop, hue, sat, val, playable, d.ringRIn, d.ringROut, d.centerR)
 
 	// Foreground difference from the static background + local contrast.
 	diff := make([]float32, n)
@@ -415,10 +359,10 @@ func (d *ClassicalDetector) Detect(frame image.Image, roi image.Rectangle) ([]Ca
 	}
 
 	originX, originY := clamped.Min.X, clamped.Min.Y
-	atkRaw := d.extractRole(RoleAttack, d.attack, faceMaps, ringAtk, defDil, ringWhite,
-		baseValid, atkMaskF, coneEnergy, crop, originX, originY)
-	defRaw := d.extractRole(RoleDefense, d.defense, faceMaps, ringDef, atkDil, ringWhite,
-		baseValid, defMaskF, coneEnergy, crop, originX, originY)
+	atkRaw := d.extractRole(RoleAttack, d.attack, faceMaps, rings.atk, rings.defDil, rings.white,
+		baseValid, rings.atkMask, coneEnergy, crop, originX, originY)
+	defRaw := d.extractRole(RoleDefense, d.defense, faceMaps, rings.def, rings.atkDil, rings.white,
+		baseValid, rings.defMask, coneEnergy, crop, originX, originY)
 	atk := suppressCrossTeamBleed(atkRaw, defRaw, d.scale)
 	def := suppressCrossTeamBleed(defRaw, atkRaw, d.scale)
 
@@ -714,7 +658,7 @@ func (d *ClassicalDetector) extractRole(
 		bestAgent, bestScore := decideAgent(scores, agentMargin)
 		rScore := max3x3(ringTeam, p.x, p.y, img.w, img.h)
 		wScore := max3x3(ringWhite, p.x, p.y, img.w, img.h)
-		dx, dy, conf := d.estimateView(p.x, p.y, coneEnergy, teamMaskF, img.w, img.h)
+		dx, dy, conf := d.view.estimate(p.x, p.y, coneEnergy, teamMaskF, img.w, img.h)
 		out = append(out, Candidate{
 			PX:             float64(originX + p.x),
 			PY:             float64(originY + p.y),
@@ -754,10 +698,50 @@ func max3x3(src []float32, x, y, w, h int) float64 {
 	return best
 }
 
-// estimateView mirrors v2t's _estimate_view_dir: 72-bin cone/tip histograms,
+type viewCone struct {
+	viewRad   int
+	coneMask  []bool
+	tipMask   []bool
+	coneBins  []int
+	tipBins   []int
+	binAngles [72]float64
+}
+
+// newViewCone builds the view-cone bins: 72 bins over a radius-25*scale patch.
+func newViewCone(scale float64) *viewCone {
+	v := &viewCone{}
+	v.viewRad = int(math.Ceil(25 * scale))
+	grid := 2*v.viewRad + 1
+	v.coneMask = make([]bool, grid*grid)
+	v.tipMask = make([]bool, grid*grid)
+	v.coneBins = make([]int, grid*grid)
+	v.tipBins = make([]int, grid*grid)
+	for y := 0; y < grid; y++ {
+		vy := float64(y - v.viewRad)
+		for x := 0; x < grid; x++ {
+			vx := float64(x - v.viewRad)
+			dist := math.Hypot(vx, vy)
+			i := y*grid + x
+			v.coneMask[i] = dist >= 10.5*scale && dist <= 24.5*scale
+			v.tipMask[i] = dist >= 7.0*scale && dist <= 12.5*scale
+			bin := int((math.Atan2(vy, vx)+math.Pi)/(2*math.Pi)*72) % 72
+			if bin < 0 {
+				bin += 72
+			}
+			v.coneBins[i] = bin
+			v.tipBins[i] = bin
+		}
+	}
+	for i := 0; i < 72; i++ {
+		v.binAngles[i] = -math.Pi + (float64(i)+0.5)*(2*math.Pi/72)
+	}
+	return v
+}
+
+// estimate mirrors v2t's _estimate_view_dir: 72-bin cone/tip histograms,
 // circular Hanning smoothing, and a weighted direction vector.
-func (d *ClassicalDetector) estimateView(cx, cy int, coneEnergy, teamMask []float32, w, h int) (float64, float64, float64) {
-	vr := d.viewRad
+func (v *viewCone) estimate(cx, cy int, coneEnergy, teamMask []float32, w, h int) (float64, float64, float64) {
+	vr := v.viewRad
 	if cx-vr < 0 || cy-vr < 0 || cx+vr >= w || cy+vr >= h {
 		return 1, 0, 0
 	}
@@ -767,11 +751,11 @@ func (d *ClassicalDetector) estimateView(cx, cy int, coneEnergy, teamMask []floa
 		row := (cy-vr+gy)*w + cx - vr
 		for gx := 0; gx < grid; gx++ {
 			i := gy*grid + gx
-			if d.coneMask[i] {
-				coneHist[d.coneBins[i]] += float64(coneEnergy[row+gx])
+			if v.coneMask[i] {
+				coneHist[v.coneBins[i]] += float64(coneEnergy[row+gx])
 			}
-			if d.tipMask[i] {
-				tipHist[d.tipBins[i]] += float64(teamMask[row+gx])
+			if v.tipMask[i] {
+				tipHist[v.tipBins[i]] += float64(teamMask[row+gx])
 			}
 		}
 	}
@@ -806,14 +790,66 @@ func (d *ClassicalDetector) estimateView(cx, cy int, coneEnergy, teamMask []floa
 	for delta := -3; delta <= 3; delta++ {
 		idx := (peak + delta + 72) % 72
 		weight := math.Max(0, comb[idx])
-		vx += weight * math.Cos(d.binAngles[idx])
-		vy += weight * math.Sin(d.binAngles[idx])
+		vx += weight * math.Cos(v.binAngles[idx])
+		vy += weight * math.Sin(v.binAngles[idx])
 	}
 	norm := math.Hypot(vx, vy)
 	if norm == 0 {
 		norm = 1
 	}
 	return vx / norm, vy / norm, conf
+}
+
+type ringField struct {
+	atk     []float32
+	def     []float32
+	white   []float32
+	atkMask []float32
+	defMask []float32
+	atkDil  []float32
+	defDil  []float32
+}
+
+// computeRingField builds the HSV ring masks and donut scores for one crop.
+func computeRingField(img *rgbImage, hue, sat, val []uint8, playable []bool, rIn, rOut, centerR float64) *ringField {
+	w, h := img.w, img.h
+	n := w * h
+	red := make([]bool, n)
+	teal := make([]bool, n)
+	white := make([]bool, n)
+	for i := 0; i < n; i++ {
+		hh, ss, vv := hue[i], sat[i], val[i]
+		red[i] = (hh <= 16 || hh >= 158) && ss >= 50 && vv >= 75
+		teal[i] = hh >= 70 && hh <= 108 && ss >= 45 && vv >= 85
+		white[i] = ss <= 55 && vv >= 195
+	}
+
+	ringAtkRaw, atkMaskF := donutRing(andMask(red, playable), w, h, rIn, rOut, centerR)
+	ringDefRaw, defMaskF := donutRing(andMask(teal, playable), w, h, rIn, rOut, centerR)
+	ringWhite, _ := donutRing(andMask(white, playable), w, h, rIn, rOut, centerR)
+
+	// Suppress cross-team ring bleed in a local 7x7 ellipse.
+	atkDil := crossDilate(ringAtkRaw, w, h)
+	defDil := crossDilate(ringDefRaw, w, h)
+	ringAtk := make([]float32, n)
+	ringDef := make([]float32, n)
+	for i := 0; i < n; i++ {
+		if ringAtkRaw[i] > defDil[i] {
+			ringAtk[i] = ringAtkRaw[i]
+		}
+		if ringDefRaw[i] > atkDil[i] {
+			ringDef[i] = ringDefRaw[i]
+		}
+	}
+	return &ringField{
+		atk:     ringAtk,
+		def:     ringDef,
+		white:   ringWhite,
+		atkMask: atkMaskF,
+		defMask: defMaskF,
+		atkDil:  atkDil,
+		defDil:  defDil,
+	}
 }
 
 // circularSmooth is np.convolve(..., mode="valid") with a Hanning kernel.

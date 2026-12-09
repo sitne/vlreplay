@@ -134,6 +134,22 @@ func TestDeriveRoundMs(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			// A VOD round has no postRoundMs: endMs is where the next round
+			// started, long pauses included, so its 160 s span proves nothing.
+			name: "a round without a post window keeps the default",
+			rounds: []Round{{
+				ResetMs: 0, BuyEndMs: 30_000, EndMs: 190_000,
+			}},
+			wantOK: false,
+		},
+		{
+			name: "an implausibly long clock is not a rule",
+			rounds: []Round{{
+				ResetMs: 0, BuyEndMs: 30_000, PostRoundMs: i64(230_000), EndMs: 240_000,
+			}},
+			wantOK: false,
+		},
+		{
 			name: "no plant-free rounds",
 			rounds: []Round{{
 				ResetMs: 0, BuyEndMs: 30_000, EndMs: 200_000,
@@ -212,6 +228,45 @@ func TestLoadVLRRDerivedRoundTimer(t *testing.T) {
 	}
 	if got := bundle.Rounds[0].PhaseAt(90_000); got.Clock != "1:00" {
 		t.Errorf("PhaseAt(90000) = %q, want 1:00", got.Clock)
+	}
+}
+
+// TestLoadVODRoundTimingsKeepTheDefaultRoundClock is the 2:24 regression: a
+// VOD round's endMs is where the next round's buy phase started, so a 160 s
+// plant-free round without a post-round window must not stretch the 100 s live
+// clock that the HUD counts down.
+func TestLoadVODRoundTimingsKeepTheDefaultRoundClock(t *testing.T) {
+	raw := []byte(`{
+		"version": 7,
+		"durationMs": 380000,
+		"players": [{"slot": 0}],
+		"rounds": [
+			{"index": 0, "roundNumber": 0, "resetMs": 0, "startMs": 0,
+			 "buyEndMs": 30000, "endMs": 190000, "attackerStartTeam": "attacker"},
+			{"index": 1, "roundNumber": 1, "resetMs": 190000, "startMs": 190000,
+			 "buyEndMs": 220000, "endMs": 380000, "attackerStartTeam": "attacker"}
+		]
+	}`)
+	bundle, err := LoadVLRR(raw)
+	if err != nil {
+		t.Fatalf("LoadVLRR: %v", err)
+	}
+	if rules := bundle.Rules(); rules.RoundMs != DefaultRoundMs || rules.SpikeMs != DefaultSpikeMs {
+		t.Fatalf("rules = %+v, want the 100 s round clock and the 45 s spike", rules)
+	}
+	for i := range bundle.Rounds {
+		if got := bundle.Rounds[i].RoundTimerMs(); got != 100_000 {
+			t.Errorf("round %d timer = %d, want 100000", i, got)
+		}
+	}
+	if got := bundle.Rounds[0].PhaseAt(30_000); got.Phase != PhaseLive || got.Clock != "1:40" {
+		t.Errorf("PhaseAt(30000) = %s %q, want live 1:40", got.Phase, got.Clock)
+	}
+	if got := bundle.Rounds[0].PhaseAt(54_000); got.Clock != "1:16" {
+		t.Errorf("PhaseAt(54000) = %q, want 1:16: the clock may not start at 2:24", got.Clock)
+	}
+	if got := bundle.Rounds[0].PhaseAt(130_000); got.Clock != "0:00" {
+		t.Errorf("PhaseAt(130000) = %q, want the clock exhausted", got.Clock)
 	}
 }
 

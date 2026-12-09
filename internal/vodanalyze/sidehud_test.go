@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -439,5 +440,100 @@ func TestSideHUDFrameJSONCarriesTheSideFlag(t *testing.T) {
 	}
 	if strings.Contains(string(hidden), "leftIsAttacker") {
 		t.Fatalf("json = %s, want the false flag omitted", hidden)
+	}
+}
+
+func hudTestUltROI(img *image.RGBA, card int, c color.RGBA) {
+	x0 := 21
+	if card >= 5 {
+		x0 = 1853
+	}
+	y0 := 596 + (card%5)*106
+	hudTestFill(img, x0, y0, x0+46, y0+46, c)
+}
+
+func hudTestUltFrame(tMs int64, ready map[int]bool) SideHUDFrame {
+	frame := SideHUDFrame{TMs: tMs, Visible: true}
+	for i := range frame.HP {
+		frame.HP[i] = 100
+	}
+	for card, value := range ready {
+		frame.UltObserved[card] = true
+		frame.UltReady[card] = value
+	}
+	return frame
+}
+
+// TestSampleBroadcastHUDReadsUltReadyState pins the ultimate indicator read:
+// a lit card icon is ready, a dim one is charging, and a card whose health is
+// gone is not observed at all.
+func TestSampleBroadcastHUDReadsUltReadyState(t *testing.T) {
+	bright := color.RGBA{R: 235, G: 215, B: 120, A: 255}
+	dark := color.RGBA{R: 38, G: 38, B: 38, A: 255}
+	img := hudTestFrame()
+	for row := 0; row < 2; row++ {
+		hudTestBar(img, 0, row, 200, hudTestTeal)
+		hudTestBar(img, 1, row, 200, hudTestRed)
+	}
+	hudTestUltROI(img, 0, bright)
+	hudTestUltROI(img, 1, dark)
+	hudTestUltROI(img, 5, bright)
+	hudTestUltROI(img, 6, dark)
+
+	sh := sampleBroadcastHUD(img, 1000)
+	if !sh.UltObserved[0] || !sh.UltReady[0] {
+		t.Errorf("lit left card = observed %v ready %v, want true/true", sh.UltObserved[0], sh.UltReady[0])
+	}
+	if !sh.UltObserved[1] || sh.UltReady[1] {
+		t.Errorf("dim left card = observed %v ready %v, want true/false", sh.UltObserved[1], sh.UltReady[1])
+	}
+	if !sh.UltObserved[5] || !sh.UltReady[5] {
+		t.Errorf("lit right card = observed %v ready %v, want true/true", sh.UltObserved[5], sh.UltReady[5])
+	}
+	if !sh.UltObserved[6] || sh.UltReady[6] {
+		t.Errorf("dim right card = observed %v ready %v, want true/false", sh.UltObserved[6], sh.UltReady[6])
+	}
+	for _, card := range []int{2, 3, 4, 7, 8, 9} {
+		if sh.UltObserved[card] {
+			t.Errorf("card %d with no health was observed", card)
+		}
+	}
+}
+
+// TestUltConsumptionsReportsReadyToSpentTransitions pins the consumption
+// extractor: only an observed ready streak that drops to charging is a cast,
+// while a single-frame flicker and an unseen frame are ignored.
+func TestUltConsumptionsReportsReadyToSpentTransitions(t *testing.T) {
+	frames := []SideHUDFrame{
+		hudTestUltFrame(0, map[int]bool{0: true}),
+		hudTestUltFrame(500, map[int]bool{0: true}),
+		hudTestUltFrame(1000, map[int]bool{0: false}),
+		hudTestUltFrame(1500, map[int]bool{0: false}),
+		hudTestUltFrame(2000, map[int]bool{0: true}),
+		hudTestUltFrame(2500, map[int]bool{0: true}),
+		hudTestUltFrame(3000, map[int]bool{0: false}),
+	}
+	got := UltConsumptions(frames)
+	want := []UltConsumption{{Card: 0, TMs: 1000}, {Card: 0, TMs: 3000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("consumptions = %+v, want %+v", got, want)
+	}
+
+	flicker := []SideHUDFrame{
+		hudTestUltFrame(0, map[int]bool{0: false}),
+		hudTestUltFrame(500, map[int]bool{0: true}),
+		hudTestUltFrame(1000, map[int]bool{0: false}),
+	}
+	if got := UltConsumptions(flicker); len(got) != 0 {
+		t.Fatalf("single-frame ready flicker produced %+v, want none", got)
+	}
+
+	unseen := []SideHUDFrame{
+		hudTestUltFrame(0, map[int]bool{0: true}),
+		{TMs: 500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+		hudTestUltFrame(1000, map[int]bool{0: true}),
+	}
+	if got := UltConsumptions(unseen); len(got) != 0 {
+		t.Fatalf("unobserved middle frame produced %+v, want none", got)
 	}
 }

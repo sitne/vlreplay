@@ -217,6 +217,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		warnings.add("the analysis tracked %d agents; a full round has %d", len(players), replay.RosterSize)
 	}
 	bundleRounds, startKinds := buildRoundsWithStartKinds(roundInput, cfg.buyPhase, opts.BuyPhaseMs == 0, tracks, warnings)
+	cfg.ultByRound = buildUltTelemetry(analysis, bundleRounds, players)
 	duration := bundleDuration(analysis, bundleRounds)
 	if duration <= 0 {
 		duration = 1
@@ -281,6 +282,7 @@ type buildConfig struct {
 	maxGap       int64
 	buyPhase     int64
 	deathByRound []map[int]int64
+	ultByRound   []map[int]*ultRoundTelemetry
 }
 
 // resolveMapImage returns the caller's map texture, or the map's minimap from

@@ -945,3 +945,120 @@ func TestMovementBinaryDropsPreRoundRespawnGhost(t *testing.T) {
 		}
 	}
 }
+
+func ultTestGate(observed int, consumptions ...int64) *ultTeleportGate {
+	return newUltTeleportGate(&ultRoundTelemetry{observed: observed, consumptions: consumptions})
+}
+
+// TestLintSlotTrajectoryGatesGlobalTeleportsByUltWindow pins the side HUD
+// priority: when the player's ultimate state was observed, a global teleport is
+// accepted only within the observed cast window (+/- 6 s) and one cast per
+// consumption; without observations the game-spec budget remains the fallback.
+func TestLintSlotTrajectoryGatesGlobalTeleportsByUltWindow(t *testing.T) {
+	spec := replay.DefaultMobilitySpec()
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	points := []trackPoint{
+		pt(0, 0, 0),
+		pt(500, 0, 0),
+		pt(2000, 6000, 0),
+		pt(2500, 6000, 0),
+		pt(3000, 6000, 0),
+	}
+	cases := []struct {
+		name string
+		gate *ultTeleportGate
+		want int
+	}{
+		{name: "cast inside the window", gate: ultTestGate(3, 1700), want: 1},
+		{name: "cast at the window edge", gate: ultTestGate(3, 8000), want: 1},
+		{name: "cast outside the window", gate: ultTestGate(3, 20000), want: 0},
+		{name: "observed but never spent", gate: ultTestGate(5), want: 0},
+		{name: "no ult observation keeps the spec budget", gate: nil, want: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := lintSlotTrajectory(points, 0, 0, "omen", "sunset", m, spec, false, DefaultFrameStepMs, DefaultMaxSampleGapMs, tc.gate)
+			uses := 0
+			for _, p := range out {
+				if p.ruleTag == "ability:from-the-shadows" {
+					uses++
+				}
+				if tc.want == 0 && p.worldX > 4000 {
+					t.Fatalf("unbacked global teleport was accepted at %d ms: (%.0f, %.0f)", p.tMs, p.worldX, p.worldY)
+				}
+			}
+			if uses != tc.want {
+				t.Fatalf("from-the-shadows uses = %d, want %d", uses, tc.want)
+			}
+		})
+	}
+}
+
+// TestResolveRoundTrajectoriesUsesObservedUltConsumptions pins the round wiring:
+// two observed consumptions fund two global casts even though the game-spec
+// budget is one per round, while no telemetry falls back to that budget.
+func TestResolveRoundTrajectoriesUsesObservedUltConsumptions(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	track := []trackPoint{
+		pt(0, 0, 0),
+		pt(500, 0, 0),
+		pt(2000, 6000, 0),
+		pt(2500, 6000, 0),
+		pt(3000, 6000, 0),
+		pt(4500, 12000, 0),
+		pt(5000, 12000, 0),
+		pt(5500, 12000, 0),
+	}
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: 6000}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "omen", AgentName: "Omen", StartTeam: "attacker"}},
+		frameStep: DefaultFrameStepMs,
+		maxGap:    DefaultMaxSampleGapMs,
+	}
+	count := func(t *testing.T, cfg buildConfig) int {
+		t.Helper()
+		resolved := resolveRoundTrajectories(round, [][]trackPoint{track}, cfg)
+		uses := 0
+		for _, p := range resolved[0] {
+			if p.ruleTag == "ability:from-the-shadows" {
+				uses++
+			}
+		}
+		return uses
+	}
+
+	t.Run("two observed consumptions fund two casts", func(t *testing.T) {
+		withTelemetry := cfg
+		withTelemetry.ultByRound = []map[int]*ultRoundTelemetry{
+			{0: {observed: 8, consumptions: []int64{1500, 4500}}},
+		}
+		if got := count(t, withTelemetry); got != 2 {
+			t.Fatalf("from-the-shadows uses = %d, want the two observed casts", got)
+		}
+	})
+
+	t.Run("no telemetry keeps the maxPerRound fallback", func(t *testing.T) {
+		if got := count(t, cfg); got != 1 {
+			t.Fatalf("from-the-shadows uses = %d, want the maxPerRound 1 fallback", got)
+		}
+	})
+
+	t.Run("observed without a cast rejects the global jump", func(t *testing.T) {
+		withTelemetry := cfg
+		withTelemetry.ultByRound = []map[int]*ultRoundTelemetry{
+			{0: {observed: 8}},
+		}
+		if got := count(t, withTelemetry); got != 0 {
+			t.Fatalf("from-the-shadows uses = %d, want none without an observed cast", got)
+		}
+	})
+}

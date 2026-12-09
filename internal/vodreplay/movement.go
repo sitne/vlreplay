@@ -209,6 +209,50 @@ func absI64(v int64) int64 {
 	return v
 }
 
+const ultTeleportWindowMs = int64(6000)
+
+type ultTeleportGate struct {
+	consumptions []int64
+	used         []bool
+}
+
+func newUltTeleportGate(t *ultRoundTelemetry) *ultTeleportGate {
+	if t == nil || t.observed == 0 {
+		return nil
+	}
+	return &ultTeleportGate{consumptions: t.consumptions, used: make([]bool, len(t.consumptions))}
+}
+
+func (c buildConfig) ultGate(roundIndex, slot int) *ultTeleportGate {
+	if roundIndex < 0 || roundIndex >= len(c.ultByRound) || slot < 0 {
+		return nil
+	}
+	return newUltTeleportGate(c.ultByRound[roundIndex][slot])
+}
+
+func (g *ultTeleportGate) match(tMs int64) int {
+	if g == nil {
+		return -1
+	}
+	best, bestDelta := -1, ultTeleportWindowMs+1
+	for i, at := range g.consumptions {
+		if g.used[i] {
+			continue
+		}
+		delta := absI64(tMs - at)
+		if delta <= ultTeleportWindowMs && delta < bestDelta {
+			best, bestDelta = i, delta
+		}
+	}
+	return best
+}
+
+func (g *ultTeleportGate) claim(window int) {
+	if g != nil && window >= 0 && window < len(g.used) {
+		g.used[window] = true
+	}
+}
+
 func rawUVVecToYawDeg(du, dv float64, m *assets.MapAsset) (float64, bool) {
 	if m == nil || !isFinite(du) || !isFinite(dv) || (du == 0 && dv == 0) {
 		return 0, false

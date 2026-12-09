@@ -6,6 +6,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,18 @@ import (
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 	"github.com/sitne/vlreplay/internal/vodpipeline"
 )
+
+// TestMain keeps the proxy step hermetic: the default builder resolves yt-dlp
+// and the VOD host, none of which a unit test may touch.
+func TestMain(m *testing.M) {
+	vodPreviewProxyBuilder = func(_ context.Context, _, _, outputPath string, _, _ float64) (string, error) {
+		if err := os.WriteFile(outputPath, []byte("proxy"), 0o644); err != nil {
+			return "", err
+		}
+		return outputPath, nil
+	}
+	os.Exit(m.Run())
+}
 
 // testVODRequest is a complete request; the fake runner ignores the URL.
 func testVODRequest() StartVODJobRequest {
@@ -681,5 +694,156 @@ func TestVODJobDoubleStartJoinsActiveJob(t *testing.T) {
 	}
 	if matches != 1 {
 		t.Errorf("library lists %d entries for %q, want 1", matches, finished.ReplayID)
+	}
+}
+
+func readVODProxyField(t *testing.T, bundleDir string) (string, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(bundleDir, "replay.json"))
+	if err != nil {
+		t.Fatalf("read replay.json: %v", err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode replay.json: %v", err)
+	}
+	value, ok := doc["sourceVodProxyFile"]
+	if !ok {
+		return "", false
+	}
+	var proxyPath string
+	if err := json.Unmarshal(value, &proxyPath); err != nil {
+		t.Fatalf("decode sourceVodProxyFile: %v", err)
+	}
+	return proxyPath, true
+}
+
+func TestVODJobBuildsPreviewProxyAndRecordsIt(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManager(config.Paths{DataDir: dataDir})
+	req := testVODRequest()
+	old := vodPreviewProxyBuilder
+	t.Cleanup(func() { vodPreviewProxyBuilder = old })
+
+	var got struct {
+		dataDir, url, out string
+		start, end        float64
+	}
+	vodPreviewProxyBuilder = func(_ context.Context, dataDir, rawURL, outputPath string, startSec, endSec float64) (string, error) {
+		got.dataDir, got.url, got.out = dataDir, rawURL, outputPath
+		got.start, got.end = startSec, endSec
+		if err := os.WriteFile(outputPath, []byte("proxy"), 0o644); err != nil {
+			return "", err
+		}
+		return outputPath, nil
+	}
+	mgr.vodRunner = func(_ context.Context, opts vodpipeline.Options) (*vodpipeline.Result, error) {
+		if err := writeVODTestBundle(opts.BundleDir); err != nil {
+			return nil, err
+		}
+		return &vodpipeline.Result{BundleDir: opts.BundleDir, Rounds: make([]rounds.Round, 1)}, nil
+	}
+
+	job, err := mgr.StartVODJob(req)
+	if err != nil {
+		t.Fatalf("StartVODJob: %v", err)
+	}
+	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	wantProxy := filepath.Join(dataDir, "vod_previews", job.ReplayID+".mp4")
+	if got.out != wantProxy {
+		t.Errorf("proxy output = %q, want %q", got.out, wantProxy)
+	}
+	if got.dataDir != dataDir || got.url != req.VODURL || got.start != req.StartSec || got.end != req.EndSec {
+		t.Errorf("proxy build args = %+v, want dataDir=%q url=%q start=%v end=%v",
+			got, dataDir, req.VODURL, req.StartSec, req.EndSec)
+	}
+	if info, err := os.Stat(wantProxy); err != nil || info.Size() == 0 {
+		t.Fatalf("preview proxy was not written: %v", err)
+	}
+	field, ok := readVODProxyField(t, filepath.Join(dataDir, "replays", done.ReplayID, "bundle"))
+	if !ok || field != wantProxy {
+		t.Errorf("sourceVodProxyFile = %q (present=%v), want %q", field, ok, wantProxy)
+	}
+}
+
+func TestVODJobReusesExistingPreviewProxy(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManager(config.Paths{DataDir: dataDir})
+	req := testVODRequest()
+	replayID := vodReplayID(vodJobKey(req))
+	proxyPath := filepath.Join(dataDir, "vod_previews", replayID+".mp4")
+	if err := os.MkdirAll(filepath.Dir(proxyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(proxyPath, []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := vodPreviewProxyBuilder
+	t.Cleanup(func() { vodPreviewProxyBuilder = old })
+	vodPreviewProxyBuilder = func(context.Context, string, string, string, float64, float64) (string, error) {
+		t.Error("the preview proxy was rebuilt although a non-empty file exists")
+		return "", nil
+	}
+	mgr.vodRunner = func(_ context.Context, opts vodpipeline.Options) (*vodpipeline.Result, error) {
+		if err := writeVODTestBundle(opts.BundleDir); err != nil {
+			return nil, err
+		}
+		return &vodpipeline.Result{BundleDir: opts.BundleDir, Rounds: make([]rounds.Round, 1)}, nil
+	}
+
+	job, err := mgr.StartVODJob(req)
+	if err != nil {
+		t.Fatalf("StartVODJob: %v", err)
+	}
+	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	field, ok := readVODProxyField(t, filepath.Join(dataDir, "replays", done.ReplayID, "bundle"))
+	if !ok || field != proxyPath {
+		t.Errorf("sourceVodProxyFile = %q (present=%v), want the existing %q", field, ok, proxyPath)
+	}
+	if raw, err := os.ReadFile(proxyPath); err != nil || string(raw) != "existing" {
+		t.Errorf("existing proxy was modified: %q err=%v", raw, err)
+	}
+}
+
+func TestVODJobPreviewProxyFailureKeepsTheJobCompleted(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManager(config.Paths{DataDir: dataDir})
+	old := vodPreviewProxyBuilder
+	t.Cleanup(func() { vodPreviewProxyBuilder = old })
+	vodPreviewProxyBuilder = func(context.Context, string, string, string, float64, float64) (string, error) {
+		return "", errors.New("yt-dlp unavailable")
+	}
+	mgr.vodRunner = func(_ context.Context, opts vodpipeline.Options) (*vodpipeline.Result, error) {
+		if err := writeVODTestBundle(opts.BundleDir); err != nil {
+			return nil, err
+		}
+		return &vodpipeline.Result{BundleDir: opts.BundleDir, Rounds: make([]rounds.Round, 1)}, nil
+	}
+
+	job, err := mgr.StartVODJob(testVODRequest())
+	if err != nil {
+		t.Fatalf("StartVODJob: %v", err)
+	}
+	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	if done.Error != "" {
+		t.Errorf("job error = %q, want an empty error after a proxy failure", done.Error)
+	}
+	if field, ok := readVODProxyField(t, filepath.Join(dataDir, "replays", done.ReplayID, "bundle")); ok {
+		t.Errorf("replay records an unusable proxy: %q", field)
+	}
+}
+
+func TestVODPreviewKeyIsSafe(t *testing.T) {
+	cases := map[string]string{
+		"vod_abc-123":  "vod_abc-123",
+		"a/b\\c:d":     "a_b_c_d",
+		"spaced key!!": "spaced_key__",
+		"":             "preview",
+		"日本語":          "___",
+	}
+	for id, want := range cases {
+		if got := vodPreviewKey(id); got != want {
+			t.Errorf("vodPreviewKey(%q) = %q, want %q", id, got, want)
+		}
 	}
 }

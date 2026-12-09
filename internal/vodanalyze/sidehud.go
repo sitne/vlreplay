@@ -6,11 +6,18 @@ import (
 )
 
 type SideHUDFrame struct {
-	TMs            int64   `json:"tMs"`
-	Visible        bool    `json:"visible"`
-	HP             [10]int `json:"hp"`
-	SpikePlanted   bool    `json:"spikePlanted,omitempty"`
-	LeftIsAttacker bool    `json:"leftIsAttacker,omitempty"`
+	TMs            int64    `json:"tMs"`
+	Visible        bool     `json:"visible"`
+	HP             [10]int  `json:"hp"`
+	SpikePlanted   bool     `json:"spikePlanted,omitempty"`
+	LeftIsAttacker bool     `json:"leftIsAttacker,omitempty"`
+	UltReady       [10]bool `json:"ultReady,omitempty"`
+	UltObserved    [10]bool `json:"ultObserved,omitempty"`
+}
+
+type UltConsumption struct {
+	Card int
+	TMs  int64
 }
 
 type hudBarColor int
@@ -29,6 +36,14 @@ const (
 	hudRightBarX1         = 1846.0
 	sideHUDStableFrameCap = 15
 	sideHUDPatchSize      = 16
+	hudUltLeftX0          = 21.0
+	hudUltLeftX1          = 67.0
+	hudUltRightX0         = 1853.0
+	hudUltRightX1         = 1899.0
+	hudUltY0              = 596.0
+	hudUltHeight          = 46.0
+	hudUltReadyShare      = 0.20
+	hudUltReadyStreak     = 2
 )
 
 func hudTealPixel(r, g, b int) bool {
@@ -98,6 +113,9 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 		}
 	}
 	out.Visible = visible >= 1
+	if out.Visible {
+		sampleSideHDUlt(img, b, sx, sy, &out)
+	}
 
 	tx0 := b.Min.X + int(math.Round(925.0*sx))
 	tx1 := b.Min.X + int(math.Round(995.0*sx))
@@ -114,6 +132,90 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 		}
 	}
 	out.SpikePlanted = redPx > int(math.Round(80.0*sx*sy))
+	return out
+}
+
+func sampleSideHDUlt(img image.Image, b image.Rectangle, sx, sy float64, out *SideHUDFrame) {
+	step := int(math.Max(1, math.Round(2*sx)))
+	for card := 0; card < 10; card++ {
+		if out.HP[card] <= 0 {
+			continue
+		}
+		x0f, x1f := hudUltLeftX0, hudUltLeftX1
+		if card >= 5 {
+			x0f, x1f = hudUltRightX0, hudUltRightX1
+		}
+		y0f := hudUltY0 + float64((card%5)*106)
+		x0 := b.Min.X + int(math.Round(x0f*sx))
+		x1 := b.Min.X + int(math.Round(x1f*sx))
+		y0 := b.Min.Y + int(math.Round(y0f*sy))
+		y1 := b.Min.Y + int(math.Round((y0f+hudUltHeight)*sy))
+		if x0 < b.Min.X || y0 < b.Min.Y || x1 > b.Max.X || y1 > b.Max.Y || x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		lit, total := 0, 0
+		for y := y0; y < y1; y += step {
+			for x := x0; x < x1; x += step {
+				r16, g16, b16, _ := img.At(x, y).RGBA()
+				total++
+				if hudUltLitPixel(int(r16>>8), int(g16>>8), int(b16>>8)) {
+					lit++
+				}
+			}
+		}
+		if total == 0 {
+			continue
+		}
+		out.UltObserved[card] = true
+		out.UltReady[card] = float64(lit) >= float64(total)*hudUltReadyShare
+	}
+}
+
+func hudUltLitPixel(r, g, b int) bool {
+	max, min := r, r
+	if g > max {
+		max = g
+	}
+	if b > max {
+		max = b
+	}
+	if g < min {
+		min = g
+	}
+	if b < min {
+		min = b
+	}
+	return max >= 150 && max-min >= 30
+}
+
+func UltConsumptions(frames []SideHUDFrame) []UltConsumption {
+	out := []UltConsumption{}
+	var seen, ready [10]bool
+	var streak [10]int
+	for _, frame := range frames {
+		for card := 0; card < 10; card++ {
+			if !frame.UltObserved[card] {
+				continue
+			}
+			if !seen[card] {
+				seen[card] = true
+				ready[card] = frame.UltReady[card]
+				if ready[card] {
+					streak[card] = 1
+				}
+				continue
+			}
+			if ready[card] && !frame.UltReady[card] && streak[card] >= hudUltReadyStreak {
+				out = append(out, UltConsumption{Card: card, TMs: frame.TMs})
+			}
+			ready[card] = frame.UltReady[card]
+			if ready[card] {
+				streak[card]++
+			} else {
+				streak[card] = 0
+			}
+		}
+	}
 	return out
 }
 

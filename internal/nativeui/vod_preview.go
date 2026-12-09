@@ -19,6 +19,7 @@ type vodPreviewState struct {
 	sessionID string
 	source    string
 	local     bool
+	startSec  float64
 	decoder   *vod.PreviewDecoder
 	bitmap    *ui.Bitmap
 	frameKey  int64
@@ -55,22 +56,28 @@ func vodPreviewFile(dir, file string) string {
 	return file
 }
 
-func vodPreviewSource(p *replaySession, attached string) (string, bool) {
+func vodPreviewSource(p *replaySession, attached string) (string, float64, bool) {
 	if p == nil || p.bundle == nil {
-		return "", false
+		return "", 0, false
 	}
+	startSec := p.bundle.SourceVODStartSec
 	if source := strings.TrimSpace(attached); source != "" {
 		if info, err := os.Stat(source); err == nil && !info.IsDir() {
-			return source, true
+			return source, startSec, true
 		}
-		return source, false
+		return source, startSec, false
+	}
+	if file := vodPreviewFile(p.bundle.Dir, p.bundle.SourceVODProxyFile); file != "" {
+		if info, err := os.Stat(file); err == nil && !info.IsDir() {
+			return file, 0, true
+		}
 	}
 	if file := vodPreviewFile(p.bundle.Dir, p.bundle.SourceVODFile); file != "" {
 		if info, err := os.Stat(file); err == nil && !info.IsDir() {
-			return file, true
+			return file, startSec, true
 		}
 	}
-	return strings.TrimSpace(p.bundle.SourceVODURL), false
+	return strings.TrimSpace(p.bundle.SourceVODURL), startSec, false
 }
 
 func (a *App) toggleVODPreview(p *replaySession) {
@@ -93,6 +100,7 @@ func (a *App) closeVODPreview() {
 	a.vodPreview.sessionID = ""
 	a.vodPreview.source = ""
 	a.vodPreview.local = false
+	a.vodPreview.startSec = 0
 	a.vodPreview.err = ""
 }
 
@@ -107,14 +115,16 @@ func (a *App) stopVODPreviewDecoder() {
 }
 
 func (a *App) refreshVODPreviewSource(p *replaySession) {
-	source, local := vodPreviewSource(p, a.vodPreview.attached)
+	source, startSec, local := vodPreviewSource(p, a.vodPreview.attached)
 	if source == a.vodPreview.source && a.vodPreview.decoder != nil {
 		a.vodPreview.local = local
+		a.vodPreview.startSec = startSec
 		return
 	}
 	a.stopVODPreviewDecoder()
 	a.vodPreview.source = source
 	a.vodPreview.local = local
+	a.vodPreview.startSec = startSec
 	a.vodPreview.err = ""
 	if source == "" {
 		return
@@ -231,7 +241,7 @@ func (a *App) vodPreviewPanel(c *ui.Context, p *replaySession) {
 	a.syncVODPreview(p)
 	st := &a.vodPreview
 
-	sec := vodPreviewTimeSec(p.bundle.SourceVODStartSec, p.tMs)
+	sec := vodPreviewTimeSec(st.startSec, p.tMs)
 	bitmap := a.vodPreviewFrame(sec)
 
 	width, height := float32(320), float32(180)

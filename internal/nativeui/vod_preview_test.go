@@ -4,10 +4,13 @@ import (
 	"context"
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/vod"
 )
 
@@ -79,6 +82,42 @@ func TestVODPreviewTimestampMath(t *testing.T) {
 		if got := formatVODClock(sec); got != want {
 			t.Errorf("formatVODClock(%v) = %q, want %q", sec, got, want)
 		}
+	}
+}
+
+func TestVODPreviewSourcePrefersProxyWithZeroOffset(t *testing.T) {
+	dir := t.TempDir()
+	proxy := filepath.Join(dir, "vod_proxy.mp4")
+	local := filepath.Join(dir, "vod.mp4")
+	for _, file := range []string{proxy, local} {
+		if err := os.WriteFile(file, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const url = "https://www.youtube.com/watch?v=abc123"
+	p := &replaySession{bundle: &replay.Bundle{
+		Dir:                dir,
+		SourceVODURL:       url,
+		SourceVODFile:      local,
+		SourceVODProxyFile: proxy,
+		SourceVODStartSec:  42,
+	}}
+
+	source, startSec, isLocal := vodPreviewSource(p, "")
+	if source != proxy || !isLocal || startSec != 0 {
+		t.Errorf("proxy priority: source=%q start=%v local=%v, want %q/0/true", source, startSec, isLocal, proxy)
+	}
+
+	p.bundle.SourceVODProxyFile = filepath.Join(dir, "missing-proxy.mp4")
+	source, startSec, isLocal = vodPreviewSource(p, "")
+	if source != local || !isLocal || startSec != 42 {
+		t.Errorf("local file: source=%q start=%v local=%v, want %q/42/true", source, startSec, isLocal, local)
+	}
+
+	p.bundle.SourceVODFile = filepath.Join(dir, "missing.mp4")
+	source, startSec, isLocal = vodPreviewSource(p, "")
+	if source != url || isLocal || startSec != 42 {
+		t.Errorf("URL: source=%q start=%v local=%v, want %q/42/false", source, startSec, isLocal, url)
 	}
 }
 

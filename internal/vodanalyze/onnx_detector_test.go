@@ -2,9 +2,12 @@ package vodanalyze
 
 import (
 	"context"
+	"encoding/json"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sitne/vlreplay/internal/minimap"
@@ -142,6 +145,104 @@ func TestNewDetectorFallsBackOnUnreadableRuntime(t *testing.T) {
 	}
 	if _, ok := detector.(*minimap.ClassicalDetector); !ok {
 		t.Fatalf("detector = %T, want *minimap.ClassicalDetector", detector)
+	}
+}
+
+// TestDetectorBackendNamesTheRunningDetector pins the diagnostic label the
+// analysis records: the ONNX model and the classical fallback are named, while
+// an opaque injected detector stays unclassified.
+func TestDetectorBackendNamesTheRunningDetector(t *testing.T) {
+	if got := detectorBackendName(nil); got != "" {
+		t.Errorf("nil detector backend = %q, want empty", got)
+	}
+	if got := detectorBackendName(&minimap.ONNXDetector{}); got != "onnx" {
+		t.Errorf("ONNX detector backend = %q, want onnx", got)
+	}
+	if got := detectorBackendName(&minimap.ClassicalDetector{}); got != "classical" {
+		t.Errorf("classical detector backend = %q, want classical", got)
+	}
+	if got := detectorBackendName(&sequenceDetector{}); got != "" {
+		t.Errorf("injected detector backend = %q, want empty", got)
+	}
+}
+
+// TestFillDetectorTelemetryRecordsTheMeanDetections pins the per-frame mean:
+// the reported value is detections/frames, and an unclassified detector or an
+// empty frame set leaves the JSON contract untouched.
+func TestFillDetectorTelemetryRecordsTheMeanDetections(t *testing.T) {
+	onnx := &Analysis{}
+	fillDetectorTelemetry(onnx, "onnx", 7, 2)
+	if onnx.DetectorBackend != "onnx" {
+		t.Errorf("backend = %q, want onnx", onnx.DetectorBackend)
+	}
+	if onnx.MeanDetectionsPerFrame != 3.5 {
+		t.Errorf("mean detections = %v, want 3.5", onnx.MeanDetectionsPerFrame)
+	}
+
+	classical := &Analysis{}
+	fillDetectorTelemetry(classical, "classical", 3, 3)
+	if classical.DetectorBackend != "classical" || classical.MeanDetectionsPerFrame != 1 {
+		t.Errorf("classical telemetry = %q/%v, want classical/1",
+			classical.DetectorBackend, classical.MeanDetectionsPerFrame)
+	}
+
+	unknown := &Analysis{}
+	fillDetectorTelemetry(unknown, "", 9, 3)
+	if unknown.DetectorBackend != "" || unknown.MeanDetectionsPerFrame != 0 {
+		t.Errorf("unclassified telemetry = %q/%v, want empty/0",
+			unknown.DetectorBackend, unknown.MeanDetectionsPerFrame)
+	}
+
+	empty := &Analysis{}
+	fillDetectorTelemetry(empty, "onnx", 9, 0)
+	if empty.DetectorBackend != "" || empty.MeanDetectionsPerFrame != 0 {
+		t.Errorf("empty-frame telemetry = %q/%v, want empty/0",
+			empty.DetectorBackend, empty.MeanDetectionsPerFrame)
+	}
+}
+
+// TestAnalyzeRecordsTheClassicalBackend pins the wiring end to end: the default
+// detector path records "classical" and the mean is serialized as diagnostics,
+// while an injected opaque detector keeps the analysis JSON backward compatible.
+func TestAnalyzeRecordsTheClassicalBackend(t *testing.T) {
+	clearONNXEnvironment(t)
+	opts := defaultDetectorOptions(
+		&sliceSource{frames: []SourceFrame{
+			{TMs: 0, Image: testFrame(600, 600)},
+			{TMs: 500, Image: testFrame(600, 600)},
+		}},
+		func(image.Image) (minimap.Transform, error) {
+			return minimap.Transform{X0: 20, Y0: 20, Size: 400, Score: 0.8}, nil
+		},
+	)
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if analysis.DetectorBackend != "classical" {
+		t.Fatalf("DetectorBackend = %q, want classical", analysis.DetectorBackend)
+	}
+	if math.IsNaN(analysis.MeanDetectionsPerFrame) || analysis.MeanDetectionsPerFrame < 0 {
+		t.Fatalf("MeanDetectionsPerFrame = %v, want a non-negative mean", analysis.MeanDetectionsPerFrame)
+	}
+
+	injected, err := Analyze(context.Background(), testOptions(
+		&sliceSource{frames: []SourceFrame{{TMs: 0, Image: testFrame(8, 8)}}},
+		&sequenceDetector{frames: [][]minimap.Candidate{detectOne("jett", minimap.RoleAttack, 100, 100)}},
+	))
+	if err != nil {
+		t.Fatalf("Analyze injected: %v", err)
+	}
+	if injected.DetectorBackend != "" || injected.MeanDetectionsPerFrame != 0 {
+		t.Errorf("injected telemetry = %q/%v, want empty/0",
+			injected.DetectorBackend, injected.MeanDetectionsPerFrame)
+	}
+	data, err := json.Marshal(injected)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(data), "detectorBackend") || strings.Contains(string(data), "meanDetectionsPerFrame") {
+		t.Fatalf("injected analysis JSON carries detector telemetry: %s", data)
 	}
 }
 

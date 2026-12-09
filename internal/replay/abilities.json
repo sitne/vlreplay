@@ -1,7 +1,7 @@
 {
   "version": 1,
   "smokes": {
-    "dark-cover":   { "radiusCm": 400, "durMs": 15000 },
+    "dark-cover":   { "radiusCm": 410, "durMs": 15000 },
     "sky-smoke":    { "radiusCm": 450, "durMs": 19250 },
     "poison-cloud": { "radiusCm": 450, "durMs": 15000 },
     "nebula":       { "radiusCm": 475, "durMs": 14250 },

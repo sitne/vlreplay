@@ -17,16 +17,14 @@ type railControl struct {
 	name string
 }
 
-// railControls is the rail's content, top to bottom, exactly as the drawing
-// tools' brief lists it: the five tools, the history, the two destructive
-// actions, the current-colour swatch, the zoom read-out and its reset. The fold
-// arrow is not in the list: it is chrome, and it sits at the very bottom.
+// railControls is the rail's content, top to bottom: the three unified tools
+// (select, line, eraser), the history, the two destructive actions, the
+// current-colour swatch, the zoom read-out and its reset. The fold arrow is not
+// in the list: it is chrome, and it sits at the very bottom.
 func railControls() []railControl {
 	return []railControl{
 		{ui.RoleToggleButton, "移動"},
-		{ui.RoleToggleButton, "直線"},
-		{ui.RoleToggleButton, "フリー"},
-		{ui.RoleToggleButton, "定規"},
+		{ui.RoleToggleButton, "線"},
 		{ui.RoleToggleButton, "消しゴム"},
 		{ui.RoleButton, "元に戻す"},
 		{ui.RoleButton, "やり直し"},
@@ -81,8 +79,9 @@ func TestToolRailStacksItsControlsInOrder(t *testing.T) {
 }
 
 // TestToolRailHitTargetsAreTheFullRail pins I-06 at the rail: the tool, history,
-// destructive and colour controls are 44×44 — the primary hit target — and the
-// painted glyph inside them is the 26 px icon rather than a text face.
+// destructive, colour and view controls are 44×44 — the primary hit target —
+// and each one spans the open rail's full width, with the painted glyph inside
+// being the 26 px icon rather than a text face.
 func TestToolRailHitTargetsAreTheFullRail(t *testing.T) {
 	a := newTestApp(t)
 	item := firstVLRR(t, a)
@@ -92,6 +91,10 @@ func TestToolRailHitTargetsAreTheFullRail(t *testing.T) {
 	tt := ui.NewTester(a.View, 960, 600)
 	tt.Frame()
 
+	rail, ok := tt.AccessByRole(ui.RoleToolbar, "作戦ツールバー")
+	if !ok {
+		t.Fatalf("the rail is not a named toolbar; access: %+v", tt.AccessAll())
+	}
 	previous := float32(0)
 	for _, control := range railControls() {
 		info, ok := tt.AccessByRole(control.role, control.name)
@@ -103,23 +106,52 @@ func TestToolRailHitTargetsAreTheFullRail(t *testing.T) {
 			t.Errorf("%q = %+v, want a %d×%d hit target",
 				control.name, info.Bounds, controlHitSize, controlHitSize)
 		}
+		if info.Bounds.W != rail.Bounds.W {
+			t.Errorf("%q is %.1f px wide, want the full rail width %.1f",
+				control.name, info.Bounds.W, rail.Bounds.W)
+		}
 		if info.Bounds.Y < previous-1 {
 			t.Errorf("%q overlaps the control above it at %+v", control.name, info.Bounds)
 		}
 		previous = info.Bounds.Y + info.Bounds.H
 	}
-	// The selected tool wears the War Room amber border and fill, so the rail's
-	// one chosen state is the accent, not a faint tint alone.
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
+	// The unified line button chooses a line tool and wears the War Room amber
+	// border and fill; choosing the eraser then clears that selected state.
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("click 線: %v", err)
 	}
 	tt.Frame()
-	pen, ok := tt.AccessByRole(ui.RoleToggleButton, "フリー")
+	line, ok := tt.AccessByRole(ui.RoleToggleButton, "線")
 	if !ok {
-		t.Fatal("the pen lost its accessible name after being chosen")
+		t.Fatal("the line button lost its accessible name after being chosen")
 	}
-	if !pen.Checked {
-		t.Error("the chosen pen is not checked")
+	if !line.Checked {
+		t.Error("the chosen line button is not checked")
+	}
+	if tool := a.rep.tool; tool != toolArrow && tool != toolPen && tool != toolRuler {
+		t.Errorf("clicking 線 selected %v, want a line tool", tool)
+	}
+
+	if err := tt.Click("消しゴム"); err != nil {
+		t.Fatalf("click 消しゴム: %v", err)
+	}
+	tt.Frame()
+	eraser, ok := tt.AccessByRole(ui.RoleToggleButton, "消しゴム")
+	if !ok {
+		t.Fatal("the eraser lost its accessible name after being chosen")
+	}
+	if !eraser.Checked {
+		t.Error("the chosen eraser is not checked")
+	}
+	if a.rep.tool != toolEraser {
+		t.Errorf("clicking 消しゴム selected %v, want toolEraser", a.rep.tool)
+	}
+	line, ok = tt.AccessByRole(ui.RoleToggleButton, "線")
+	if !ok {
+		t.Fatal("the line button lost its accessible name after switching tools")
+	}
+	if line.Checked {
+		t.Error("the line button stayed checked after choosing the eraser")
 	}
 }
 

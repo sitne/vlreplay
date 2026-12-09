@@ -180,24 +180,31 @@ func TestFuseCardEconomyPopulatesMoneyAndShield(t *testing.T) {
 // one.
 func TestSmokeRadiusUsesAbilityCatalog(t *testing.T) {
 	generic := replay.SmokeRadiusCmForAgent("")
+	// Omen's official 4.1 m radius equals the generic fallback, so distinct
+	// catalog coverage uses Astra's 4.75 m Nebula.
 	omen := replay.SmokeRadiusCmForAgent("omen")
+	astra := replay.SmokeRadiusCmForAgent("astra")
 	brimstone := replay.SmokeRadiusCmForAgent("brimstone")
-	if omen == generic || brimstone == generic || omen == brimstone {
-		t.Fatalf("catalog radii are not distinct: generic %v omen %v brimstone %v", generic, omen, brimstone)
-	}
-	if got := smokeRadiusForTeam(makeTenPlayers(), "defender", 0, false); got != omen {
-		t.Errorf("defender smoke radius = %v, want the catalog omen radius %v", got, omen)
+	if generic != 410 || omen != 410 || astra != 475 || brimstone != 450 {
+		t.Fatalf("catalog radii = generic %v omen %v astra %v brimstone %v, want 410/410/475/450", generic, omen, astra, brimstone)
 	}
 	players := makeTenPlayers()
+	players[2].AgentName, players[2].DeveloperName = "Astra", "astra" // defender slot 2
+	if got := smokeRadiusForTeam(players, "defender", 0, false); got != astra {
+		t.Errorf("defender smoke radius = %v, want the catalog Astra radius %v", got, astra)
+	}
 	players[4].AgentName, players[4].DeveloperName = "Brimstone", "brimstone"
-	if got := smokeRadiusForTeam(players, "defender", 0, false); got != omen {
-		t.Errorf("unobserved two-controller radius = %v, want the first catalog ability %v", got, omen)
+	if got := smokeRadiusForTeam(players, "defender", 0, false); got != astra {
+		t.Errorf("unobserved two-controller radius = %v, want the first catalog ability %v", got, astra)
 	}
 	if got := smokeRadiusForTeam(players, "defender", brimstone+10, true); got != brimstone {
 		t.Errorf("observed radius near brimstone = %v, want %v", got, brimstone)
 	}
-	if got := smokeRadiusForTeam(players, "defender", omen-10, true); got != omen {
-		t.Errorf("observed radius near omen = %v, want %v", got, omen)
+	if got := smokeRadiusForTeam(players, "defender", astra-10, true); got != astra {
+		t.Errorf("observed radius near astra = %v, want %v", got, astra)
+	}
+	if got := smokeRadiusForTeam(makeTenPlayers(), "defender", 0, false); got != omen {
+		t.Errorf("Omen-only smoke radius = %v, want the Omen catalog radius %v", got, omen)
 	}
 	if got := smokeRadiusForTeam(nil, "attacker", 0, false); got != replay.SmokeRadiusCmForAgent("") {
 		t.Errorf("smokeless team radius = %v, want the catalog fallback %v", got, replay.SmokeRadiusCmForAgent(""))

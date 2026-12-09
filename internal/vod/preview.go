@@ -42,12 +42,12 @@ type PreviewDecoder struct {
 	inflightKey int64
 	inflight    bool
 	closed      bool
-	started    bool
-	err        error
-	wake       chan struct{}
-	done       chan struct{}
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	started     bool
+	err         error
+	wake        chan struct{}
+	done        chan struct{}
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 func NewPreviewDecoder(source string) *PreviewDecoder {

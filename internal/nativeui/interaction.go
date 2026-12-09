@@ -342,6 +342,9 @@ func mapCursor(p *replaySession) ui.Cursor {
 	case p.dragging:
 		return ui.CursorGrabbing
 	}
+	if p.mapBounds.W <= 1 || p.mapBounds.H <= 1 {
+		return ui.CursorGrab
+	}
 	if p.hoverSlot >= 0 {
 		return ui.CursorPointer
 	}

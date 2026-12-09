@@ -688,3 +688,33 @@ func indexOfPreviewArg(args []string, want string) int {
 	}
 	return -1
 }
+
+func init() {
+	previewStreamSettleDelay = 0
+}
+
+func TestManagedYTDLPPath(t *testing.T) {
+	if got := ManagedYTDLPPath(""); got != "" {
+		t.Fatalf("ManagedYTDLPPath empty = %q, want empty", got)
+	}
+	got := ManagedYTDLPPath("/tmp/vlreplay-data")
+	if filepath.Base(filepath.Dir(got)) != "bin" {
+		t.Fatalf("ManagedYTDLPPath dir = %q, want bin", got)
+	}
+}
+
+func TestWaitPreviewStreamSettleHonorsContextCancel(t *testing.T) {
+	orig := previewStreamSettleDelay
+	previewStreamSettleDelay = 5 * time.Second
+	t.Cleanup(func() { previewStreamSettleDelay = orig })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := waitPreviewStreamSettle(ctx, "https://youtu.be/abc", "https://rr1.googlevideo.com/videoplayback?x=1")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if err := waitPreviewStreamSettle(context.Background(), "https://example.com/a", "https://cdn.example/v.mp4"); err != nil {
+		t.Fatalf("non-youtube stream should not wait: %v", err)
+	}
+}

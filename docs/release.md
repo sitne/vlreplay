@@ -1,13 +1,13 @@
 # リリース手順
 
-バージョンの単一の正はルート直下の `VERSION` です（`version_test.go` と `.github/workflows/release.yml` が `mygo.json` / `packaging/vlreplay.iss` との一致を強制します）。
+バージョンの単一の正はルート直下の `VERSION` です（[`main_test.go`](../main_test.go) の `TestVersionSingleSource` と `.github/workflows/release.yml` が `mygo.json` / `packaging/vlreplay.iss` との一致を強制します）。
 
 ## 1. リリースを切る
 
 1. `VERSION`・`mygo.json`（`version`）・`packaging/vlreplay.iss`（`AppVersion`）を新しい `MAJOR.MINOR.PATCH` に揃えて PR をマージする。
 2. `main` からリリースワークフローを起動する（または一致する `v<version>` タグを push）:
    ```bash
-   gh workflow run release.yml --ref main -f tag=v0.6.3
+   gh workflow run release.yml --ref main -f tag=v<version>
    ```
 3. 完了すると GitHub Releases に `vlreplay-setup-<version>-amd64.exe`・`vlreplay-v<version>-windows-amd64.zip`・`SHA256SUMS.txt` が公開される。
 

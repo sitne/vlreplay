@@ -2,20 +2,21 @@
 
 # vlreplay (Pure Go Edition)
 
-VALORANT の 2D リプレイビューア／コーチングツールです。**TypeScript / Node.js / WebView を完全に撤去した Pure Go 構成**で、デスクトップ版とチーム共有 Web 版の両方を **単一の Go バイナリ（`vlreplay`）** で提供します。
+VALORANT の 2D リプレイビューア／コーチングツールです。**TypeScript / Node.js / WebView を完全に撤去した Pure Go 構成**で、デスクトップ版の **単一の Go バイナリ（`vlreplay`）** として提供します。
 
 - **デスクトップ版（既定起動）**: MyGo `ui` による完全ネイティブ UI（1 プロセス・約 80 MB）
-- **チーム共有 Web 版（`--web`）**: `internal/replay` をそのまま `GOOS=js GOARCH=wasm` でコンパイルした **Go WASM 2D エンジン**＋ `go:embed` 埋め込み HTML によるゼロビルド共有ビューア（`?replay=...&round=...&t=...` で URL 共有、単一バイナリでそのまま Web デプロイ可能）
+- **スタンドアロン戦術ボード**: リプレイ不要でプランを作成（エージェント肖像・アビリティパレット・壁／フラッシュ／偵察コーン・スモーク／モロトフ・スパイク、ATK/DEF 反転、フェーズ、PNG 書き出し、ループバック共有）
+- **`.vrf` / VLR.gg / VOD 解析**: 同梱 `vrfkit` で `.vrf` を開き、RIB.GG URL・リプレイ JSON を取り込み、YouTube/Twitch VOD をローカル解析して 1 つのライブラリにまとめます。
 
 配布対象は **Windows x64** です。リリースは GitHub Releases（`sitne/vlreplay`）で公開します。
 
 ## インストール
 
-1. Releases から `vlreplay-setup-<version>-amd64.exe`（インストーラ）または `vlreplay-windows-amd64.zip`（ポータブル）を取得します。
+1. Releases から `vlreplay-setup-<version>-amd64.exe`（インストーラ）または `vlreplay-v<version>-windows-amd64.zip`（ポータブル）を取得します。
 2. `SHA256SUMS.txt` と突き合わせて検証します。
 
    ```powershell
-   (Get-FileHash .\vlreplay-setup-0.3.4-amd64.exe -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash .\vlreplay-setup-<version>-amd64.exe -Algorithm SHA256).Hash.ToLower()
    # SHA256SUMS.txt の該当行と一致すること
    ```
 
@@ -39,9 +40,8 @@ VALORANT の 2D リプレイビューア／コーチングツールです。**Ty
 
 ```powershell
 vlreplay.exe                          # デスクトップ（ネイティブ UI）
-vlreplay.exe --version                # バージョン表示（"vlreplay 0.3.4"）
+vlreplay.exe --version                # バージョン表示（"vlreplay 0.8.3"）
 vlreplay.exe version                  # 同上（サブコマンド形式）
-vlreplay.exe --web --addr 127.0.0.1:8765   # 共有 Web サーバ（WASM ビューア）
 vlreplay.exe mcp                      # MCP サーバ（stdio）
 vlreplay.exe scouting <analyze|inspect|lint|export> ...  # スカウティング CLI
 vlreplay.exe sync-assets --out <dir>  # VALORANT アセットの事前取得（リリースビルド用）
@@ -49,52 +49,35 @@ vlreplay.exe sync-assets --out <dir>  # VALORANT アセットの事前取得（�
 
 デスクトップの起動フック（スモークテスト・スクリーンショット自動化用）: `--replay <id>`、`-t <ms>`、`--drawer`、`--picker library|import`、`--export`、`--help`、`--palette`、`--settings`、`--detail`。位置引数の `.vrf` は起動時に開きます。
 
-`--web` は既定で `127.0.0.1` を推奨します。LAN に公開する場合は認証付きリバースプロキシを前段に置いてください。Web 版は共有ビューア（再生・地図・HUD・タイムライン・メモ・URL 共有・ライブラリの名前変更／削除／絞り込み）で、デスクトップ版の分析ドロワー・動画出力・取り込み・詳細設定は未移植です。
-
-Web 版の操作部は 44 px タッチターゲットを基準にしています（幅 901 px 以上かつ高さ 840 px 以上のデスクトップ、および余裕のある coarse pointer）。幅 900 px 以下・高さ 840 px 未満では固定ツールレールが全コマンドを保持できるよう 40 px のコンパクト段に切り替わり（高さ 760 px 以下ではさらに縮小）、レールの色スウォッチ（28 px）とラウンドタイル（36×32）は 26 ラウンドの帯／固定レールに収めるための文書化済み例外です（`internal/web/static/styles/web.css` 冒頭のコメント参照）。
-
-ブラウザ側の受け入れチェックは Playwright で再現できます（読取専用が既定。`--mutations` は使い捨ての `VLREPLAY_DATA_DIR` に対してのみ）:
-
-```powershell
-npm i -g playwright; playwright install chromium
-node tools/webui-check.mjs --base-url http://127.0.0.1:8765 --replay <id> --round 6 --t 760000
-```
-
 ## データディレクトリ
 
 - 既定: `%APPDATA%\vlreplay`（ライブラリ・セッション・タイトル・取り込み・キャッシュ・`native_state.json`）
 - 上書き: `VLREPLAY_DATA_DIR`（旧 `V2T_GO_DATA_DIR` も後方互換で受け付けます）
-- **旧バージョンからの移行**: 起動時（デスクトップ / `--web` / `mcp` / `scouting`）に `%APPDATA%\v2t`（旧デスクトップ）と `%APPDATA%\v2t-go`（旧 CLI/Web）を検査し、`%APPDATA%\vlreplay` が無ければ rename、既にある場合は **足りないファイルだけをコピー**して統合します。既存ファイルは上書きしません。移行結果はログに出て、完了後は `%APPDATA%\vlreplay\.legacy-data-migration.json` が残ります。
+- **旧バージョンからの移行**: 起動時（デスクトップ / `mcp` / `scouting`）に `%APPDATA%\v2t`（旧デスクトップ）と `%APPDATA%\v2t-go`（旧 CLI/Web）を検査し、`%APPDATA%\vlreplay` が無ければ rename、既にある場合は **足りないファイルだけをコピー**して統合します。既存ファイルは上書きしません。移行結果はログに出て、完了後は `%APPDATA%\vlreplay\.legacy-data-migration.json` が残ります。
 - その他の環境変数: `VLREPLAY_RESOURCES_DIR`（旧 `V2T_RESOURCES_DIR`）でバンドルリソースのルートを固定、`V2T_LIBRARY_DIR` / `V2T_ASSETS_DIR` / `VLRR_ROOT_DIR` / `VLRR_REPLAYS_DIR` / `VLRR_ASSETS_DIR` は従来どおり開発用の上書きです。
 
 ## ビルドと実行
 
-必要なもの: Go 1.27+（および動画出力用の `ffmpeg`）。Node.js / pnpm / TypeScript は不要です。
+必要なもの: Go 1.27.4+（`go.mod` と一致）と、動画出力用の `ffmpeg`。Node.js / pnpm / TypeScript / C コンパイラ（CGO）は不要です。
 
 ```powershell
 # 開発（デスクトップ ネイティブ UI）
 go run .
-
-# Web 版 WASM エンジンの再ビルド（internal/replay や cmd/wasm 変更時のみ）
-go generate ./internal/web
 
 # 単体 exe（バージョンは VERSION から自動で埋め込まれる）
 go build -trimpath -ldflags="-H windowsgui" -o build/windows-amd64/vlreplay.exe .
 
 # PE のバージョン情報・アイコン・DPI manifest 付きの配布用 exe（要 go tool mygo）
 go tool mygo build -skip-installer -platform windows/amd64 -o build
-
-# チーム共有 Web サーバとして起動（単一バイナリのみで完結）
-.\build\windows-amd64\vlreplay.exe --web --addr 127.0.0.1:8765
 ```
 
 `go build` / `go run` でも `VERSION`（`go:embed`）から正しいバージョンが表示されます。配布用 exe の PE リソースが必要な場合だけ `mygo build` を使ってください。リリース手順は [docs/release.md](docs/release.md)、インストーラ定義は [packaging/vlreplay.iss](packaging/vlreplay.iss) を参照してください。
 
 ## バージョン
 
-- **単一の正はリポジトリ直下の [`VERSION`](VERSION)**（現在 `0.3.4`）。`main.go` が `go:embed` して `appVersion` に使い、`vlreplay --version`・`--web` の起動ログ・アプリ内アップデータが同じ値を使います。
-- `mygo.json` の `version`（PE の FileVersion）と `packaging/vlreplay.iss` の既定 `AppVersion`（手動 ISCC 実行時のみ）は `VERSION` と一致していなければ [`main_test.go`](main_test.go) が失敗します。
-- リリースタグは `v` + `VERSION`（例 `v0.3.4`）。GitHub Actions のリリースワークフローがタグと `VERSION` の一致を検証してからビルドします。
+- **単一の正はリポジトリ直下の [`VERSION`](VERSION)**（現在 `0.8.3`）。`main.go` が `go:embed` して `appVersion` に使い、`vlreplay --version`・アプリ内アップデータが同じ値を使います。
+- `mygo.json` の `version`（PE の FileVersion）と `packaging/vlreplay.iss` の既定 `AppVersion`（手動 ISCC 実行時のみ）は `VERSION` と一致していなければ [`main_test.go`](main_test.go) の `TestVersionSingleSource` が失敗します。
+- リリースタグは `v` + `VERSION`（例 `v0.8.3`）。GitHub Actions のリリースワークフローがタグと `VERSION` の一致を検証してからビルドします。
 - バージョンを上げるときは `VERSION` を書き換えてコミットし、`vX.Y.Z` タグを push します（`mygo.json` / `.iss` の既定値も同じコミットで更新）。
 
 ## セキュリティ / 信頼モデル
@@ -118,12 +101,10 @@ go test ./internal/updater ./internal/config .
 
 ```
 VERSION                  バージョンの単一の正（main.go が go:embed）
-main.go                  vlreplay 本体（既定: デスクトップ / --web: 共有 Web サーバ）
-cmd/wasm                 ブラウザ版 Go WASM リプレイエンジン＆Canvas 2D 描画
+main.go                  vlreplay 本体（デスクトップ ネイティブ UI）
 internal/nativeui        MyGo ネイティブ UI（View・Canvas 描画・状態永続化）
 internal/replay          共有リプレイコア（v2t/vlrr・FrameState・abilities.json）
 internal/assets          アセット解決・callout_overrides.json・valorant-api 自己同期
-internal/web             HTTP API ＋ go:embed 済み WASM/HTML/CSS
 internal/updater         GitHub Releases ベースの更新確認・検証付きダウンロード
 packaging/vlreplay.iss   Inno Setup 6 インストーラ定義
 internal/{config,ingest,library,procutil,service,session,titles,videoexport}

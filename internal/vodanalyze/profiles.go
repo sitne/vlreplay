@@ -13,15 +13,3 @@ package vodanalyze
 // AgentProfiles keeps, for every track ID, the best score each agent template
 // reached on that track.
 type AgentProfiles map[string]map[string]float64
-
-// RebalanceLabels applies the impossible-line-up repair to frames a caller
-// merged from several analyses. It is the same one-pass rule Analyze applies
-// inside one window: an agent is picked at most once per side, an occurrence
-// that duplicates a label already in use is re-matched against the templates
-// that side has not used, and it is renamed only when one of them scored higher
-// than the label it carries. The returned warnings name every reassignment and
-// every duplicate the evidence could not justify.
-func RebalanceLabels(frames []Frame, profiles AgentProfiles) []string {
-	warnings, _ := rebalanceAgentLabels(frames, agentProfiles(profiles))
-	return warnings
-}

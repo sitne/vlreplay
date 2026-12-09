@@ -116,7 +116,7 @@ func (t Transform) ROI(pad int) image.Rectangle {
 // NormToFrame maps official normalized map coordinates (u, v) to frame
 // pixels, applying the transform's clockwise rotation.
 func (t Transform) NormToFrame(u, v float64) (float64, float64) {
-	ru, rv := rotateNormCW(u, v, t.RotK)
+	ru, rv := RotateNormQuarterTurns(u, v, t.RotK)
 	return float64(t.X0) + ru*float64(t.Size), float64(t.Y0) + rv*float64(t.Size)
 }
 
@@ -124,20 +124,20 @@ func (t Transform) NormToFrame(u, v float64) (float64, float64) {
 func (t Transform) FrameToNorm(px, py float64) (float64, float64) {
 	u := (px - float64(t.X0)) / float64(t.Size)
 	v := (py - float64(t.Y0)) / float64(t.Size)
-	return rotateNormCW(u, v, (4-(t.RotK%4))%4)
+	return RotateNormQuarterTurns(u, v, (4-(t.RotK%4))%4)
 }
 
-// rotateNormCW rotates normalized coordinates clockwise by k quarter turns.
-func rotateNormCW(u, v float64, k int) (float64, float64) {
-	switch ((k % 4) + 4) % 4 {
+// RotateNormQuarterTurns rotates normalized coordinates clockwise by turns quarter turns.
+func RotateNormQuarterTurns(x, y float64, turns int) (float64, float64) {
+	switch ((turns % 4) + 4) % 4 {
 	case 1:
-		return 1 - v, u
+		return 1 - y, x
 	case 2:
-		return 1 - u, 1 - v
+		return 1 - x, 1 - y
 	case 3:
-		return v, 1 - u
+		return y, 1 - x
 	default:
-		return u, v
+		return x, y
 	}
 }
 

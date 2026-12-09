@@ -9,6 +9,8 @@ import (
 	"github.com/sitne/vlreplay/internal/replay"
 )
 
+const minViewConfidence = 0.15
+
 type resolvedTrackPoint struct {
 	trackPoint
 	worldX    float64
@@ -21,6 +23,14 @@ func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg bui
 	numPlayers := len(tracks)
 	winStart := round.ResetMs - cfg.maxGap
 	winEnd := round.EndMs + cfg.maxGap
+	frameStep := cfg.frameStep
+	if frameStep <= 0 {
+		frameStep = DefaultFrameStepMs
+	}
+	maxGapMs := cfg.maxGap
+	if maxGapMs <= 0 {
+		maxGapMs = DefaultMaxSampleGapMs
+	}
 
 	windowed := make([][]trackPoint, numPlayers)
 	for slot := 0; slot < numPlayers; slot++ {
@@ -38,7 +48,7 @@ func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg bui
 	mapSlug := mapSlugFromAsset(cfg.mapAsset)
 	teamSpeedBuff := teamSpeedBuffByStartTeam(cfg.players)
 
-	repairTeamTrackSwaps(windowed, cfg.players, cfg.mapAsset, mapSlug, spec, teamSpeedBuff)
+	repairTeamTrackSwaps(windowed, cfg.players, cfg.mapAsset, mapSlug, spec, teamSpeedBuff, frameStep)
 
 	resolved := make([][]resolvedTrackPoint, numPlayers)
 	for slot := 0; slot < numPlayers; slot++ {
@@ -47,7 +57,7 @@ func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg bui
 		if slot < len(cfg.players) {
 			allowBuff = teamSpeedBuff[cfg.players[slot].StartTeam]
 		}
-		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff)
+		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff, frameStep, maxGapMs)
 		resolved[slot] = smoothResolvedTrack(pts)
 	}
 	return resolved
@@ -93,15 +103,14 @@ func repairTeamTrackSwaps(
 	mapSlug string,
 	spec replay.MobilitySpec,
 	teamSpeedBuff map[string]bool,
+	frameStep int64,
 ) {
 	if mapAsset == nil || len(windowed) < 2 {
 		return
 	}
-	const (
-		crossTimeMs = 700
-		crossDistCm = 700.0
-		swapMargin  = 320.0
-	)
+	crossTimeMs := frameStep
+	crossDistCm := spec.BaseSpeedCmPerSec.KnifeRun*float64(crossTimeMs)/1000.0 + spec.TrackerMarginCm
+	const swapMargin = 320.0
 	for a := 0; a < len(windowed); a++ {
 		if len(windowed[a]) < 3 {
 			continue
@@ -216,7 +225,7 @@ func transitionNLL(
 	}
 	cost += math.Hypot(nx-predX, ny-predY)
 
-	if cur.viewConf >= 0.15 && next.viewConf >= 0.15 {
+	if cur.viewConf >= minViewConfidence && next.viewConf >= minViewConfidence {
 		cLen := math.Hypot(cur.viewDX, cur.viewDY)
 		nLen := math.Hypot(next.viewDX, next.viewDY)
 		if cLen > 0 && nLen > 0 {
@@ -239,6 +248,8 @@ func lintSlotTrajectory(
 	mapAsset *assets.MapAsset,
 	spec replay.MobilitySpec,
 	allowBuff bool,
+	frameStep int64,
+	maxGapMs int64,
 ) []resolvedTrackPoint {
 	if len(points) == 0 || mapAsset == nil {
 		return nil
@@ -303,7 +314,7 @@ func lintSlotTrajectory(
 				}
 			}
 			if res.IsTeleport || res.DistanceCm > 1000 {
-				if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff) {
+				if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff, maxGapMs, frameStep) {
 					continue
 				}
 				if res.IsTeleport && i+1 < len(proj) {
@@ -324,7 +335,7 @@ func lintSlotTrajectory(
 					MapSlug:   mapSlug,
 					FromCm:    [2]float64{prev.worldX, prev.worldY},
 					ToCm:      [2]float64{cur.worldX, cur.worldY},
-					DtMs:      40,
+					DtMs:      frameStep,
 				}, allowBuff)
 				if !instant.Plausible {
 					cur.ruleTag = "gap"
@@ -341,7 +352,7 @@ func lintSlotTrajectory(
 		if dtMs < 1500 {
 			continue
 		}
-		if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff) {
+		if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff, maxGapMs, frameStep) {
 			continue
 		}
 		if !isSettledAtDestination(proj, i, 2, spec, agentName, allowBuff) {
@@ -364,20 +375,34 @@ func isBounceBackSpike(
 	spec replay.MobilitySpec,
 	agentName string,
 	allowBuff bool,
+	maxGapMs, frameStep int64,
 ) bool {
 	cur := proj[idx]
+	if maxGapMs <= 0 {
+		maxGapMs = DefaultMaxSampleGapMs
+	}
+	if frameStep <= 0 {
+		frameStep = DefaultFrameStepMs
+	}
+	lookaheadMs := maxGapMs + frameStep
+	if lookaheadMs < 1800 {
+		lookaheadMs = 1800
+	}
 	maxSpeed := replay.AgentMaxNormalSpeedCmPerSec(spec, agentName, allowBuff)
-	for look := 1; look <= 3 && idx+look < len(proj); look++ {
+	for look := 1; idx+look < len(proj); look++ {
 		nxt := proj[idx+look]
-		dtSincePrev := nxt.tMs - prev.tMs
-		if dtSincePrev > 1800 {
+		dtFromCur := nxt.tMs - cur.tMs
+		if dtFromCur <= 0 {
+			continue
+		}
+		if dtFromCur > lookaheadMs {
 			break
 		}
-		dtFromCur := nxt.tMs - cur.tMs
+		dtSincePrev := nxt.tMs - prev.tMs
 		distToPrev := math.Hypot(nxt.worldX-prev.worldX, nxt.worldY-prev.worldY)
 		distFromCur := math.Hypot(nxt.worldX-cur.worldX, nxt.worldY-cur.worldY)
 		normalReachFromPrev := maxSpeed*math.Max(0.05, float64(dtSincePrev)/1000.0) + spec.TrackerMarginCm
-		if distToPrev <= normalReachFromPrev && distFromCur > 800 && dtFromCur <= 1500 {
+		if distToPrev <= normalReachFromPrev && distFromCur > 800 {
 			return true
 		}
 	}
@@ -466,7 +491,17 @@ func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (fl
 		if tMs == hi.tMs {
 			return hi.worldX, hi.worldY, true
 		}
-		if hi.ruleTag == "gap" || gap > maxGapMs {
+		if hi.ruleTag == "gap" {
+			edgeHold := int64(600)
+			if edgeHold > gap/4 {
+				edgeHold = gap / 4
+			}
+			if tMs-lo.tMs <= edgeHold {
+				return lo.worldX, lo.worldY, true
+			}
+			return 0, 0, false
+		}
+		if gap > maxGapMs {
 			edgeHold := int64(300)
 			if edgeHold > gap/4 {
 				edgeHold = gap / 4
@@ -518,7 +553,7 @@ func sampleResolvedYawAt(points []resolvedTrackPoint, tMs, maxGapMs int64, m *as
 		if idx < 0 || idx >= len(points) {
 			continue
 		}
-		if points[idx].viewConf < 0.08 || (points[idx].viewDX == 0 && points[idx].viewDY == 0) {
+		if points[idx].viewConf < minViewConfidence || (points[idx].viewDX == 0 && points[idx].viewDY == 0) {
 			continue
 		}
 		dt := absI64(points[idx].tMs - tMs)

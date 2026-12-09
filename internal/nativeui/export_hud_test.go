@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 // exportTestHUDSettings is the renderer settings the HUD tests use: the HUD is
@@ -179,6 +180,103 @@ func TestRenderExportFrameScoreboardTeamNames(t *testing.T) {
 	other.clockText = "0:33"
 	if diff := diffPixelsIn(img, renderExportFrame(snap, other), scoreboard); diff < 10 {
 		t.Errorf("round/clock change differs in %d scoreboard pixels", diff)
+	}
+}
+
+// TestRenderExportFrameScoreboardHalftimeSideSwitch checks R12 -> R13, the
+// halftime SideSwitch: the names swap sides and the numeric scores move with
+// them, so each name keeps its own team's score.
+func TestRenderExportFrameScoreboardHalftimeSideSwitch(t *testing.T) {
+	opts := exportTestHUDSettings(1280, 720)
+	opts.defName = "OZE" // started the match on defence
+	opts.atkName = "CGA" // started the match on attack
+	snap := exportTestSnapshot(t, opts)
+
+	// 24 regulation rounds; the start-defence team leads 11-9 at halftime.
+	bundleRounds := make([]replay.Round, 24)
+	for i := range bundleRounds {
+		attackerStart := teamAttacker
+		if i >= 12 {
+			attackerStart = teamDefender
+		}
+		bundleRounds[i] = replay.Round{
+			Index:              i,
+			RoundNumber:        i,
+			ResetMs:            int64(i * 60_000),
+			EndMs:              int64((i + 1) * 60_000),
+			AttackerStartTeam:  attackerStart,
+			SideSwitch:         i == 12,
+			ScoreAttackerStart: 9,
+			ScoreDefenderStart: 11,
+		}
+	}
+	bundle := &replay.Bundle{Rounds: bundleRounds}
+	teamScore := map[string]int{"OZE": 11, "CGA": 9}
+
+	frame := func(index int) *exportFrame {
+		round := &bundleRounds[index]
+		f := exportTestFullFrame()
+		f.roundNumber = round.RoundNumber + 1
+		f.attackerStart = round.AttackerStartTeam
+		f.defScore, f.atkScore = bundle.ScoreAt(index, float64(round.EndMs))
+		return f
+	}
+	r12, r13 := frame(11), frame(12)
+	if bundleRounds[11].SideSwitch || !bundleRounds[12].SideSwitch {
+		t.Fatalf("SideSwitch = R12 %v / R13 %v, want only R13", bundleRounds[11].SideSwitch, bundleRounds[12].SideSwitch)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		frame *exportFrame
+	}{{"R12", r12}, {"R13", r13}} {
+		defName, atkName := exportScoreboardNames(snap, tc.frame)
+		if got := teamScore[defName]; got != tc.frame.defScore {
+			t.Errorf("%s defender side = %q (%d) but printed score %d", tc.name, defName, got, tc.frame.defScore)
+		}
+		if got := teamScore[atkName]; got != tc.frame.atkScore {
+			t.Errorf("%s attacker side = %q (%d) but printed score %d", tc.name, atkName, got, tc.frame.atkScore)
+		}
+	}
+	if def, atk := exportScoreboardNames(snap, r12); def != "OZE" || atk != "CGA" {
+		t.Errorf("R12 names = %q/%q, want OZE/CGA", def, atk)
+	}
+	if def, atk := exportScoreboardNames(snap, r13); def != "CGA" || atk != "OZE" {
+		t.Errorf("R13 names = %q/%q, want CGA/OZE after the side switch", def, atk)
+	}
+	if r12.defScore != 11 || r12.atkScore != 9 || r13.defScore != 9 || r13.atkScore != 11 {
+		t.Errorf("scores R12 = %d/%d, R13 = %d/%d; want 11/9 then 9/11",
+			r12.defScore, r12.atkScore, r13.defScore, r13.atkScore)
+	}
+
+	// The rendered scoreboard follows the switch, and each numeric score stays
+	// on its own side: changing only the defender score changes only the left
+	// half, changing only the attacker score only the right half.
+	g := newExportHUDGeometry(1280)
+	board := exportTestRect(g.scoreboard())
+	mid := board.Min.X + board.Dx()/2
+	leftHalf := image.Rect(board.Min.X, board.Min.Y, mid, board.Max.Y)
+	rightHalf := image.Rect(mid, board.Min.Y, board.Max.X, board.Max.Y)
+	img12 := renderExportFrame(snap, r12)
+	img13 := renderExportFrame(snap, r13)
+	if diff := diffPixelsIn(img12, img13, board); diff < 10 {
+		t.Errorf("R12 and R13 scoreboards differ in %d pixels, want the switch painted", diff)
+	}
+	otherDef := *r13
+	otherDef.defScore++
+	otherAtk := *r13
+	otherAtk.atkScore++
+	if diff := diffPixelsIn(img13, renderExportFrame(snap, &otherDef), leftHalf); diff < 10 {
+		t.Errorf("defender score change differs in %d left-half pixels, want it painted there", diff)
+	}
+	if diff := diffPixelsIn(img13, renderExportFrame(snap, &otherDef), rightHalf); diff != 0 {
+		t.Errorf("defender score change also differs in %d right-half pixels", diff)
+	}
+	if diff := diffPixelsIn(img13, renderExportFrame(snap, &otherAtk), rightHalf); diff < 10 {
+		t.Errorf("attacker score change differs in %d right-half pixels, want it painted there", diff)
+	}
+	if diff := diffPixelsIn(img13, renderExportFrame(snap, &otherAtk), leftHalf); diff != 0 {
+		t.Errorf("attacker score change also differs in %d left-half pixels", diff)
 	}
 }
 

@@ -1,6 +1,10 @@
 package replay
 
-import "testing"
+import (
+	"testing"
+
+	roundrules "github.com/sitne/vlreplay/internal/rounds"
+)
 
 func i64(v int64) *int64   { return &v }
 func str(v string) *string { return &v }
@@ -125,6 +129,75 @@ func TestScoreAt(t *testing.T) {
 	// Round 2 ended.
 	if def, atk := b.ScoreAt(1, 196_000); def != 1 || atk != 1 {
 		t.Errorf("round 2 ended score = %d-%d, want 1-1", def, atk)
+	}
+}
+
+// TestFullMatchSideSwapContract follows a 24-round regulation map into
+// unbounded overtime: sides swap at R13, back at R25, then every overtime
+// round, and the replay's per-round fields carry that pattern.
+func TestFullMatchSideSwapContract(t *testing.T) {
+	const totalRounds = 28
+	player := &Player{StartTeam: "attacker"}
+	bundle := &Bundle{Rounds: make([]Round, 0, totalRounds)}
+	startAtk, startDef := 0, 0
+	previousSwapped := false
+
+	for number := 1; number <= totalRounds; number++ {
+		swapped := roundrules.SideSwappedForRound(number)
+		attackerStartTeam := "attacker"
+		if swapped {
+			attackerStartTeam = "defender"
+		}
+		startMs := int64(number-1) * 120_000
+		postRoundMs := startMs + 115_000
+		endMs := startMs + 120_000
+		if swapped {
+			startDef++
+		} else {
+			startAtk++
+		}
+		round := Round{
+			Index:              number - 1,
+			RoundNumber:        number - 1,
+			ResetMs:            startMs,
+			StartMs:            startMs,
+			BuyEndMs:           startMs + 30_000,
+			PostRoundMs:        &postRoundMs,
+			EndMs:              endMs,
+			SideSwitch:         number > 1 && swapped != previousSwapped,
+			AttackerStartTeam:  attackerStartTeam,
+			ScoreDefenderStart: startDef,
+			ScoreAttackerStart: startAtk,
+		}
+		bundle.Rounds = append(bundle.Rounds, round)
+		previousSwapped = swapped
+
+		if got, want := PlayerOnAttack(player, &bundle.Rounds[number-1]), !swapped; got != want {
+			t.Errorf("R%d PlayerOnAttack = %v, want %v (swapped=%v)", number, got, want, swapped)
+		}
+		if got := bundle.Rounds[number-1].SideSwitch; got != (number == 13 || number >= 25) {
+			t.Errorf("R%d SideSwitch = %v, want %v", number, got, number == 13 || number >= 25)
+		}
+		if got := bundle.Rounds[number-1].PhaseAt(float64(round.BuyEndMs) + 1_000); got.Phase != PhaseLive {
+			t.Errorf("R%d live phase = %s, want %s", number, got.Phase, PhaseLive)
+		}
+		if got := bundle.Rounds[number-1].PhaseAt(float64(round.StartMs) + 1_000); got.Phase != PhaseBuy || got.Clock != "0:29" {
+			t.Errorf("R%d buy phase = %+v, want buy 0:29", number, got)
+		}
+
+		def, atk := bundle.ScoreAt(number-1, float64(endMs))
+		wantDef, wantAtk := startDef, startAtk
+		if swapped {
+			wantDef, wantAtk = startAtk, startDef
+		}
+		if def != wantDef || atk != wantAtk {
+			t.Errorf("R%d end score = %d-%d, want %d-%d", number, def, atk, wantDef, wantAtk)
+		}
+	}
+
+	last := bundle.Rounds[len(bundle.Rounds)-1]
+	if got := last.ScoreAttackerStart + last.ScoreDefenderStart; got != totalRounds {
+		t.Errorf("overtime score sum = %d, want %d", got, totalRounds)
 	}
 }
 

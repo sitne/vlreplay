@@ -140,6 +140,62 @@ func TestAlignMinimapSynthetic(t *testing.T) {
 	}
 }
 
+func TestAlignDefaultsScaleWithFrameHeight(t *testing.T) {
+	cases := []struct {
+		name             string
+		height           int
+		wantROI          image.Rectangle
+		wantMin, wantMax int
+	}{
+		{"720p", 720, image.Rect(0, 13, 347, 320), 173, 300},
+		{"1080p", 1080, image.Rect(0, 20, 520, 480), 260, 450},
+		{"1440p", 1440, image.Rect(0, 27, 693, 640), 347, 600},
+		{"2160p", 2160, image.Rect(0, 40, 1040, 960), 520, 900},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (AlignOptions{}).normalized(tc.height)
+			if got.searchROI != tc.wantROI {
+				t.Fatalf("search ROI = %v, want %v", got.searchROI, tc.wantROI)
+			}
+			if got.sizeMin != tc.wantMin || got.sizeMax != tc.wantMax {
+				t.Fatalf("size bounds = %d..%d, want %d..%d", got.sizeMin, got.sizeMax, tc.wantMin, tc.wantMax)
+			}
+		})
+	}
+
+	// Explicit options are frame pixels and must not be scaled again.
+	explicit := AlignOptions{
+		SearchROI: image.Rect(10, 20, 700, 700),
+		SizeMin:   300,
+		SizeMax:   500,
+	}.normalized(2160)
+	if explicit.searchROI != image.Rect(10, 20, 700, 700) || explicit.sizeMin != 300 || explicit.sizeMax != 500 {
+		t.Fatalf("explicit options were rescaled: %+v", explicit)
+	}
+}
+
+func TestAlignMinimapDefaultOptionsAt720p(t *testing.T) {
+	mapImg := syntheticMapImage(256)
+	frame := syntheticFrame(1280, 720)
+	const wantSize, wantX, wantY = 200, 53, 67
+	pasteMinimap(frame, mapImg, 0, wantSize, wantX, wantY)
+
+	got, err := AlignMinimap(frame, mapImg, AlignOptions{})
+	if err != nil {
+		t.Fatalf("AlignMinimap: %v", err)
+	}
+	if got.RotK != 0 {
+		t.Fatalf("rotation = %d, want 0", got.RotK)
+	}
+	if math.Abs(float64(got.X0-wantX)) > 4 || math.Abs(float64(got.Y0-wantY)) > 4 {
+		t.Fatalf("position = (%d, %d), want (%d, %d)", got.X0, got.Y0, wantX, wantY)
+	}
+	if math.Abs(float64(got.Size-wantSize)) > 4 {
+		t.Fatalf("size = %d, want %d", got.Size, wantSize)
+	}
+}
+
 func TestTransformRotationAndROI(t *testing.T) {
 	tr := Transform{X0: 100, Y0: 40, Size: 400, RotK: 1}.Normalized()
 	x, y := tr.NormToFrame(0, 0)

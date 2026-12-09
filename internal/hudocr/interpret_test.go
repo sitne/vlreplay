@@ -50,7 +50,7 @@ func TestInterpretAcceptsInRangeValues(t *testing.T) {
 			},
 		},
 		{
-			name: "timer at maximum", raw: Raw{Text: "9:59"}, kind: KindTimer,
+			name: "timer at maximum", raw: Raw{Text: "2:00"}, kind: KindTimer,
 			check: func(t *testing.T, value Value) {
 				if value.Number != MaxTimerSeconds {
 					t.Fatalf("Number = %d, want %d", value.Number, MaxTimerSeconds)
@@ -66,10 +66,18 @@ func TestInterpretAcceptsInRangeValues(t *testing.T) {
 			},
 		},
 		{
-			name: "score at maximum", raw: Raw{Text: "30 - 0"}, kind: KindScore,
+			name: "score at maximum", raw: Raw{Text: "99 - 0"}, kind: KindScore,
 			check: func(t *testing.T, value Value) {
-				if value.Left != 30 || value.Right != 0 {
-					t.Fatalf("Value = %+v, want left 30 right 0", value)
+				if value.Left != 99 || value.Right != 0 {
+					t.Fatalf("Value = %+v, want left 99 right 0", value)
+				}
+			},
+		},
+		{
+			name: "score 31 is valid overtime", raw: Raw{Text: "31 - 24"}, kind: KindScore,
+			check: func(t *testing.T, value Value) {
+				if value.Left != 31 || value.Right != 24 {
+					t.Fatalf("Value = %+v, want left 31 right 24", value)
 				}
 			},
 		},
@@ -109,10 +117,11 @@ func TestInterpretRejectsOutOfRangeValues(t *testing.T) {
 		{name: "money over maximum", raw: Raw{Text: "9,001"}, kind: KindMoney},
 		{name: "money 9900 is impossible", raw: Raw{Text: "9,900"}, kind: KindMoney},
 		{name: "money 9900 with period", raw: Raw{Text: "9.900"}, kind: KindMoney},
-		{name: "timer over maximum", raw: Raw{Text: "10:00"}, kind: KindTimer},
+		{name: "timer over maximum", raw: Raw{Text: "2:01"}, kind: KindTimer},
+		{name: "timer 10:00 is impossible", raw: Raw{Text: "10:00"}, kind: KindTimer},
 		{name: "timer bad seconds", raw: Raw{Text: "0:60"}, kind: KindTimer},
-		{name: "score over maximum", raw: Raw{Text: "31 - 0"}, kind: KindScore},
-		{name: "score right over maximum", raw: Raw{Text: "0 - 31"}, kind: KindScore},
+		{name: "score over maximum", raw: Raw{Text: "100 - 0"}, kind: KindScore},
+		{name: "score right over maximum", raw: Raw{Text: "0 - 100"}, kind: KindScore},
 		{name: "score without separator", raw: Raw{Text: "DEF 0 2 ATK"}, kind: KindScore},
 		{name: "unknown kind", raw: Raw{Text: "100"}, kind: Kind("ultimate")},
 		{name: "empty kind", raw: Raw{Text: "100"}, kind: Kind("")},

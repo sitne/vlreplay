@@ -18,12 +18,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-)
 
-// rosterReassignFloor is the detector's face floor: an unused template below
-// it is noise, and replacing an impossible label with noise would only hide the
-// duplicate the warning is supposed to surface.
-const rosterReassignFloor = 0.34
+	"github.com/sitne/vlreplay/internal/minimap"
+)
 
 // agentProfiles keeps, for every track ID, the best score each agent template
 // reached anywhere on that track. It outlives the live track so a player that
@@ -244,7 +241,7 @@ func rebalanceAgentLabelsWithUniverse(frames []Frame, profiles agentProfiles, at
 			alternative := bestUnused(identity)
 			current := profiles.score(identity.id, identity.agent)
 			outOfRoster := allowed != nil && !allowed[identity.agent]
-			if alternative.slug == "" || (!outOfRoster && alternative.score < rosterReassignFloor) {
+			if alternative.slug == "" || (!outOfRoster && alternative.score < minimap.MinFaceScore) {
 				continue
 			}
 			warnings = append(warnings, fmt.Sprintf(

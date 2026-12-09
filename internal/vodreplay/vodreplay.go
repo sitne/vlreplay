@@ -8,11 +8,11 @@
 //
 // The output is the same format internal/vrf writes, so replay.Load reads it,
 // replay.Validate checks it and the existing viewer draws it without a
-// VOD-specific code path. What a VOD cannot observe is left out instead of
-// invented: no kills, abilities, spike events or HUD values, and every pose
-// faces 0 degrees because a minimap marker has no yaw. Rounds carry a constant
-// attacker start team, because side switching is not recoverable from tracked
-// positions alone; callers that know the sides must post-process them.
+// VOD-specific code path. The broadcast Side-HUD, kill feed, spike marker and
+// minimap supply kills, health, economy, spike plants/defuses/explosions and
+// smokes; what they do not show is left out rather than invented. Pose yaw
+// comes from the minimap marker's facing vector when the tracker reports one,
+// and round sides follow VALORANT's halftime and overtime swap schedule.
 package vodreplay
 
 import (
@@ -77,8 +77,9 @@ var (
 	// ErrRoundTooLong reports a round whose movement window exceeds what the
 	// binary format can describe.
 	ErrRoundTooLong = errors.New("vodreplay: round is too long for a movement binary")
-	// ErrTooManyPlayers reports a tracked roster larger than the bundle's ten
-	// player slots, or a slot outside the range those slots address.
+	// ErrTooManyPlayers reports a tracked roster larger than the bundle's
+	// replay.RosterSize player slots. The movement binary can carry up to
+	// maxRosterPlayers (64), but the bundle's state arrays are the tighter limit.
 	ErrTooManyPlayers = errors.New("vodreplay: too many tracked players for the bundle")
 )
 
@@ -122,8 +123,8 @@ type RosterPlayer struct {
 
 type CardEconomySample struct {
 	TMs    int64
-	Shield [10]int
-	Money  [10]int
+	Shield [replay.RosterSize]int
+	Money  [replay.RosterSize]int
 }
 
 // Build converts a tracked VOD analysis and its round boundaries into a replay
@@ -175,8 +176,10 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 	if cfg.maxGap <= 0 {
 		cfg.maxGap = DefaultMaxSampleGapMs
-		if analysis.FPS > 0 && analysis.FPS < 1.5 {
-			cfg.maxGap = 3_500
+		if analysis.FPS > 0 {
+			if gap := int64(math.Ceil(3.5 * 1000.0 / analysis.FPS)); gap > cfg.maxGap {
+				cfg.maxGap = gap
+			}
 		}
 	}
 	if cfg.buyPhase == 0 {
@@ -187,7 +190,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	}
 
 	warnings := &warningList{}
-	players, tracks := buildRoster(analysis, meta, warnings, startTeamCutoffMs(roundInput))
+	players, tracks := buildRoster(analysis, meta, warnings, roundInput)
 	if len(players) == 0 {
 		return nil, ErrNoPlayers
 	}
@@ -197,10 +200,10 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	defaultCustomNames := applyVLRPlayerNames(players, opts.RosterPlayers, opts.TeamAFirstHalfSide)
 	cfg.players = players
 
-	if len(players) != 10 {
+	if len(players) != replay.RosterSize {
 		// replay.Validate reports this too, but the caller should see it
 		// before the bundle is written: the viewer draws a partial roster.
-		warnings.add("the analysis tracked %d agents; a full round has 10", len(players))
+		warnings.add("the analysis tracked %d agents; a full round has %d", len(players), replay.RosterSize)
 	}
 	if opts.BuyPhaseMs == 0 {
 		warnings.add("buyEndMs was estimated as round start + %d ms: the round input carries no buy timing",
@@ -227,9 +230,8 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		TimestampUTC: opts.TimestampUTC,
 		Players:      players,
 		Rounds:       bundleRounds,
-		// Every timeline is empty for a VOD bundle, but non-nil so replay.json
-		// carries [] rather than null: a reader that type-asserts an array gets
-		// the same shape a vrf bundle has.
+		// Unobserved timelines stay non-nil so replay.json carries [] rather
+		// than null, the same shape a vrf bundle has.
 		Kills:                 kills,
 		Damages:               []replay.DamageEvent{},
 		Shots:                 []replay.ShotEvent{},
@@ -283,19 +285,19 @@ type agentVote struct {
 // The detector can name a different agent in different frames of one track: a
 // partially occluded marker, or one wrong template match. Each track gets the
 // label it carries in most of its frames, with the summed score only breaking a
-// tie, so one confident misread cannot rename a player. The start team is voted
-// only over the first half, because the role is the current side. A roster in
-// which two players of one side still carry the same agent is reported as a
-// warning and the duplicates are marked in their display names ("Chamber (2)"):
-// a VALORANT team picks an agent at most once, and the suffix shows the
-// ambiguity instead of inventing a different agent.
-func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList, halfStartMs int64) ([]replay.Player, [][]trackPoint) {
+// tie, so one confident misread cannot rename a player. A frame's marker role
+// is the side it plays in that round, so the start team undoes the halftime or
+// overtime swap of the containing round. Two players of one side still carrying
+// the same agent is reported as a warning: a VALORANT team picks an agent at
+// most once, and the duplicates get a " (2)" suffix that shows the ambiguity
+// instead of inventing a different agent.
+func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings *warningList, roundInput []rounds.Round) ([]replay.Player, [][]trackPoint) {
 	slotOf := make(map[string]int)
-	players := make([]replay.Player, 0, 10)
-	tracks := make([][]trackPoint, 0, 10)
-	votes := make([]map[string]*agentVote, 0, 10)
-	firstHalfRoles := make([]map[string]int, 0, 10)
-	secondHalfRoles := make([]map[string]int, 0, 10)
+	players := make([]replay.Player, 0, replay.RosterSize)
+	tracks := make([][]trackPoint, 0, replay.RosterSize)
+	votes := make([]map[string]*agentVote, 0, replay.RosterSize)
+	startTeamVotes := make([]map[string]int, 0, replay.RosterSize)
+	sideWindows := roundSideWindows(roundInput)
 
 	for _, frame := range analysis.Frames {
 		for _, agent := range frame.Agents {
@@ -310,8 +312,7 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 				players = append(players, replay.Player{Subject: id, Slot: slot})
 				tracks = append(tracks, nil)
 				votes = append(votes, nil)
-				firstHalfRoles = append(firstHalfRoles, nil)
-				secondHalfRoles = append(secondHalfRoles, nil)
+				startTeamVotes = append(startTeamVotes, nil)
 			}
 			if slug := strings.TrimSpace(agent.Agent); slug != "" {
 				if votes[slot] == nil {
@@ -328,16 +329,11 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 				}
 			}
 			if role := strings.TrimSpace(agent.Role); role != "" {
-				if frame.TMs < halfStartMs {
-					if firstHalfRoles[slot] == nil {
-						firstHalfRoles[slot] = make(map[string]int, 2)
+				if side := startTeamSideAt(role, frame.TMs, sideWindows); side != "" {
+					if startTeamVotes[slot] == nil {
+						startTeamVotes[slot] = make(map[string]int, 2)
 					}
-					firstHalfRoles[slot][role]++
-				} else {
-					if secondHalfRoles[slot] == nil {
-						secondHalfRoles[slot] = make(map[string]int, 2)
-					}
-					secondHalfRoles[slot][role]++
+					startTeamVotes[slot][side]++
 				}
 			}
 			if !isFinite(agent.X) || !isFinite(agent.Y) {
@@ -349,10 +345,7 @@ func buildRoster(analysis *vodanalyze.Analysis, meta *assets.Metadata, warnings 
 
 	for i := range players {
 		players[i].DeveloperName = mostVotedAgent(votes[i])
-		players[i].StartTeam = startTeamOf(mostVotedRole(firstHalfRoles[i]))
-		if players[i].StartTeam == "" && halfStartMs < math.MaxInt64 {
-			players[i].StartTeam = oppositeStartTeam(startTeamOf(mostVotedRole(secondHalfRoles[i])))
-		}
+		players[i].StartTeam = mostVotedRole(startTeamVotes[i])
 		resolvePlayerAgent(&players[i], meta)
 	}
 	disambiguateDuplicateAgents(players, warnings)
@@ -388,8 +381,8 @@ func mostVotedAgent(votes map[string]*agentVote) string {
 	return best
 }
 
-// mostVotedRole returns the role the tracker reported for most of the track's
-// frames, with a lexicographic tie-break for determinism.
+// mostVotedRole returns the most frequent label in votes, with a lexicographic
+// tie-break for determinism.
 func mostVotedRole(votes map[string]int) string {
 	best, bestCount := "", 0
 	for role, count := range votes {
@@ -541,7 +534,12 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 			warnings.add("round %d is estimated: the round detector reported confidence %.2f, below 0.50",
 				number, round.Confidence)
 		}
-		atkStart, sideSwitch := roundSideForNumber(number)
+		atkStart := "attacker"
+		swapped := rounds.SideSwappedForRound(number)
+		if swapped {
+			atkStart = "defender"
+		}
+		sideSwitch := number > 1 && swapped != rounds.SideSwappedForRound(number-1)
 		winSide := winningSideForRound(round.Winner, atkStart)
 		out = append(out, replay.Round{
 			Index:              i,
@@ -559,20 +557,6 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 		})
 	}
 	return out
-}
-
-func roundSideForNumber(number int) (attackerStartTeam string, sideSwitch bool) {
-	switch {
-	case number <= 12:
-		return "attacker", false
-	case number <= 24:
-		return "defender", number == 13
-	default:
-		if (number-25)%2 == 0 {
-			return "attacker", true
-		}
-		return "defender", true
-	}
 }
 
 func winningSideForRound(winner, attackerStartTeam string) *string {

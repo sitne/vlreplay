@@ -29,7 +29,8 @@ Read this before writing anything.
   Chinese leaks (curated set), banned hedge phrases, round bounds, heading
   backticks, image path/duplicate rules, and (when a replay is given) agents
   that did not play in that replay. Structural map/DEF/ATK/image-presence and
-  per-round skill-ownership checks are not implemented — see
+  per-round skill-ownership checks are not implemented — see §4 for the
+  implemented lint codes.
 - **Export is confined.** Images are read and outputs written only inside the
   scouting root (`<DataDir>/scouting`). Absolute paths, `..`, non-image
   extensions, symlink escapes and oversized files are rejected. MCP clients

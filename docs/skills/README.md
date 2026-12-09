@@ -22,8 +22,9 @@ are canonical. The files here are convenience copies for offline installs.
 
 ## Install (copy or symlink)
 
-There is no installer change in this change set. Install by copying or
-symlinking the `scouting-report/` directory into the harness's skills directory.
+The skills are plain directories. Install them by copying or symlinking
+`scouting-report/` into the harness's skills directory; no installer bundles
+`docs/skills/**`.
 
 ### opencode v2
 
@@ -76,8 +77,8 @@ stdio MCP client can drive the server with line-delimited JSON-RPC.
 
 ## Packaging gap (shared file)
 
-The release staging in `.github/workflows/release.yml` currently copies only
+The release staging in `.github/workflows/release.yml` copies only
 `README.md`; `docs/skills/**` is therefore not in the installer or portable
-zip. That workflow and `README.md` are owned by other changes; this directory
-is ready to be included as-is when they are updated (copy the
-`docs/skills/scouting-report` tree into the stage).
+zip. If the installed tree lacks the skill, copy `docs/skills/scouting-report`
+into your skills directory as above or point the harness at this repository
+checkout.

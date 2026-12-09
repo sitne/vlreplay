@@ -6,14 +6,16 @@ import (
 	"sort"
 
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const (
-	utilChunkFrames    = 600
-	utilMinSmokeMs     = 3500
-	utilMaxSmokeMs     = 24000
-	utilFragmentGapMs  = 3500
-	utilFragmentRadius = 0.045
+	utilChunkSeconds         = 300.0
+	utilSmokeDurationSlackMs = 1500
+	utilFragmentGapMs        = 3500
+	utilFragmentRadiusCm     = 450.0
+	utilSmokeClusterRadiusCm = 440.0
+	utilSmokeAgentRadiusCm   = 525.0
 )
 
 type SpikeSample struct {
@@ -59,15 +61,20 @@ type utilSmokeCluster struct {
 }
 
 type minimapUtilCollector struct {
-	tr       minimap.Transform
-	gridSize int
-	mapAlpha []bool
-	frames   []utilFrameGrid
-	spikes   []SpikeSample
-	obs      []utilSmokeObs
+	tr          minimap.Transform
+	gridSize    int
+	uvPerCm     float64
+	chunkFrames int
+	minSmokeMs  int64
+	maxSmokeMs  int64
+	minSmokeObs int
+	mapAlpha    []bool
+	frames      []utilFrameGrid
+	spikes      []SpikeSample
+	obs         []utilSmokeObs
 }
 
-func newMinimapUtilCollector(mapImg image.Image, tr minimap.Transform) *minimapUtilCollector {
+func newMinimapUtilCollector(mapImg image.Image, tr minimap.Transform, fps, uvPerCm float64) *minimapUtilCollector {
 	tr = tr.Normalized()
 	if tr.Size <= 0 || mapImg == nil {
 		return nil
@@ -77,10 +84,18 @@ func newMinimapUtilCollector(mapImg image.Image, tr minimap.Transform) *minimapU
 		gs = 192
 	}
 	alpha := buildRotatedMapAlpha(mapImg, gs, tr.RotK)
+	fps = normalizeFPS(fps)
+	minMs, maxMs := replay.SmokeDurationRangeMs()
+	frameMs := 1000.0 / fps
 	return &minimapUtilCollector{
-		tr:       tr,
-		gridSize: gs,
-		mapAlpha: alpha,
+		tr:          tr,
+		gridSize:    gs,
+		uvPerCm:     uvPerCm,
+		chunkFrames: int(math.Ceil(utilChunkSeconds * fps)),
+		minSmokeMs:  minMs,
+		maxSmokeMs:  maxMs + utilSmokeDurationSlackMs,
+		minSmokeObs: int(math.Ceil(float64(minMs) / frameMs)),
+		mapAlpha:    alpha,
 	}
 }
 
@@ -92,21 +107,12 @@ func buildRotatedMapAlpha(mapImg image.Image, gs, rotK int) []bool {
 		return out
 	}
 	rotK = ((rotK % 4) + 4) % 4
+	turns := (4 - rotK) % 4
 	for y := 0; y < gs; y++ {
 		v := (float64(y) + 0.5) / float64(gs)
 		for x := 0; x < gs; x++ {
 			u := (float64(x) + 0.5) / float64(gs)
-			var mu, mv float64
-			switch rotK {
-			case 1:
-				mu, mv = v, 1.0-u
-			case 2:
-				mu, mv = 1.0-u, 1.0-v
-			case 3:
-				mu, mv = 1.0-v, u
-			default:
-				mu, mv = u, v
-			}
+			mu, mv := minimap.RotateNormQuarterTurns(u, v, turns)
 			sx := b.Min.X + int(mu*float64(mw))
 			sy := b.Min.Y + int(mv*float64(mh))
 			if sx < b.Min.X {
@@ -164,7 +170,7 @@ func (c *minimapUtilCollector) AddFrame(tMs int64, img image.Image) {
 		}
 	}
 	c.frames = append(c.frames, utilFrameGrid{tMs: tMs, luma: luma, tint: tint})
-	if len(c.frames) >= utilChunkFrames {
+	if len(c.frames) >= c.chunkFrames {
 		c.flushChunk()
 	}
 	if len(spXs) >= 2 && len(spXs) <= 60 {
@@ -334,17 +340,7 @@ func (c *minimapUtilCollector) observeSmoke(frames []utilFrameGrid) []utilSmokeO
 func (c *minimapUtilCollector) gridToNorm(gx, gy float64) (float64, float64) {
 	u := gx / float64(c.gridSize)
 	v := gy / float64(c.gridSize)
-	rotK := ((c.tr.RotK % 4) + 4) % 4
-	switch rotK {
-	case 1:
-		return v, 1.0 - u
-	case 2:
-		return 1.0 - u, 1.0 - v
-	case 3:
-		return 1.0 - v, u
-	default:
-		return u, v
-	}
+	return minimap.RotateNormQuarterTurns(u, v, (4-c.tr.RotK%4)%4)
 }
 
 func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []MinimapSmoke) {
@@ -352,7 +348,7 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 		return nil, nil
 	}
 	c.flushChunk()
-	spikes := filterSpikeOutliers(c.spikes)
+	spikes := filterSpikeOutliers(c.spikes, c.uvPerCm)
 	if len(c.obs) == 0 {
 		return spikes, nil
 	}
@@ -363,7 +359,7 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 		agentsByT[fr.TMs] = fr.Agents
 	}
 
-	clusters := mergeSmokeFragments(clusterSmokeObs(c.obs, agentsByT))
+	clusters := c.mergeSmokeFragments(c.clusterSmokeObs(c.obs, agentsByT))
 	minMeanArea := 30.0 * math.Pow(float64(c.gridSize)/192.0, 2)
 
 	var smokes []MinimapSmoke
@@ -376,7 +372,7 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 			continue
 		}
 		durMs := endMs - startMs
-		if durMs < utilMinSmokeMs || durMs > utilMaxSmokeMs || cl.n < 5 {
+		if durMs < c.minSmokeMs || durMs > c.maxSmokeMs || cl.n < c.minSmokeObs {
 			continue
 		}
 		avgArea := cl.areaSum / float64(cl.n)
@@ -403,12 +399,14 @@ func (c *minimapUtilCollector) Finalize(frames []Frame) ([]SpikeSample, []Minima
 	return spikes, smokes
 }
 
-func clusterSmokeObs(obs []utilSmokeObs, agentsByT map[int64][]TrackedAgent) []*utilSmokeCluster {
+func (c *minimapUtilCollector) clusterSmokeObs(obs []utilSmokeObs, agentsByT map[int64][]TrackedAgent) []*utilSmokeCluster {
+	agentRadius := utilSmokeAgentRadiusCm * c.uvPerCm
+	clusterRadius := utilSmokeClusterRadiusCm * c.uvPerCm
 	var clusters []*utilSmokeCluster
 	for _, o := range obs {
 		nearAgent := false
 		for _, ag := range agentsByT[o.tMs] {
-			if math.Hypot(ag.X-o.u, ag.Y-o.v) <= 0.042 {
+			if math.Hypot(ag.X-o.u, ag.Y-o.v) <= agentRadius {
 				nearAgent = true
 				break
 			}
@@ -416,7 +414,7 @@ func clusterSmokeObs(obs []utilSmokeObs, agentsByT map[int64][]TrackedAgent) []*
 
 		var matched *utilSmokeCluster
 		for _, cl := range clusters {
-			if o.tMs-cl.endMs <= 2500 && math.Hypot(o.u-cl.u, o.v-cl.v) <= 0.035 {
+			if o.tMs-cl.endMs <= 2500 && math.Hypot(o.u-cl.u, o.v-cl.v) <= clusterRadius {
 				matched = cl
 				break
 			}
@@ -459,11 +457,12 @@ func clusterSmokeObs(obs []utilSmokeObs, agentsByT map[int64][]TrackedAgent) []*
 	return clusters
 }
 
-func mergeSmokeFragments(clusters []*utilSmokeCluster) []*utilSmokeCluster {
+func (c *minimapUtilCollector) mergeSmokeFragments(clusters []*utilSmokeCluster) []*utilSmokeCluster {
 	if len(clusters) < 2 {
 		return clusters
 	}
 	sort.SliceStable(clusters, func(i, j int) bool { return clusters[i].startMs < clusters[j].startMs })
+	fragmentRadius := utilFragmentRadiusCm * c.uvPerCm
 
 	out := make([]*utilSmokeCluster, 0, len(clusters))
 	for _, cl := range clusters {
@@ -473,7 +472,7 @@ func mergeSmokeFragments(clusters []*utilSmokeCluster) []*utilSmokeCluster {
 			if gap < 0 || gap > utilFragmentGapMs {
 				continue
 			}
-			if math.Hypot(cl.u-dst.u, cl.v-dst.v) > utilFragmentRadius {
+			if math.Hypot(cl.u-dst.u, cl.v-dst.v) > fragmentRadius {
 				continue
 			}
 			n := float64(dst.n)
@@ -495,7 +494,7 @@ func mergeSmokeFragments(clusters []*utilSmokeCluster) []*utilSmokeCluster {
 	}
 	kept := out[:0]
 	for _, cl := range out {
-		if cl.endMs-cl.startMs > utilMaxSmokeMs {
+		if cl.endMs-cl.startMs > c.maxSmokeMs {
 			continue
 		}
 		kept = append(kept, cl)
@@ -532,10 +531,11 @@ func computeMedianBgLuma(frames []utilFrameGrid, gs int) []uint8 {
 	return bg
 }
 
-func filterSpikeOutliers(in []SpikeSample) []SpikeSample {
+func filterSpikeOutliers(in []SpikeSample, uvPerCm float64) []SpikeSample {
 	if len(in) < 3 {
 		return in
 	}
+	spec := replay.DefaultMobilitySpec()
 	out := make([]SpikeSample, 0, len(in))
 	for i, cur := range in {
 		if len(out) == 0 {
@@ -550,7 +550,8 @@ func filterSpikeOutliers(in []SpikeSample) []SpikeSample {
 			dtSec = 0.25
 		}
 		d := math.Hypot(cur.X-prev.X, cur.Y-prev.Y)
-		if d <= 0.12*dtSec+0.06 {
+		gate := (spec.BaseSpeedCmPerSec.KnifeRun*dtSec + spec.TrackerMarginCm) * uvPerCm
+		if d <= gate {
 			out = append(out, cur)
 			continue
 		}

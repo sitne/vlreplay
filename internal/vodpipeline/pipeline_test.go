@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -677,4 +678,94 @@ func containsWarning(warnings []string, fragment string) bool {
 		}
 	}
 	return false
+}
+
+// logicalTwoRoundHUD is the two-round broadcast at one sample per second: a
+// buyer reset from 0:00 to 0:30, the 1:40 live clock, the countdown and the
+// score increase. Sampling this script at 1, 2 and 4 fps is the same match read
+// at three rates.
+func logicalTwoRoundHUD() []ocrFrame {
+	return []ocrFrame{
+		good("0:00", "0", "0"),
+		good("0:30", "0", "0"), good("0:30", "0", "0"),
+		good("1:40", "0", "0"),
+		good("0:03", "0", "0"), good("0:02", "0", "0"), good("0:01", "0", "0"), good("0:00", "0", "0"),
+		good("0:00", "1", "0"), good("0:00", "1", "0"),
+		good("0:30", "1", "0"), good("0:30", "1", "0"),
+		good("1:40", "1", "0"),
+		good("0:03", "1", "0"), good("0:02", "1", "0"), good("0:01", "1", "0"), good("0:00", "1", "0"),
+		good("0:00", "1", "1"), good("0:00", "1", "1"),
+	}
+}
+
+// sampleHUDAtFPS repeats each second of script fps times.
+func sampleHUDAtFPS(script []ocrFrame, fps int) []ocrFrame {
+	out := make([]ocrFrame, 0, len(script)*fps)
+	for _, frame := range script {
+		for i := 0; i < fps; i++ {
+			out = append(out, frame)
+		}
+	}
+	return out
+}
+
+// frameTimesAt is the clock for count frames sampled at fps.
+func frameTimesAt(count int, fps float64) []int64 {
+	times := make([]int64, count)
+	for i := range times {
+		times[i] = int64(math.Round(float64(i) * 1000 / fps))
+	}
+	return times
+}
+
+// TestPipelineMultiFPSEquivalence pins that the same logical match sampled at
+// 1, 2 and 4 fps produces the same rounds: the same count, scores and winners,
+// and round starts within one frame interval of each other.
+func TestPipelineMultiFPSEquivalence(t *testing.T) {
+	type sample struct {
+		fps    float64
+		result *Result
+	}
+	var samples []sample
+	for _, fps := range []float64{1, 2, 4} {
+		hud := sampleHUDAtFPS(logicalTwoRoundHUD(), int(fps))
+		opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
+		opts.Source = &scriptSource{frame: testFrame(), times: frameTimesAt(len(hud), fps)}
+		opts.FPS = fps
+		opts.EndSec = float64(len(hud)) / fps
+
+		result, err := Run(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("fps %g: Run: %v", fps, err)
+		}
+		samples = append(samples, sample{fps: fps, result: result})
+	}
+
+	base := samples[0]
+	if len(base.result.Rounds) != 2 {
+		t.Fatalf("1 fps: rounds = %d, want 2", len(base.result.Rounds))
+	}
+	if first, second := base.result.Rounds[0], base.result.Rounds[1]; first.Winner != rounds.WinnerAtk ||
+		first.ScoreAtk != 1 || first.ScoreDef != 0 ||
+		second.Winner != rounds.WinnerDef || second.ScoreAtk != 1 || second.ScoreDef != 1 {
+		t.Fatalf("1 fps rounds = %+v / %+v, want attacker 1-0 then defender 1-1", first, second)
+	}
+
+	for _, got := range samples[1:] {
+		if len(got.result.Rounds) != len(base.result.Rounds) {
+			t.Fatalf("fps %g: rounds = %d, want %d", got.fps, len(got.result.Rounds), len(base.result.Rounds))
+		}
+		tolerance := int64(math.Ceil(1000 / got.fps))
+		for i := range base.result.Rounds {
+			want, have := base.result.Rounds[i], got.result.Rounds[i]
+			if have.ScoreAtk != want.ScoreAtk || have.ScoreDef != want.ScoreDef ||
+				have.Winner != want.Winner {
+				t.Errorf("fps %g round %d = %+v, want %+v", got.fps, i+1, have, want)
+			}
+			if delta := have.StartMs - want.StartMs; delta > tolerance || delta < -tolerance {
+				t.Errorf("fps %g round %d start = %d ms, want %d ms within one frame (%d ms)",
+					got.fps, i+1, have.StartMs, want.StartMs, tolerance)
+			}
+		}
+	}
 }

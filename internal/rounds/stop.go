@@ -6,8 +6,8 @@ package rounds
 // timer and buy edges become rounds that never happened. Three broadcast
 // signals find where the match really ended:
 //
-//   - A confirmed score increase that reaches the win target (13, or 25 in
-//     overtime) ends the match at that round.
+//   - A confirmed score increase that reaches the win target (13, or a win by
+//     two in unbounded overtime) ends the match at that round.
 //   - An unreadable HUD ends it at the last readable frame, but only after a run
 //     a timeout cannot explain: 90 seconds, or a short run once the score decided.
 //   - A score that stops moving while buy edges keep arriving is the desk; the
@@ -39,8 +39,8 @@ const (
 	// OvertimeEntryScore is the score both sides must reach before overtime
 	// starts.
 	OvertimeEntryScore = 12
-	// OvertimeWinScore is the score a side needs to win in overtime.
-	OvertimeWinScore = 25
+	// WinByScore is the margin that ends regulation and overtime.
+	WinByScore = 2
 	// DefaultHUDOutageSeconds is how long the HUD must stay unreadable before
 	// the outage ends the analysis: a tactical timeout lasts about 30 seconds,
 	// so 90 seconds of silence cannot be one.
@@ -227,7 +227,7 @@ func (g *Guard) observeScore(observation Observation) {
 		}
 		g.haveChange = true
 		g.startsSince = 0
-		if scoreDecidesMap(event, g.accepted) {
+		if scoreDecidesMap(event) {
 			g.stop = Stop{TMs: update.AtMs, Reason: StopReasonScore}
 			g.stopped = true
 			return
@@ -267,24 +267,25 @@ func (g *Guard) observeBuy(observation Observation) {
 	g.stopped = true
 }
 
-// scoreWinsMap reports whether score already reached the win target of its
-// phase: 13 before overtime, 25 once both sides reached 12.
+// scoreWinsMap reports whether score ends the map: first to 13 with a two-round
+// margin in regulation, otherwise unbounded win-by-two once 12-12 starts OT.
 func scoreWinsMap(score scorePair) bool {
-	if score.atk >= OvertimeEntryScore && score.def >= OvertimeEntryScore {
-		return score.atk >= OvertimeWinScore || score.def >= OvertimeWinScore
+	high, low := score.atk, score.def
+	if low > high {
+		high, low = low, high
 	}
-	return score.atk >= RegulationWinScore || score.def >= RegulationWinScore
+	if high-low < WinByScore {
+		return false
+	}
+	if score.atk >= OvertimeEntryScore && score.def >= OvertimeEntryScore {
+		return high >= OvertimeEntryScore+WinByScore
+	}
+	return high >= RegulationWinScore
 }
 
-// scoreDecidesMap reports whether event gives either side the score its current
-// phase needs; previous is the accepted score before the increase, which
-// decides whether the map is already in overtime.
-func scoreDecidesMap(event scoreEvent, previous scorePair) bool {
-	target := RegulationWinScore
-	if previous.atk >= OvertimeEntryScore && previous.def >= OvertimeEntryScore {
-		target = OvertimeWinScore
-	}
-	return event.atk >= target || event.def >= target
+// scoreDecidesMap reports whether event gives either side a match-winning score.
+func scoreDecidesMap(event scoreEvent) bool {
+	return scoreWinsMap(scorePair{atk: event.atk, def: event.def})
 }
 
 // EndOfGame returns the first end-of-game point the run must honor. early is the

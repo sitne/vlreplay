@@ -11,16 +11,26 @@ import (
 // minimap correlation.
 var ErrAlign = errors.New("minimap: could not align the minimap")
 
-// defaultAlignSearchROI is v2t's search window: the minimap lives in the upper
-// left of a 1080p broadcast frame.
+const (
+	// referenceAlignHeight is the frame height the default search ROI and size
+	// bounds were measured at.
+	referenceAlignHeight = 1080.0
+	defaultAlignSizeMin  = 260
+	defaultAlignSizeMax  = 450
+)
+
+// defaultAlignSearchROI is v2t's search window at the 1080p reference height:
+// the minimap lives in the upper left of a broadcast frame. Other heights
+// scale it with the frame.
 var defaultAlignSearchROI = image.Rect(0, 20, 520, 480)
 
 // AlignOptions scopes AlignMinimap. The zero value selects v2t's defaults.
 type AlignOptions struct {
 	// SearchROI is the region that can contain the minimap, in frame
-	// coordinates.
+	// coordinates. Empty selects the 1080p default scaled to the frame height.
 	SearchROI image.Rectangle
-	// SizeMin and SizeMax bound the candidate minimap edge in pixels.
+	// SizeMin and SizeMax bound the candidate minimap edge in pixels. Zero
+	// selects 260 and 450 scaled to the frame height.
 	SizeMin int
 	SizeMax int
 	// CoarseFactor is the downsample factor of the initial size/rotation
@@ -35,21 +45,32 @@ type alignOptions struct {
 	coarse    int
 }
 
-func (o AlignOptions) normalized() alignOptions {
+func (o AlignOptions) normalized(frameHeight int) alignOptions {
 	out := alignOptions{
 		searchROI: o.SearchROI,
 		sizeMin:   o.SizeMin,
 		sizeMax:   o.SizeMax,
 		coarse:    o.CoarseFactor,
 	}
+	scale := 1.0
+	if frameHeight > 0 {
+		scale = float64(frameHeight) / referenceAlignHeight
+	}
+	scaled := func(v int) int {
+		if scale == 1 {
+			return v
+		}
+		return int(math.Round(float64(v) * scale))
+	}
 	if out.searchROI.Empty() {
-		out.searchROI = defaultAlignSearchROI
+		r := defaultAlignSearchROI
+		out.searchROI = image.Rect(scaled(r.Min.X), scaled(r.Min.Y), scaled(r.Max.X), scaled(r.Max.Y))
 	}
 	if out.sizeMin <= 0 {
-		out.sizeMin = 260
+		out.sizeMin = scaled(defaultAlignSizeMin)
 	}
 	if out.sizeMax <= 0 {
-		out.sizeMax = 450
+		out.sizeMax = scaled(defaultAlignSizeMax)
 	}
 	if out.coarse <= 0 {
 		out.coarse = 8
@@ -157,13 +178,9 @@ func bestNCCScan(ii *imageIntegral, t *nccTemplate) (int, int, float64) {
 }
 
 // AlignMinimap finds the minimap's 90-degree rotation, size and top-left
-// position by correlating an edge map of mapImage against an edge map of the
-// frame. It is the Go counterpart of v2t's align_minimap.
-//
-// The Python original matches every 4-pixel size and position at full
-// resolution. A pure Go exhaustive search at that resolution is too expensive,
-// so this port searches rotation and size on a coarse pyramid and refines
-// position and size at half and full resolution. The returned score is the
+// position by correlating edge maps of mapImage and the frame. It mirrors
+// v2t's align_minimap, searching rotation and size on a coarse pyramid and
+// refining position and size at half and full resolution. Score is the
 // full-resolution NCC of the winning candidate.
 func AlignMinimap(frame, mapImage image.Image, opts AlignOptions) (Transform, error) {
 	if frame == nil || frame.Bounds().Empty() {
@@ -175,7 +192,7 @@ func AlignMinimap(frame, mapImage image.Image, opts AlignOptions) (Transform, er
 	if mapImage.Bounds().Dx() != mapImage.Bounds().Dy() {
 		return Transform{}, errors.New("minimap: map image must be square")
 	}
-	o := opts.normalized()
+	o := opts.normalized(frame.Bounds().Dy())
 	search := o.searchROI.Intersect(frame.Bounds())
 	if search.Empty() {
 		return Transform{}, ErrInvalidROI

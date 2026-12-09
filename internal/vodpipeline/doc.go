@@ -41,10 +41,9 @@
 // the right score. A read that errors or fails hudocr.Interpret is dropped; a
 // frame where every read failed is counted in Stats.OCRFailures and produces a
 // timestamp-only observation, which internal/rounds cannot use but which keeps
-// the timeline's end intact. A run longer than
-// Options.MaxConsecutiveOCRFailures is reported as a warning; a run of
-// rounds.DefaultHUDOutageSeconds ends the analysis at the last readable frame,
-// because a tactical timeout ends long before that and the match does not.
+// the timeline's end intact. An outage longer than
+// Options.MaxConsecutiveOCRFailures warns; both that default and the
+// rounds.DefaultHUDOutageSeconds stop scale with the run's effective fps.
 //
 // internal/hudocr has no buy-phase field, so the buy-phase flag
 // rounds.Observation carries is inferred from the timer: a timer reset from
@@ -53,10 +52,10 @@
 // be read keeps the last known phase instead of inventing a false edge. The
 // inference is a heuristic: it sees the buy countdown, not a HUD banner.
 //
-// The left score is fed as the attacker score and the right score as the
-// defender score. Which team is on which side is not recoverable from the HUD
-// alone; internal/vodreplay names each player's start team from the first half's
-// marker roles and emits a constant attacker start team for the rounds.
+// The left score is the attacker score only while the sides are unswapped;
+// rounds.SideSwappedForRound(totalScore+1) flips the polarity after halftime
+// (R13-R24) and on every overtime round that swaps sides (R25, R26, ...).
+// internal/vodreplay still names each player's start team from the first half.
 //
 // # Failure policy
 //

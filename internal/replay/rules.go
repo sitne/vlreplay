@@ -15,15 +15,14 @@ package replay
 // The derivation is deliberately conservative. Observed values are noisy by a
 // game tick (a real vlrr corpus has 44997..45006 ms for the spike and up to
 // 99988 ms for a plant-free round), so a derived rule replaces a default only
-// when the data clearly disagrees with it, and the derived value is rounded to
+// when the data clearly disagrees with it, and the value is rounded to
 // whole seconds, which is the granularity game rules actually have. Every real
 // bundle therefore keeps today's numbers, while a bundle produced after a rule
 // change (a 50 second spike, a 120 second round) follows its own data instead
 // of counting down to the wrong second.
 //
-// The reverse direction is not observable: a shorter round clock cannot be
-// proven from a round that ended early, so a bundle claiming no long rounds
-// keeps the built-in default.
+// A shorter round clock cannot be proven from a round that ended early, so a
+// bundle claiming no long rounds keeps the built-in default.
 
 import (
 	"math"
@@ -38,6 +37,15 @@ const (
 	DefaultSpikeMs int64 = 45_000
 	// DefaultRoundMs is the live round countdown after the buy phase ends.
 	DefaultRoundMs int64 = 100_000
+)
+
+// Canonical VALORANT match constants shared by replay and HUD stages.
+const (
+	TeamSize          = 5
+	RosterSize        = 10
+	DefaultBuyPhaseMs = 30_000
+	DefaultDefuseMs   = 7_000
+	DefaultReviveHp   = 100
 )
 
 // Plausibility windows for a derived clock rule. Anything outside them is

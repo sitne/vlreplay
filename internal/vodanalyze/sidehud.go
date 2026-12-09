@@ -21,10 +21,12 @@ const (
 )
 
 const (
-	hudBarGapPixels       = 3
+	hudBarGapBasePixels   = 3.0
 	hudBarColumnCoverage  = 0.4
-	sideHUDVisibleFloor   = 20
-	sideHUDVisibleSlots   = 2
+	hudLeftBarX0          = 74.0
+	hudLeftBarX1          = 324.0
+	hudRightBarX0         = 1596.0
+	hudRightBarX1         = 1846.0
 	sideHUDStableFrameCap = 15
 	sideHUDPatchSize      = 16
 )
@@ -56,19 +58,20 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 	}
 	sx := float64(w) / 1920.0
 	sy := float64(h) / 1080.0
+	gapPixels := int(math.Max(1, math.Round(hudBarGapBasePixels*sy)))
 
 	var leftTeal, leftRed, rightTeal, rightRed [5]int
 	for i := 0; i < 5; i++ {
 		y0 := b.Min.Y + int(math.Round(float64(588+i*106)*sy))
 		y1 := b.Min.Y + int(math.Round(float64(594+i*106)*sy))
-		lx0 := b.Min.X + int(math.Round(74.0*sx))
-		lx1 := b.Min.X + int(math.Round(322.0*sx))
-		rx0 := b.Min.X + int(math.Round(1596.0*sx))
-		rx1 := b.Min.X + int(math.Round(1846.0*sx))
-		leftTeal[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarTeal)
-		leftRed[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarRed)
-		rightTeal[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarTeal)
-		rightRed[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarRed)
+		lx0 := b.Min.X + int(math.Round(hudLeftBarX0*sx))
+		lx1 := b.Min.X + int(math.Round(hudLeftBarX1*sx))
+		rx0 := b.Min.X + int(math.Round(hudRightBarX0*sx))
+		rx1 := b.Min.X + int(math.Round(hudRightBarX1*sx))
+		leftTeal[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarTeal, gapPixels)
+		leftRed[i] = measureHPBar(img, lx0, lx1, y0, y1, true, hudBarRed, gapPixels)
+		rightTeal[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarTeal, gapPixels)
+		rightRed[i] = measureHPBar(img, rx0, rx1, y0, y1, false, hudBarRed, gapPixels)
 	}
 
 	normalScore := 0
@@ -90,11 +93,11 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 		}
 	}
 	for _, hp := range out.HP {
-		if hp >= sideHUDVisibleFloor {
+		if hp > 0 {
 			visible++
 		}
 	}
-	out.Visible = visible >= sideHUDVisibleSlots
+	out.Visible = visible >= 1
 
 	tx0 := b.Min.X + int(math.Round(925.0*sx))
 	tx1 := b.Min.X + int(math.Round(995.0*sx))
@@ -114,9 +117,12 @@ func sampleBroadcastHUD(img image.Image, tMs int64) SideHUDFrame {
 	return out
 }
 
-func measureHPBar(img image.Image, x0, x1, y0, y1 int, fromLeft bool, color hudBarColor) int {
+func measureHPBar(img image.Image, x0, x1, y0, y1 int, fromLeft bool, color hudBarColor, gapPixels int) int {
 	if img == nil {
 		return 0
+	}
+	if gapPixels < 1 {
+		gapPixels = 1
 	}
 	b := img.Bounds()
 	if x0 < b.Min.X {
@@ -160,7 +166,7 @@ func measureHPBar(img image.Image, x0, x1, y0, y1 int, fromLeft bool, color hudB
 			continue
 		}
 		gap++
-		if gap >= hudBarGapPixels {
+		if gap >= gapPixels {
 			break
 		}
 	}
@@ -168,8 +174,8 @@ func measureHPBar(img image.Image, x0, x1, y0, y1 int, fromLeft bool, color hudB
 		return 0
 	}
 	hp := int(math.Round(100.0 * float64(last+1) / float64(cols)))
-	if hp < 0 {
-		return 0
+	if hp < 1 {
+		return 1
 	}
 	if hp > 100 {
 		return 100
@@ -373,26 +379,6 @@ func assignSideHUDPortraits(sums []map[string]float64, agents []string) [5]strin
 		}
 	}
 	return out
-}
-
-func matchSideHUDPortraits(img image.Image, icons map[string]image.Image, defAgents, atkAgents []string) [10]string {
-	var out [10]string
-	if img == nil || len(icons) == 0 {
-		return out
-	}
-	sh := sampleBroadcastHUD(img, 0)
-	if !sh.Visible {
-		return out
-	}
-	m := newSideHUDPortraitMatcher(icons)
-	if !m.observe(img, sh) {
-		return out
-	}
-	left, right := defAgents, atkAgents
-	if sh.LeftIsAttacker {
-		left, right = atkAgents, defAgents
-	}
-	return m.Resolve(left, right)
 }
 
 func sampleGrayPatch(img image.Image, x0, y0, x1, y1, size int) []float64 {

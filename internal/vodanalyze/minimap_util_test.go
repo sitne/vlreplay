@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const utilTestSide = 48
@@ -43,7 +44,7 @@ func utilTestBlockFrame(bg uint8, block color.NRGBA, r image.Rectangle) image.Im
 
 func utilTestCollector(t *testing.T) *minimapUtilCollector {
 	t.Helper()
-	c := newMinimapUtilCollector(utilTestMapImage(), utilTestTransform())
+	c := newMinimapUtilCollector(utilTestMapImage(), utilTestTransform(), 2, testUVPerCm)
 	if c == nil {
 		t.Fatal("newMinimapUtilCollector returned nil")
 	}
@@ -71,7 +72,7 @@ func TestFilterSpikeOutliersDoesNotPanicOnAllOutliers(t *testing.T) {
 		{TMs: 2000, X: 0.15, Y: 0.85},
 		{TMs: 3000, X: 0.88, Y: 0.12},
 	}
-	got := filterSpikeOutliers(samples)
+	got := filterSpikeOutliers(samples, testUVPerCm)
 	if len(got) > len(samples) {
 		t.Fatalf("filterSpikeOutliers returned %d samples from %d", len(got), len(samples))
 	}
@@ -81,7 +82,7 @@ func TestFilterSpikeOutliersDoesNotPanicOnAllOutliers(t *testing.T) {
 		}
 	}
 	for n := 0; n <= len(samples); n++ {
-		filterSpikeOutliers(samples[:n])
+		filterSpikeOutliers(samples[:n], testUVPerCm)
 	}
 }
 
@@ -119,8 +120,9 @@ func TestMinimapUtilCollectorDropsLongLivedSmoke(t *testing.T) {
 	frames := utilStreamSmoke(c, 0, 700, stepMs, idle, smoke, 100*stepMs, 160*stepMs)
 
 	_, smokes := c.Finalize(frames)
+	_, maxMs := replay.SmokeDurationRangeMs()
 	for _, sm := range smokes {
-		if d := sm.EndMs - sm.StartMs; d > 24000 {
+		if d := sm.EndMs - sm.StartMs; d > maxMs+utilSmokeDurationSlackMs {
 			t.Fatalf("a %d ms smoke survived the duration limit", d)
 		}
 	}

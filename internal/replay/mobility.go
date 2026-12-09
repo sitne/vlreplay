@@ -11,10 +11,9 @@ import (
 //go:embed mobility.json
 var mobilityJSON []byte
 
-// MobilitySpec holds physical movement speeds (cm/s), per-agent mobility
-// ability envelopes (range/cast/charge requirements), and map-specific spatial
-// links (such as Bind teleporters) used to validate tracked trajectories in
-// real VALORANT world units rather than arbitrary pixel thresholds.
+// MobilitySpec holds movement speeds, per-agent ability envelopes
+// (range/cast/charge requirements), revive capability, and map links such as
+// Bind teleporters, all in real VALORANT world units.
 type MobilitySpec struct {
 	Version           int                          `json:"version"`
 	BaseSpeedCmPerSec BaseSpeedSpec                `json:"baseSpeedCmPerSec"`
@@ -31,6 +30,7 @@ type BaseSpeedSpec struct {
 }
 
 type AgentMobilitySpec struct {
+	Revive    bool                  `json:"revive,omitempty"`
 	Abilities []MobilityAbilitySpec `json:"abilities"`
 }
 
@@ -46,6 +46,7 @@ type MobilityAbilitySpec struct {
 	RequiresCharge   bool    `json:"requiresCharge,omitempty"`
 	RequiresUlt      bool    `json:"requiresUlt,omitempty"`
 	Global           bool    `json:"global,omitempty"`
+	Revive           bool    `json:"revive,omitempty"`
 }
 
 type MapSpatialLink struct {
@@ -66,8 +67,7 @@ type MoveCheckInput struct {
 	UltSpent    bool // true if HUD/state observed ultimate consumption near this step
 }
 
-// MoveCheckResult reports whether a step is physically plausible and which
-// rule justified it ("base", "map-link:<name>", "ability:<id>", or "implausible").
+// MoveCheckResult reports whether a step is plausible and which rule matched.
 type MoveCheckResult struct {
 	Plausible   bool
 	DistanceCm  float64
@@ -300,11 +300,25 @@ func TeamHasSpeedBuffAgent(agents []string) bool {
 	return false
 }
 
+// TeamHasReviveAgent reports whether any agent can revive, as mobility.json
+// declares it.
 func TeamHasReviveAgent(agents []string) bool {
+	return teamHasReviveAgent(DefaultMobilitySpec(), agents)
+}
+
+func teamHasReviveAgent(spec MobilitySpec, agents []string) bool {
 	for _, a := range agents {
-		k := normalizeMobilityAgentKey(a)
-		if k == "sage" || k == "clove" {
+		am, ok := spec.Agents[normalizeMobilityAgentKey(a)]
+		if !ok {
+			continue
+		}
+		if am.Revive {
 			return true
+		}
+		for _, ab := range am.Abilities {
+			if ab.Revive {
+				return true
+			}
 		}
 	}
 	return false

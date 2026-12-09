@@ -14,6 +14,7 @@ import (
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/hudocr"
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/vod"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
@@ -38,14 +39,15 @@ const (
 	// StageWindow reports the analyzed window (done of total windows).
 	StageWindow = "window"
 
-	// DefaultMaxConsecutiveOCRFailures is how many back-to-back frames with no
-	// readable HUD field are tolerated before Run records a warning. At the
-	// default 2 FPS that is five seconds.
+	// DefaultMaxConsecutiveOCRFailures is the zero-fps fallback at the default 2 FPS.
 	DefaultMaxConsecutiveOCRFailures = 10
 
+	// defaultMaxOCROutageSeconds is the wall-clock span the frame threshold scales from.
+	defaultMaxOCROutageSeconds = 5.0
+
 	// BuyPhaseSeconds is the VALORANT buy-phase length the timer-based inference
-	// starts a buy phase in. It matches internal/vodreplay's DefaultBuyPhaseMs.
-	BuyPhaseSeconds = 30
+	// starts a buy phase in, derived from replay.DefaultBuyPhaseMs.
+	BuyPhaseSeconds = int(replay.DefaultBuyPhaseMs / 1000)
 
 	// buyPhaseResetTolerance is how close to zero the previous timer reading must
 	// be for a rise into the buy window to count as a reset; it absorbs a missed
@@ -211,8 +213,8 @@ type Options struct {
 	VoteWindow int
 	// MaxConsecutiveOCRFailures is how many consecutive frames with no
 	// readable HUD field are tolerated before a warning is recorded. Zero
-	// selects DefaultMaxConsecutiveOCRFailures; a negative value disables the
-	// warning.
+	// selects five seconds scaled by the run's effective FPS (10 frames at the
+	// default 2 FPS); a negative value disables the warning.
 	MaxConsecutiveOCRFailures int
 
 	// Progress, when set, observes stage transitions and per-frame analysis.
@@ -508,9 +510,10 @@ func prepare(opts Options) (*config, error) {
 	if opts.Layout != nil {
 		layout = *opts.Layout
 	}
+	fps := normalizeFPS(opts.FPS)
 	maxConsecutive := opts.MaxConsecutiveOCRFailures
 	if maxConsecutive == 0 {
-		maxConsecutive = DefaultMaxConsecutiveOCRFailures
+		maxConsecutive = defaultMaxConsecutiveOCRFailures(fps)
 	}
 	maxWindow := opts.MaxWindowSeconds
 	if math.IsNaN(maxWindow) || math.IsInf(maxWindow, 0) || maxWindow < 0 {
@@ -524,7 +527,7 @@ func prepare(opts Options) (*config, error) {
 		url:            strings.TrimSpace(opts.URL),
 		startSec:       opts.StartSec,
 		endSec:         opts.EndSec,
-		fps:            normalizeFPS(opts.FPS),
+		fps:            fps,
 		mapName:        mapName,
 		dataDir:        opts.DataDir,
 		outDir:         opts.OutDir,
@@ -579,6 +582,18 @@ func estimateFrameTotal(start, end, fps float64) int {
 		return 0
 	}
 	return int(math.Ceil(frames))
+}
+
+// defaultMaxConsecutiveOCRFailures is defaultMaxOCROutageSeconds at fps.
+func defaultMaxConsecutiveOCRFailures(fps float64) int {
+	if math.IsNaN(fps) || math.IsInf(fps, 0) || fps <= 0 {
+		return DefaultMaxConsecutiveOCRFailures
+	}
+	frames := int(math.Ceil(defaultMaxOCROutageSeconds * fps))
+	if frames < 1 {
+		return DefaultMaxConsecutiveOCRFailures
+	}
+	return frames
 }
 
 // normalizeFPS applies the same clamp internal/vod applies, so the extraction

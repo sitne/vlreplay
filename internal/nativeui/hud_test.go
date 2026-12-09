@@ -516,34 +516,92 @@ func countGold(img *image.RGBA, r image.Rectangle) int {
 	return countColor(img, r, ui.Hex(colorGold))
 }
 
-func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
-	meta, err := assets.NewStore(config.Resolve("")).GetMetadata()
-	if err != nil || replay.ResolveMapAsset("sunset", meta) == nil {
-		meta = &assets.Metadata{
-			MapsByUrl: map[string]assets.MapAsset{
-				"/Game/Maps/Juliett/Juliett": {
-					MapURL:       "/Game/Maps/Juliett/Juliett",
-					DisplayName:  "Sunset",
-					XMultiplier:  7.8e-5,
-					YMultiplier:  -7.8e-5,
-					XScalarToAdd: 0.5,
-					YScalarToAdd: 0.515625,
-				},
+// vodHUDTestMetadata is a fixed one-map catalogue for the VOD HUD contracts:
+// the test never depends on the machine's installed assets.
+func vodHUDTestMetadata() *assets.Metadata {
+	return &assets.Metadata{
+		MapsByUrl: map[string]assets.MapAsset{
+			"/Game/Maps/Juliett/Juliett": {
+				MapURL:       "/Game/Maps/Juliett/Juliett",
+				DisplayName:  "Sunset",
+				XMultiplier:  7.8e-5,
+				YMultiplier:  -7.8e-5,
+				XScalarToAdd: 0.5,
+				YScalarToAdd: 0.515625,
 			},
-			AgentsByUuid: map[string]assets.AgentAsset{
-				"ag-chamber": {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
-				"ag-neon":    {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
-			},
-			AgentsByDev: map[string]assets.AgentAsset{
-				"deadeye":  {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
-				"sprinter": {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
-			},
+		},
+		AgentsByUuid: map[string]assets.AgentAsset{
+			"ag-chamber": {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+			"ag-neon":    {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+		},
+		AgentsByDev: map[string]assets.AgentAsset{
+			"deadeye":  {UUID: "ag-chamber", DisplayName: "Chamber", DeveloperName: "Deadeye", Role: "Sentinel"},
+			"sprinter": {UUID: "ag-neon", DisplayName: "Neon", DeveloperName: "Sprinter", Role: "Duelist"},
+		},
+	}
+}
+
+// vodHUDTestRounds turns a winner list into consecutive four-second rounds with
+// the running score after each one.
+func vodHUDTestRounds(winners []string) []rounds.Round {
+	out := make([]rounds.Round, len(winners))
+	atk, def := 0, 0
+	for i, win := range winners {
+		if win == rounds.WinnerAtk {
+			atk++
+		} else {
+			def++
+		}
+		out[i] = rounds.Round{
+			Number:     i + 1,
+			StartMs:    int64(i * 4000),
+			EndMs:      int64((i + 1) * 4000),
+			Winner:     win,
+			ScoreAtk:   atk,
+			ScoreDef:   def,
+			Confidence: 1,
 		}
 	}
+	return out
+}
 
+// vodHUDRegulationWinners is 12-11 after 23 rounds, then the attacker closes it
+// out at 13-11 on round 24.
+func vodHUDRegulationWinners() []string {
+	wins := make([]string, 24)
+	for i := range wins {
+		if i%2 == 0 {
+			wins[i] = rounds.WinnerAtk
+		} else {
+			wins[i] = rounds.WinnerDef
+		}
+	}
+	wins[23] = rounds.WinnerAtk
+	return wins
+}
+
+// vodHUDOvertimeWinners is 12-12 after regulation, then two attacker wins in
+// overtime for 14-12 on round 26.
+func vodHUDOvertimeWinners() []string {
+	wins := make([]string, 26)
+	for i := 0; i < 24; i++ {
+		if i%2 == 0 {
+			wins[i] = rounds.WinnerAtk
+		} else {
+			wins[i] = rounds.WinnerDef
+		}
+	}
+	wins[24], wins[25] = rounds.WinnerAtk, rounds.WinnerAtk
+	return wins
+}
+
+// openVODHUDReplay builds the two-player bundle from winners and opens it.
+func openVODHUDReplay(t *testing.T, winnerList []string) (*App, string) {
+	t.Helper()
 	dataDir := t.TempDir()
-	replayID := "vod_hud_vlr_names"
+	replayID := "vod_hud_contract"
 	bundleDir := filepath.Join(dataDir, "replays", replayID, "bundle")
+	meta := vodHUDTestMetadata()
 	analysis := &vodanalyze.Analysis{
 		MapName: "Sunset",
 		FPS:     2,
@@ -558,27 +616,8 @@ func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
 			}},
 		},
 	}
-	roundInput := make([]rounds.Round, 24)
-	atkScore, defScore := 0, 0
-	for i := 0; i < 24; i++ {
-		win := rounds.WinnerAtk
-		if i%2 == 1 && defScore < 11 {
-			win = rounds.WinnerDef
-			defScore++
-		} else {
-			atkScore++
-		}
-		roundInput[i] = rounds.Round{
-			Number:     i + 1,
-			StartMs:    int64(i * 4000),
-			EndMs:      int64((i + 1) * 4000),
-			Winner:     win,
-			ScoreAtk:   atkScore,
-			ScoreDef:   defScore,
-			Confidence: 1,
-		}
-	}
-	_, err = vodreplay.Build(analysis, roundInput, meta, vodreplay.Options{
+	roundInput := vodHUDTestRounds(winnerList)
+	if _, err := vodreplay.Build(analysis, roundInput, meta, vodreplay.Options{
 		Dir:      bundleDir,
 		ReplayID: replayID,
 		RosterPlayers: []vodreplay.RosterPlayer{
@@ -586,41 +625,73 @@ func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
 			{Name: "Dep", Team: "B", Agent: "neon"},
 		},
 		TeamAFirstHalfSide: "atk",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("vodreplay.Build: %v", err)
 	}
 
 	paths := config.Resolve("")
 	paths.DataDir = dataDir
 	a := New(paths)
-	if a.meta == nil || replay.ResolveMapAsset("sunset", a.meta) == nil {
-		a.meta = meta
-	}
+	a.meta = meta
 	if err := a.Open(replayID); err != nil {
 		t.Fatalf("Open(%q): %v", replayID, err)
 	}
-	tt := ui.NewTester(a.View, 1280, 860)
-	a.rep.clock.seek(1000, tt.Now())
-	tt.Frame()
+	return a, replayID
+}
 
-	for _, want := range []string{"YamadaTaroNO1", "Dep", "1 / 24", "24"} {
-		if !tt.HasText(want) {
-			t.Errorf("HUD did not render expected text %q; rendered texts: %q", want, tt.Texts())
-		}
+func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
+	cases := []struct {
+		name    string
+		winners []string
+		seekMs  int64
+		want    []string
+		forbid  []string
+	}{
+		{
+			name:    "regulation start shows round one of twenty-four",
+			winners: vodHUDRegulationWinners(),
+			seekMs:  1000,
+			want:    []string{"YamadaTaroNO1", "Dep", "1 / 24", "スコア DEF 0 - ATK 0"},
+			forbid:  []string{"OT", "25"},
+		},
+		{
+			name:    "13-11 regulation at 24 rounds has no OT badge",
+			winners: vodHUDRegulationWinners(),
+			seekMs:  24 * 4000,
+			want:    []string{"YamadaTaroNO1", "Dep", "24 / 24", "スコア DEF 13 - ATK 11"},
+			forbid:  []string{"OT", "25"},
+		},
+		{
+			name:    "14-12 overtime at 26 rounds shows the OT badge",
+			winners: vodHUDOvertimeWinners(),
+			seekMs:  26 * 4000,
+			want:    []string{"YamadaTaroNO1", "Dep", "26 / 26", "スコア DEF 14 - ATK 12", "OT"},
+		},
 	}
-	for _, forbid := range []string{"OT", "25"} {
-		if tt.HasText(forbid) {
-			t.Errorf("24-round regulation match unexpectedly rendered %q; rendered texts: %q", forbid, tt.Texts())
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := openVODHUDReplay(t, tc.winners)
+			tt := ui.NewTester(a.View, 1280, 860)
+			a.rep.clock.seek(float64(tc.seekMs), tt.Now())
+			tt.Frame()
+			for _, want := range tc.want {
+				if !tt.HasText(want) {
+					t.Errorf("HUD did not render expected text %q; rendered texts: %q", want, tt.Texts())
+				}
+			}
+			for _, forbid := range tc.forbid {
+				if tt.HasText(forbid) {
+					t.Errorf("HUD unexpectedly rendered %q; rendered texts: %q", forbid, tt.Texts())
+				}
+			}
+		})
 	}
 
 	if proofDir := os.Getenv("VLREPLAY_VOD_PROOF_DIR"); proofDir != "" {
 		if err := os.MkdirAll(proofDir, 0o755); err != nil {
 			t.Fatalf("mkdir proof dir: %v", err)
 		}
-		targetApp := a
-		targetID := replayID
+		targetApp, replayID := openVODHUDReplay(t, vodHUDRegulationWinners())
 		if extBundle := os.Getenv("VLREPLAY_VOD_BUNDLE_DIR"); extBundle != "" {
 			extRoot := t.TempDir()
 			extID := "vod_proof_real"
@@ -629,8 +700,8 @@ func TestVODBundleDisplaysVLRPlayerNamesInHUD(t *testing.T) {
 			p2 := config.Resolve("")
 			p2.DataDir = extRoot
 			targetApp = New(p2)
-			targetID = extID
-			if err := targetApp.Open(targetID); err != nil {
+			replayID = extID
+			if err := targetApp.Open(replayID); err != nil {
 				t.Fatalf("Open real bundle: %v", err)
 			}
 		}

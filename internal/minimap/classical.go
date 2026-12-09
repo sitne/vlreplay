@@ -13,15 +13,13 @@ const (
 	defaultCropFraction = 0.72
 	referenceSize       = 415.0
 
-	// Thresholds lifted from v2t's detector.py, with the face and ring floors
-	// raised for broadcast VODs. A broadcast minimap can be rendered in the
-	// dark spectate palette, where wall outlines and map texture produce weak
-	// ring/face matches all over the map; v2t's 0.08 ring / 0.28 face floors
-	// (and the 0.13 ring-with-weak-face floor) accept those as markers. The
-	// synthetic frame tests draw exact templates and rings, so real markers
-	// clear the raised floors by a wide margin (face NCC ~1.0, ring > 0.9).
-	minFaceScore     = 0.34
-	strongFaceScore  = 0.40
+	// MinFaceScore is the face NCC floor every marker candidate must clear.
+	// The dark spectate palette scores wall texture weakly against agent
+	// icons, so it sits above v2t's 0.28 face floor.
+	MinFaceScore = 0.34
+	// StrongFaceScore lets a weak ring pass when the face clears it.
+	StrongFaceScore = 0.40
+	// Ring NCC floors, including the spectated white-ring overrides.
 	minRingScore     = 0.12
 	minRingWithFace  = 0.16
 	minSpectatedRing = 0.03
@@ -37,8 +35,9 @@ const (
 	defaultMaxCandidates = 10
 	// sameAgentSeparationFraction is the minimum distance between two
 	// candidates of one (role, agent) pair, as a fraction of the minimap edge.
-	// Two markers closer than this are the same marker's duplicate peaks, not
-	// the same agent picked by both teams.
+	// Markers stack normally in VALORANT, so proximity never proves that two
+	// candidates are the same player; the real invariant is one unique agent
+	// per team, and this floor only merges one marker's duplicate peaks.
 	sameAgentSeparationFraction = 0.06
 )
 
@@ -169,15 +168,6 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 	}
 	d.iconSize = rawIcon
 	d.innerSize = rawIcon - 2
-	if d.innerSize < 7 {
-		d.innerSize = 7
-	}
-	if d.innerSize%2 == 0 {
-		d.innerSize--
-	}
-	if d.innerSize < 7 {
-		d.innerSize = 7
-	}
 
 	for _, slug := range unionSorted(d.attack, d.defense) {
 		icon := cfg.AgentIcons[slug]
@@ -208,9 +198,9 @@ func NewClassicalDetector(cfg ClassicalConfig) (*ClassicalDetector, error) {
 	}
 	d.nmsRadius = d.nmsDist / 2
 	d.mergeDist = 4.5 * d.scale
-	// Two same-icon markers are distinct players once they are farther apart
-	// than the peak merge distance. The fraction is the practical floor: a
-	// real minimap never draws two markers closer together.
+	// The pair's second slot is reserved for a marker farther than the
+	// duplicate-peak merge distance; the fraction sets a practical floor on
+	// top of that distance.
 	d.sameAgentDistance = sameAgentSeparationFraction * float64(transform.Size)
 	if floor := 2 * d.mergeDist; d.sameAgentDistance < floor {
 		d.sameAgentDistance = floor
@@ -645,10 +635,10 @@ func (d *ClassicalDetector) extractRole(
 				continue
 			}
 			fm := fmap.px[i]
-			if math.IsNaN(float64(fm)) || float64(fm) < minFaceScore {
+			if math.IsNaN(float64(fm)) || float64(fm) < MinFaceScore {
 				continue
 			}
-			if float64(fm) < strongFaceScore && float64(ringEff[i]) < minRingWithFace {
+			if float64(fm) < StrongFaceScore && float64(ringEff[i]) < minRingWithFace {
 				continue
 			}
 			peaks = append(peaks, peak{x: i % img.w, y: i / img.w, score: score[i]})

@@ -184,7 +184,7 @@ func TestExtractRoleThresholds(t *testing.T) {
 		{"strong face, weak ring", 0.41, 0.13, true},
 		{"weak face, strong ring", 0.35, 0.17, true},
 		// Face just under the 0.40 strong floor with a ring under 0.16: the
-		// weak-face branch rejects it, which pins strongFaceScore too.
+		// weak-face branch rejects it, which pins StrongFaceScore too.
 		{"just under the strong floor", 0.38, 0.15, false},
 		// The floor values themselves: face >= 0.34 and ring > 0.12 are
 		// accepted, ring == 0.12 is not.

@@ -5,101 +5,9 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/sitne/vlreplay/internal/replay"
 )
-
-// TrimMergedRoster applies the roster bound to merged frames that cross the
-// half-time side swap. A negative halfStartMs splits the observed range at its
-// midpoint.
-func TrimMergedRoster(frames []Frame, maxRoster int, fps float64, halfStartMs int64) ([]Frame, RosterStats) {
-	if halfStartMs < 0 {
-		halfStartMs = framesMidpointMs(frames)
-	}
-	return trimRosterWith(frames, maxRoster, fps, true, halfStartMs)
-}
-
-func framesMidpointMs(frames []Frame) int64 {
-	if len(frames) == 0 {
-		return 0
-	}
-	first, last := frames[0].TMs, frames[len(frames)-1].TMs
-	if last <= first {
-		return first + 1
-	}
-	return first + (last-first)/2
-}
-
-type rosterHalfCoverage struct {
-	first  map[int]struct{}
-	second map[int]struct{}
-}
-
-func (c *rosterHalfCoverage) evidence() int64 {
-	if c == nil {
-		return 0
-	}
-	first, second := int64(len(c.first)), int64(len(c.second))
-	return first + second + min(first, second)
-}
-
-func mergedRosterCoverage(frames []Frame, players []*rosterPlayer, slotFrames int, halfStartMs int64) map[string]*rosterHalfCoverage {
-	playerOf := make(map[string]*rosterPlayer, len(players)*2)
-	for _, player := range players {
-		for _, id := range player.members {
-			playerOf[id] = player
-		}
-	}
-	coverage := make(map[string]*rosterHalfCoverage, len(players))
-	for fi, frame := range frames {
-		second := frame.TMs >= halfStartMs
-		slot := fi / slotFrames
-		for _, agent := range frame.Agents {
-			player := playerOf[strings.TrimSpace(agent.ID)]
-			if player == nil {
-				continue
-			}
-			c := coverage[player.rep]
-			if c == nil {
-				c = &rosterHalfCoverage{
-					first:  make(map[int]struct{}, 8),
-					second: make(map[int]struct{}, 8),
-				}
-				coverage[player.rep] = c
-			}
-			if second {
-				c.second[slot] = struct{}{}
-			} else {
-				c.first[slot] = struct{}{}
-			}
-		}
-	}
-	return coverage
-}
-
-func selectMergedRosterPlayers(players []*rosterPlayer, maxRoster int, coverage map[string]*rosterHalfCoverage) []*rosterPlayer {
-	ranked := make([]*rosterPlayer, len(players))
-	copy(ranked, players)
-	sort.SliceStable(ranked, func(i, j int) bool {
-		a, b := ranked[i], ranked[j]
-		ea, eb := coverage[a.rep].evidence(), coverage[b.rep].evidence()
-		if ea != eb {
-			return ea > eb
-		}
-		if a.frames != b.frames {
-			return a.frames > b.frames
-		}
-		if a.score != b.score {
-			return a.score > b.score
-		}
-		if a.order != b.order {
-			return a.order < b.order
-		}
-		return a.rep < b.rep
-	})
-	if len(ranked) > maxRoster {
-		ranked = ranked[:maxRoster]
-	}
-	return ranked
-}
 
 // ConsolidateMatchRoster merges the track fragments of one whole match onto ten
 // players across the halftime side flip and round death gaps, bounds the roster,
@@ -110,21 +18,21 @@ func ConsolidateMatchRoster(analysis *Analysis, halfStartMs int64, fps float64, 
 		return
 	}
 	fps = normalizeFPS(fps)
+	space := newRosterSpace(analysis.MapAsset, analysis.MapName)
 	slotFrames := rosterSlotFrames(fps)
 	tracks, trackByKey := collectMatchRosterTracks(analysis.Frames, slotFrames, halfStartMs)
 	if len(tracks) == 0 {
 		return
 	}
-	players := mergeRosterTracks(tracks, len(analysis.Frames)+1, fps)
+	players := mergeRosterTracks(tracks, len(analysis.Frames)+1, fps, space)
 	uniqueMatchRosterReps(players)
-	kept := selectMatchRosterPlayers(players, DefaultMaxRoster)
-	if len(kept) == 0 {
-		return
-	}
-
 	agentOf := make(map[*rosterPlayer]string, len(players))
 	for _, player := range players {
 		agentOf[player] = matchRosterPlayerAgent(player, trackByKey)
+	}
+	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf)
+	if len(kept) == 0 {
+		return
 	}
 	keptByTeam := make(map[string][]*rosterPlayer, 2)
 	keptByTeamAgent := make(map[string]*rosterPlayer, len(kept))
@@ -168,7 +76,7 @@ func ConsolidateMatchRoster(analysis *Analysis, halfStartMs int64, fps float64, 
 		ids[track.id] = struct{}{}
 	}
 	stats := RosterStats{TrackIDs: len(ids), KeptPlayers: len(kept)}
-	gate := rosterRemapGate(fps)
+	gate := rosterRemapGate(fps, space.uvPerCm)
 	for i, frame := range analysis.Frames {
 		emitted := make(map[string]int, len(out[i].Agents))
 		for idx, agent := range out[i].Agents {
@@ -301,9 +209,10 @@ func collectMatchRosterTracks(frames []Frame, slotFrames int, halfStartMs int64)
 	return tracks, byKey
 }
 
-// selectMatchRosterPlayers keeps five players per canonical team when both
-// teams are present, so neither half and neither team loses a player.
-func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int) []*rosterPlayer {
+// selectMatchRosterPlayers keeps at most replay.TeamSize players per canonical
+// team and enforces one unique agent per team; unlabelled candidates only fill
+// slots after every distinct labelled agent has been taken.
+func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int, agentOf map[*rosterPlayer]string) []*rosterPlayer {
 	if maxRoster <= 0 || len(players) == 0 {
 		return nil
 	}
@@ -319,27 +228,54 @@ func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int) []*rosterP
 	for _, team := range teams {
 		rankMatchRosterPlayers(byTeam[team])
 	}
-	if len(teams) == 1 {
-		list := byTeam[teams[0]]
-		if len(list) > maxRoster {
-			list = list[:maxRoster]
-		}
-		return append([]*rosterPlayer(nil), list...)
-	}
 	caps := [2]int{(maxRoster + 1) / 2, maxRoster / 2}
+	for i := range caps {
+		if caps[i] > replay.TeamSize {
+			caps[i] = replay.TeamSize
+		}
+	}
 	kept := make([]*rosterPlayer, 0, maxRoster)
 	for i, team := range teams {
-		list := byTeam[team]
 		limit := caps[min(i, len(caps)-1)]
-		if len(list) > limit {
-			list = list[:limit]
-		}
-		kept = append(kept, list...)
+		kept = append(kept, selectTeamMatchRosterPlayers(byTeam[team], limit, agentOf)...)
 	}
 	if len(kept) > maxRoster {
 		kept = kept[:maxRoster]
 	}
 	return kept
+}
+
+// selectTeamMatchRosterPlayers takes the best candidate per agent, then fills
+// leftover slots with unlabelled candidates.
+func selectTeamMatchRosterPlayers(ranked []*rosterPlayer, limit int, agentOf map[*rosterPlayer]string) []*rosterPlayer {
+	if limit <= 0 {
+		return nil
+	}
+	selected := make([]*rosterPlayer, 0, limit)
+	taken := make(map[string]bool, limit)
+	deferred := make([]*rosterPlayer, 0, len(ranked))
+	for _, player := range ranked {
+		agent := strings.TrimSpace(agentOf[player])
+		if agent == "" {
+			deferred = append(deferred, player)
+			continue
+		}
+		if taken[agent] {
+			continue
+		}
+		taken[agent] = true
+		selected = append(selected, player)
+		if len(selected) == limit {
+			return selected
+		}
+	}
+	for _, player := range deferred {
+		selected = append(selected, player)
+		if len(selected) == limit {
+			break
+		}
+	}
+	return selected
 }
 
 // rankMatchRosterPlayers orders one team's players by whole-match evidence.

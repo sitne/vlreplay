@@ -666,13 +666,12 @@ func agentTrackAnalysis(labels []string, scores []float64) *vodanalyze.Analysis 
 	return analysis
 }
 
-// TestBuildUsesTheMostFrequentAgentName pins the roster label rule: a track is
-// named by the agent the detector reported most often, not by the first frame.
-// The first frame deliberately names a different agent, which is what the
-// previous first-name-wins behaviour would have kept for the whole player.
-func TestBuildUsesTheMostFrequentAgentName(t *testing.T) {
+// TestBuildKeepsOneAgentIdentityPerTrack pins the identity contract: a VALORANT
+// player keeps one agent for the whole map, so a single misread frame must not
+// split the track, create a second player, or rename the player.
+func TestBuildKeepsOneAgentIdentityPerTrack(t *testing.T) {
 	dir := t.TempDir()
-	analysis := agentTrackAnalysis([]string{"chamber", "jett", "jett", "jett"}, nil)
+	analysis := agentTrackAnalysis([]string{"chamber", "jett", "jett", "jett", "jett"}, nil)
 	bundle, err := Build(analysis, testRounds()[:1], testMetadata(), Options{
 		Dir: dir, ReplayID: "agent-mode", BuyPhaseMs: DefaultBuyPhaseMs,
 	})
@@ -680,19 +679,20 @@ func TestBuildUsesTheMostFrequentAgentName(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	if len(bundle.Players) != 1 {
-		t.Fatalf("players = %d, want 1", len(bundle.Players))
+		t.Fatalf("players = %d, want the one tracked player", len(bundle.Players))
 	}
-	if got := bundle.Players[0].AgentUUID; got != "agent-jett" {
-		t.Errorf("agentUUID = %q, want agent-jett (the most frequent label)", got)
+	player := bundle.Players[0]
+	if player.AgentUUID != "agent-jett" {
+		t.Errorf("agentUUID = %q, want agent-jett (the majority label)", player.AgentUUID)
 	}
-	if got := bundle.Players[0].AgentName; got != "Jett" {
-		t.Errorf("agentName = %q, want Jett", got)
+	if player.AgentName != "Jett" || player.DeveloperName != "Jett" {
+		t.Errorf("agent = %q/%q, want the single Jett identity", player.AgentName, player.DeveloperName)
 	}
 }
 
-// TestBuildBreaksAnAgentVoteTieByScore pins the tie-break: equal counts are
-// decided by the summed detector score, so a run of confident frames beats a run
-// of weak ones.
+// TestBuildBreaksAnAgentVoteTieByScore pins the deterministic tie-break when the
+// detector is evenly split: the higher summed score decides, and the player
+// still carries exactly one identity rather than drifting between agents.
 func TestBuildBreaksAnAgentVoteTieByScore(t *testing.T) {
 	dir := t.TempDir()
 	analysis := agentTrackAnalysis(
@@ -705,16 +705,22 @@ func TestBuildBreaksAnAgentVoteTieByScore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if got := bundle.Players[0].AgentUUID; got != "agent-omen" {
-		t.Errorf("agentUUID = %q, want agent-omen (the higher-scored tie)", got)
+	if len(bundle.Players) != 1 {
+		t.Fatalf("players = %d, want the one tracked player", len(bundle.Players))
+	}
+	player := bundle.Players[0]
+	if player.AgentUUID != "agent-omen" {
+		t.Errorf("agentUUID = %q, want agent-omen (the higher-scored tie)", player.AgentUUID)
+	}
+	if player.AgentName != "Omen" || player.DeveloperName != "Omen" {
+		t.Errorf("agent = %q/%q, want the single Omen identity", player.AgentName, player.DeveloperName)
 	}
 }
 
-// TestBuildWarnsOnDuplicateAgentNames pins the duplicate contract: two players on
-// the same side carrying one agent label is a detector error, not a build error.
-// The bundle is still written and loadable, the anomaly is reported, and the
-// duplicates are marked in their display names instead of being silently
-// presented as different agents.
+// TestBuildWarnsOnDuplicateAgentNames pins the defensive fallback for an
+// analysis that bypassed the roster repair: three players on one side carrying
+// one agent is impossible in a real match, so Build reports it and keeps the
+// real label instead of inventing a second agent identity for anyone.
 func TestBuildWarnsOnDuplicateAgentNames(t *testing.T) {
 	dir := t.TempDir()
 	mapAsset := testMapAsset(t)
@@ -891,5 +897,97 @@ func TestBuildStartTeamFollowsTheMajorityRole(t *testing.T) {
 	}
 	if got := bundle.Players[0].StartTeam; got != "defender" {
 		t.Fatalf("startTeam = %q, want the nine-frame majority %q", got, "defender")
+	}
+}
+
+// TestBuildRoundsSwapSidesOnTheOfficialSchedule pins the round side fields to
+// the canonical rounds schedule: R1-R12 keep round one's sides, R13-R24 are
+// swapped, and every overtime round swaps back and forth from R25.
+func TestBuildRoundsSwapSidesOnTheOfficialSchedule(t *testing.T) {
+	input := make([]rounds.Round, 0, 29)
+	for number := 1; number <= 29; number++ {
+		startMs := int64(number-1) * 120_000
+		input = append(input, rounds.Round{
+			Number: number, StartMs: startMs, EndMs: startMs + 110_000, Winner: rounds.WinnerAtk,
+		})
+	}
+	warnings := &warningList{}
+	built := buildRounds(input, DefaultBuyPhaseMs, warnings)
+	if len(built) != len(input) {
+		t.Fatalf("buildRounds returned %d rounds, want %d", len(built), len(input))
+	}
+	previousSwapped := false
+	for i := range built {
+		number := input[i].Number
+		swapped := rounds.SideSwappedForRound(number)
+		wantAtk := "attacker"
+		if swapped {
+			wantAtk = "defender"
+		}
+		if got := built[i].AttackerStartTeam; got != wantAtk {
+			t.Errorf("R%d attackerStartTeam = %q, want %q", number, got, wantAtk)
+		}
+		if got := built[i].RoundNumber; got != number-1 {
+			t.Errorf("R%d roundNumber = %d, want %d", number, got, number-1)
+		}
+		wantSwitch := number > 1 && swapped != previousSwapped
+		if got := built[i].SideSwitch; got != wantSwitch {
+			t.Errorf("R%d sideSwitch = %v, want %v", number, got, wantSwitch)
+		}
+		previousSwapped = swapped
+	}
+	for _, roundNumber := range []int{25, 26, 27} {
+		builtRound := built[roundNumber-1]
+		wantAtk := "attacker"
+		if rounds.SideSwappedForRound(roundNumber) {
+			wantAtk = "defender"
+		}
+		if builtRound.AttackerStartTeam != wantAtk {
+			t.Errorf("R%d attackerStartTeam = %q, want %q from the overtime swap schedule",
+				roundNumber, builtRound.AttackerStartTeam, wantAtk)
+		}
+	}
+}
+
+// TestBuildStartTeamUndoesOvertimeSwaps pins the roster side vote in overtime:
+// a range that starts at R25 (round one's sides) keeps the observed role, while
+// a range at R26 (swapped) names the opposite start side.
+func TestBuildStartTeamUndoesOvertimeSwaps(t *testing.T) {
+	cases := []struct {
+		name        string
+		roundNumber int
+		role        string
+		want        string
+	}{
+		{name: "R25 attack is round one's attacker", roundNumber: 25, role: "atk", want: "attacker"},
+		{name: "R25 defense is round one's defender", roundNumber: 25, role: "def", want: "defender"},
+		{name: "R26 attack is round one's defender", roundNumber: 26, role: "atk", want: "defender"},
+		{name: "R26 defense is round one's attacker", roundNumber: 26, role: "def", want: "attacker"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			analysis := &vodanalyze.Analysis{MapName: "ascent", FPS: 2}
+			for tMs := int64(0); tMs <= 10_000; tMs += 500 {
+				analysis.Frames = append(analysis.Frames, vodanalyze.Frame{
+					TMs: tMs,
+					Agents: []vodanalyze.TrackedAgent{{
+						ID: "a1", Agent: "jett", Role: tc.role, X: 0.5, Y: 0.5, Score: 0.9,
+					}},
+				})
+			}
+			input := []rounds.Round{{Number: tc.roundNumber, StartMs: 0, EndMs: 10_000, Winner: rounds.WinnerAtk}}
+			bundle, err := Build(analysis, input, testMetadata(), Options{
+				Dir: t.TempDir(), ReplayID: "ot-start-team", BuyPhaseMs: DefaultBuyPhaseMs,
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			if len(bundle.Players) != 1 {
+				t.Fatalf("players = %d, want 1", len(bundle.Players))
+			}
+			if got := bundle.Players[0].StartTeam; got != tc.want {
+				t.Errorf("R%d %q startTeam = %q, want %q", tc.roundNumber, tc.role, got, tc.want)
+			}
+		})
 	}
 }

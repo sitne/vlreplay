@@ -31,7 +31,7 @@ func BenchmarkInterpret(b *testing.B) {
 		{name: "hp-valid", raw: Raw{Text: "100"}, kind: KindHP},
 		{name: "timer-valid", raw: Raw{Text: "1:40"}, kind: KindTimer},
 		{name: "money-out-of-range", raw: Raw{Text: "9,900"}, kind: KindMoney},
-		{name: "score-out-of-range", raw: Raw{Text: "31 - 0"}, kind: KindScore},
+		{name: "score-out-of-range", raw: Raw{Text: "100 - 0"}, kind: KindScore},
 	}
 	for _, test := range cases {
 		b.Run(test.name, func(b *testing.B) {

@@ -22,9 +22,9 @@ const (
 	massFadeMinCluster = 4
 	massFadeKillFeedMs = int64(3000)
 	massFadeExplodeMs  = int64(3000)
-	reviveMinHp        = 50
 	reviveFrameStreak  = 3
-	spikeExplodeMinMs  = int64(43500)
+	spikeHUDStreak     = 2
+	maxSmokeGridCells  = 192
 )
 
 func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) map[string]string {
@@ -127,14 +127,14 @@ func fuseSideHUDEvents(
 		rd := &bundleRounds[rIdx]
 		deathMs := make(map[int]int64)
 		deathByRound[rIdx] = deathMs
-		var lastHP [10]int
-		var aliveStreak [10]int
-		var seenAlive [10]bool
-		var zeroStreak [10]int
-		var firstZeroMs [10]int64
-		var deathQueued [10]bool
+		var lastHP [replay.RosterSize]int
+		var aliveStreak [replay.RosterSize]int
+		var seenAlive [replay.RosterSize]bool
+		var zeroStreak [replay.RosterSize]int
+		var firstZeroMs [replay.RosterSize]int64
+		var deathQueued [replay.RosterSize]bool
 		for i := range lastHP {
-			lastHP[i] = 100
+			lastHP[i] = replay.DefaultReviveHp
 		}
 
 		var candidates []pendingDeath
@@ -148,7 +148,7 @@ func fuseSideHUDEvents(
 			}
 			if sh.SpikePlanted {
 				spikeStreak++
-				if spikeStreak == 2 && !hasPlant {
+				if spikeStreak == spikeHUDStreak && !hasPlant {
 					hasPlant = true
 					plantT = sh.TMs
 				}
@@ -159,7 +159,7 @@ func fuseSideHUDEvents(
 			if !sh.Visible {
 				continue
 			}
-			for card := 0; card < 10; card++ {
+			for card := 0; card < replay.RosterSize; card++ {
 				slot, ok := cardToSlot[card]
 				if !ok || deathQueued[card] {
 					continue
@@ -213,7 +213,8 @@ func fuseSideHUDEvents(
 		for i, c := range candidates {
 			confirmed[i] = deathInKillFeed(analysis.KillFeed, players, *rd, c.slot, c.dMs)
 		}
-		explosionMs, hasExplosion := spikeExplosionMs(*rd, hasPlant, plantT)
+		outcome := spikeOutcome(*rd, analysis.SideHUD, hasPlant, plantT, analysis.FPS)
+		explosionMs, hasExplosion := spikeExplosionMs(*rd, outcome)
 		acceptedDeaths := filterMassFadeDeaths(candidates, confirmed, explosionMs, hasExplosion)
 		for _, cd := range acceptedDeaths {
 			deathMs[cd.slot] = cd.dMs
@@ -288,17 +289,14 @@ func fuseSideHUDEvents(
 				T:           plantT,
 				Pos:         []float64{px, py},
 				PlanterSlot: psPtr,
+				DefuseMs:    outcome.defuseMs,
+				ExplodeMs:   outcome.explodeMs,
 			}
-			if rd.WinningSide != nil {
-				w := strings.ToLower(*rd.WinningSide)
-				rem := rd.EndMs - plantT
-				if (w == "defender" || w == "def") && rem > 4000 && rem < 44500 {
-					endCopy := rd.EndMs
-					ev.DefuseMs = &endCopy
-				} else if (w == "attacker" || w == "atk") && rem >= 43500 {
-					endCopy := rd.EndMs
-					ev.ExplodeMs = &endCopy
-				}
+			if ev.DefuseMs == nil {
+				ev.DefuseMs = rd.DefuseMs
+			}
+			if ev.ExplodeMs == nil {
+				ev.ExplodeMs = rd.ExplodeMs
 			}
 			planted = append(planted, ev)
 			ptCopy := plantT
@@ -380,16 +378,80 @@ func deathInKillFeed(kf []vodanalyze.KillFeedObservation, players []replay.Playe
 	return false
 }
 
-func spikeExplosionMs(rd replay.Round, hasPlant bool, plantT int64) (int64, bool) {
+type spikeResult struct {
+	defuseMs  *int64
+	explodeMs *int64
+}
+
+func hudFrameMs(fps float64) int64 {
+	if !isFinite(fps) || fps <= 0 {
+		fps = vodanalyze.DefaultFPS
+	}
+	frameMs := int64(math.Ceil(1000.0 / fps))
+	if frameMs < 1 {
+		frameMs = 1
+	}
+	return frameMs
+}
+
+func spikeOutcome(rd replay.Round, frames []vodanalyze.SideHUDFrame, hasPlant bool, plantT int64, fps float64) spikeResult {
+	var out spikeResult
+	if !hasPlant || rd.WinningSide == nil {
+		return out
+	}
+	fuseMs := rd.SpikeTimerMs()
+	toleranceMs := hudFrameMs(fps)
+	elapsedMs := rd.EndMs - plantT
+	win := strings.ToLower(strings.TrimSpace(*rd.WinningSide))
+	if win == "attacker" || win == "atk" {
+		if elapsedMs >= fuseMs-toleranceMs {
+			endMs := rd.EndMs
+			out.explodeMs = &endMs
+		}
+		return out
+	}
+	if defuseT, ok := observedDefuseMs(frames, rd, plantT, fuseMs); ok &&
+		defuseT-plantT >= replay.DefaultDefuseMs {
+		out.defuseMs = &defuseT
+		return out
+	}
+	if (win == "defender" || win == "def") &&
+		elapsedMs >= replay.DefaultDefuseMs && elapsedMs <= fuseMs+toleranceMs {
+		endMs := rd.EndMs
+		out.defuseMs = &endMs
+	}
+	return out
+}
+
+func observedDefuseMs(frames []vodanalyze.SideHUDFrame, rd replay.Round, plantT, fuseMs int64) (int64, bool) {
+	deadlineMs := plantT + fuseMs
+	streak := 0
+	var startT int64
+	for _, sh := range frames {
+		if sh.TMs <= plantT || sh.TMs >= deadlineMs || sh.TMs > rd.EndMs {
+			continue
+		}
+		if !sh.Visible || sh.SpikePlanted {
+			streak = 0
+			continue
+		}
+		if streak == 0 {
+			startT = sh.TMs
+		}
+		streak++
+		if streak >= spikeHUDStreak {
+			return startT, true
+		}
+	}
+	return 0, false
+}
+
+func spikeExplosionMs(rd replay.Round, outcome spikeResult) (int64, bool) {
+	if outcome.explodeMs != nil && *outcome.explodeMs > 0 {
+		return *outcome.explodeMs, true
+	}
 	if rd.ExplodeMs != nil && *rd.ExplodeMs > 0 {
 		return *rd.ExplodeMs, true
-	}
-	if !hasPlant || rd.WinningSide == nil {
-		return 0, false
-	}
-	win := strings.ToLower(strings.TrimSpace(*rd.WinningSide))
-	if (win == "attacker" || win == "atk") && rd.EndMs-plantT >= spikeExplodeMinMs {
-		return rd.EndMs, true
 	}
 	return 0, false
 }
@@ -425,19 +487,19 @@ func resolveSideHUDCardTeams(frames []vodanalyze.SideHUDFrame, bundleRounds []re
 	return "defender", "attacker"
 }
 
-func mapSideHUDCardsToSlots(sideHUDAgents [10]string, players []replay.Player, leftTeam, rightTeam string) map[int]int {
+func mapSideHUDCardsToSlots(sideHUDAgents [replay.RosterSize]string, players []replay.Player, leftTeam, rightTeam string) map[int]int {
 	if leftTeam == "" {
 		leftTeam = "defender"
 	}
 	if rightTeam == "" {
 		rightTeam = "attacker"
 	}
-	cardToSlot := make(map[int]int, 10)
-	usedSlot := make(map[int]bool, 10)
-	for card := 0; card < 10; card++ {
+	cardToSlot := make(map[int]int, replay.RosterSize)
+	usedSlot := make(map[int]bool, replay.RosterSize)
+	for card := 0; card < replay.RosterSize; card++ {
 		slug := strings.ToLower(strings.TrimSpace(sideHUDAgents[card]))
 		wantTeam := leftTeam
-		if card >= 5 {
+		if card >= replay.TeamSize {
 			wantTeam = rightTeam
 		}
 		if slug == "" {
@@ -455,12 +517,12 @@ func mapSideHUDCardsToSlots(sideHUDAgents [10]string, players []replay.Player, l
 			}
 		}
 	}
-	for card := 0; card < 10; card++ {
+	for card := 0; card < replay.RosterSize; card++ {
 		if _, ok := cardToSlot[card]; ok {
 			continue
 		}
 		wantTeam := leftTeam
-		if card >= 5 {
+		if card >= replay.TeamSize {
 			wantTeam = rightTeam
 		}
 		for _, pl := range players {
@@ -502,7 +564,7 @@ func matchKillFeedKiller(
 	}
 	victimRole := slotRoleInRound(victim, rd)
 	bestIdx := -1
-	bestDt := int64(3001)
+	bestDt := massFadeKillFeedMs + 1
 	for i, obs := range kf {
 		if i < len(usedKF) && usedKF[i] {
 			continue
@@ -618,6 +680,12 @@ func buildMinimapSmokes(
 	if analysis == nil || len(analysis.Smokes) == 0 || m == nil {
 		return out
 	}
+	minSmokeMs, _ := replay.SmokeDurationRangeMs()
+	frameMs := hudFrameMs(analysis.FPS)
+	minObservedMs := minSmokeMs - frameMs
+	if minObservedMs < frameMs {
+		minObservedMs = frameMs
+	}
 	for i, sm := range analysis.Smokes {
 		startMs := sm.StartMs
 		endMs := sm.EndMs
@@ -630,22 +698,17 @@ func buildMinimapSmokes(
 		if durationMs > 0 && endMs > durationMs {
 			endMs = durationMs
 		}
-		if endMs-startMs < 3500 {
-			continue
-		}
-		wx, wy, ok := normToWorld(sm.X, sm.Y, m)
-		if !ok {
-			continue
-		}
 		roundIdx := 0
 		inBuyPhase := false
 		matchedRound := false
 		atkStart := "attacker"
+		var roundEndMs int64
 		for _, rd := range bundleRounds {
 			if startMs >= rd.ResetMs && startMs <= rd.EndMs {
 				roundIdx = rd.Index
 				matchedRound = true
 				atkStart = roundAttackerTeam(rd)
+				roundEndMs = rd.EndMs
 				if rd.BuyEndMs > rd.ResetMs && startMs < rd.BuyEndMs {
 					inBuyPhase = true
 				}
@@ -653,6 +716,17 @@ func buildMinimapSmokes(
 			}
 		}
 		if inBuyPhase || (len(bundleRounds) > 0 && !matchedRound) {
+			continue
+		}
+		clippedEnd := (durationMs > 0 && sm.EndMs >= durationMs) || (matchedRound && sm.EndMs >= roundEndMs)
+		if !clippedEnd && endMs-startMs < minObservedMs {
+			continue
+		}
+		if endMs-startMs < frameMs {
+			continue
+		}
+		wx, wy, ok := normToWorld(sm.X, sm.Y, m)
+		if !ok {
 			continue
 		}
 		team := "attacker"
@@ -663,7 +737,8 @@ func buildMinimapSmokes(
 			color = "#2dd4bf"
 			teamStart = oppositeStartTeam(atkStart)
 		}
-		radiusCm := smokeRadiusForTeam(players, teamStart)
+		observedCm, hasObserved := smokeObservedRadiusCm(sm.AvgArea, analysis.Transform, m)
+		radiusCm := smokeRadiusForTeam(players, teamStart, observedCm, hasObserved)
 		out = append(out, replay.AbilityInstance{
 			ID:         fmt.Sprintf("vod-smoke-%d", i+1),
 			Round:      roundIdx,
@@ -683,8 +758,29 @@ func buildMinimapSmokes(
 	return out
 }
 
+func smokeObservedRadiusCm(avgArea float64, transform vodanalyze.Transform, m *assets.MapAsset) (float64, bool) {
+	if avgArea <= 0 || m == nil || transform.Size <= 0 {
+		return 0, false
+	}
+	xm := math.Abs(m.XMultiplier)
+	ym := math.Abs(m.YMultiplier)
+	if xm == 0 || ym == 0 || math.IsNaN(xm) || math.IsNaN(ym) || math.IsInf(xm, 0) || math.IsInf(ym, 0) {
+		return 0, false
+	}
+	gridCells := transform.Size
+	if gridCells > maxSmokeGridCells {
+		gridCells = maxSmokeGridCells
+	}
+	cellAreaCm2 := 1.0 / (float64(gridCells) * float64(gridCells) * xm * ym)
+	radiusCm := math.Sqrt(avgArea * cellAreaCm2 / math.Pi)
+	if !isFinite(radiusCm) || radiusCm <= 0 {
+		return 0, false
+	}
+	return radiusCm, true
+}
+
 func teamHasReviveAgent(players []replay.Player, startTeam string) bool {
-	agents := make([]string, 0, 5)
+	agents := make([]string, 0, replay.TeamSize)
 	for i := range players {
 		pl := &players[i]
 		if startTeam != "" && pl.StartTeam != startTeam {
@@ -695,25 +791,36 @@ func teamHasReviveAgent(players []replay.Player, startTeam string) bool {
 	return replay.TeamHasReviveAgent(agents)
 }
 
-var smokeAgentPreference = []string{"astra", "brimstone", "omen", "clove", "viper", "harbor", "cypher"}
-
-func smokeRadiusForTeam(players []replay.Player, startTeam string) float64 {
-	team := make([]replay.Player, 0, 5)
+func smokeRadiusForTeam(players []replay.Player, startTeam string, observedCm float64, hasObserved bool) float64 {
+	genericCm := replay.SmokeRadiusCmForAgent("")
+	bestCm := 0.0
+	bestDelta := math.Inf(1)
 	for i := range players {
 		pl := &players[i]
 		if startTeam != "" && pl.StartTeam != startTeam {
 			continue
 		}
-		team = append(team, *pl)
-	}
-	for _, want := range smokeAgentPreference {
-		for i := range team {
-			if agentSlugMatches(&team[i], want) {
-				return replay.SmokeRadiusCmForAgent(team[i].DeveloperName)
+		agentCm := replay.SmokeRadiusCmForAgent(pl.DeveloperName)
+		if agentCm <= 0 || agentCm == genericCm {
+			continue
+		}
+		if bestCm == 0 {
+			bestCm = agentCm
+		}
+		if hasObserved {
+			if delta := math.Abs(agentCm - observedCm); delta < bestDelta {
+				bestCm = agentCm
+				bestDelta = delta
 			}
 		}
 	}
-	return replay.SmokeRadiusCmForAgent("")
+	if bestCm > 0 {
+		return bestCm
+	}
+	if hasObserved {
+		return observedCm
+	}
+	return genericCm
 }
 
 func nearestAliveTeamPlayer(players []replay.Player, tracks [][]trackPoint, wantStartTeam string, wx, wy float64, tMs int64, deathMs map[int]int64, m *assets.MapAsset, maxDist float64) int {
@@ -839,8 +946,8 @@ func fuseCardEconomy(
 	}
 	leftTeam, rightTeam := resolveSideHUDCardTeams(analysis.SideHUD, bundleRounds)
 	cardToSlot := mapSideHUDCardsToSlots(analysis.SideHUDAgents, players, leftTeam, rightTeam)
-	lastMoney := make(map[int]int, 10)
-	hasMoney := make(map[int]bool, 10)
+	lastMoney := make(map[int]int, replay.RosterSize)
+	hasMoney := make(map[int]bool, replay.RosterSize)
 	for _, sample := range samples {
 		tMs := sample.TMs
 		if tMs < 0 {
@@ -855,7 +962,7 @@ func fuseCardEconomy(
 				break
 			}
 		}
-		for card := 0; card < 10; card++ {
+		for card := 0; card < replay.RosterSize; card++ {
 			slot, ok := cardToSlot[card]
 			if !ok {
 				continue
@@ -935,7 +1042,7 @@ func resolveRevives(
 			if sh.TMs <= dMs || sh.TMs > rd.EndMs || !sh.Visible {
 				continue
 			}
-			if sh.HP[card] >= reviveMinHp {
+			if sh.HP[card] >= replay.DefaultReviveHp {
 				if streak == 0 {
 					startT = sh.TMs
 				}
@@ -953,15 +1060,18 @@ func resolveRevives(
 }
 
 func reviveHpAt(frames []vodanalyze.SideHUDFrame, tMs int64, card int) int {
-	if card < 0 {
-		return reviveMinHp
-	}
-	for _, sh := range frames {
-		if sh.TMs == tMs && sh.Visible {
-			return sh.HP[card]
+	if card >= 0 {
+		for _, sh := range frames {
+			if sh.TMs != tMs || !sh.Visible {
+				continue
+			}
+			if hp := sh.HP[card]; hp > 0 {
+				return hp
+			}
+			break
 		}
 	}
-	return reviveMinHp
+	return replay.DefaultReviveHp
 }
 
 func latestObservedHp(timeline []replay.HpSnapshot, slot int, sinceMs, tMs int64) (int, bool) {
@@ -976,7 +1086,7 @@ func latestObservedHp(timeline []replay.HpSnapshot, slot int, sinceMs, tMs int64
 		}
 	}
 	if best < 0 {
-		return 100, true
+		return replay.DefaultReviveHp, true
 	}
 	if !timeline[best].Alive {
 		return 0, false

@@ -27,7 +27,7 @@ func TestAnalyzeWarnsWhenAgentTemplatesAreMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)
 	}
-	const want = "2 体分のテンプレートが無い: neon, yoru"
+	const want = "2 agent templates are missing: neon, yoru"
 	for _, warning := range analysis.Warnings {
 		if strings.Contains(warning, want) {
 			return

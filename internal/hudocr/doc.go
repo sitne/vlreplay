@@ -24,5 +24,5 @@
 //
 // Everything except Open and Reader.Read/Run works without a model, network or
 // native runtime; that is what the unit tests exercise. See docs/hudocr.md for
-// the model provenance, pins, ROI table and the gated real-model test.
+// the model pin update procedure, hash/license checks and gated model test.
 package hudocr

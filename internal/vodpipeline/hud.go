@@ -11,7 +11,9 @@ import (
 )
 
 const (
-	scoreHalftimeTotal = 12
+	// neverSampledEconMs marks lastEconMs before the first economy sample.
+	neverSampledEconMs = -100000
+
 	scoreTealMinPixels = 80
 
 	economyMinGapMs    = 15000
@@ -30,9 +32,8 @@ type cardEconomySample struct {
 
 // hudSampler reads the round timer and both top-bar scores from every frame and
 // turns them into the observations internal/rounds consumes. A failed read is
-// dropped, never guessed: a nil field means "not observed", votes over repeated
-// values keep one bad crop from moving a boundary, and an unreadable timer keeps
-// the last buy-phase state.
+// dropped, never guessed: votes over repeated values keep one bad crop from
+// moving a boundary, and an unreadable timer keeps the last buy-phase state.
 type hudSampler struct {
 	reader         OCR
 	layout         hudocr.Layout
@@ -75,7 +76,7 @@ func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int, guard *
 		maxConsecutive: maxConsecutive,
 		guard:          guard,
 		cacheScore:     visual,
-		lastEconMs:     -100000,
+		lastEconMs:     neverSampledEconMs,
 	}
 }
 
@@ -299,7 +300,7 @@ func (h *hudSampler) observeScorePolarity(frame image.Image, totalScore int) {
 		return
 	}
 	leftIsStartDef := leftIsDefNow
-	if totalScore >= scoreHalftimeTotal {
+	if rounds.SideSwappedForRound(totalScore + 1) {
 		leftIsStartDef = !leftIsDefNow
 	}
 	if leftIsStartDef {

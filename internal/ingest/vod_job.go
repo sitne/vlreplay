@@ -14,8 +14,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -35,6 +37,10 @@ import (
 
 // KindVOD is the IngestJob.Kind of a local VOD analysis job.
 const KindVOD = "vod"
+
+const vodPreviewProxyTimeout = 20 * time.Minute
+
+var vodPreviewProxyBuilder = buildVODPreviewProxy
 
 // StartVODJobRequest describes one local VOD analysis.
 type StartVODJobRequest struct {
@@ -294,6 +300,16 @@ func (m *Manager) runVODJob(ctx context.Context, cancel context.CancelFunc, j *v
 	if result == nil {
 		_ = os.RemoveAll(j.stageDir)
 		m.failVODJob(j.id, errors.New("vodpipeline returned no result"))
+		return
+	}
+	if proxyPath, ok := m.ensureVODPreviewProxy(ctx, j); ok {
+		if err := recordVODPreviewProxy(filepath.Join(j.stageDir, "bundle"), proxyPath); err != nil {
+			log.Printf("vod job %s: record preview proxy: %v", j.id, err)
+		}
+	}
+	if ctx.Err() != nil {
+		_ = os.RemoveAll(j.stageDir)
+		m.cancelVODJob(j.id)
 		return
 	}
 	if err := commitVODDir(j.stageDir, j.targetDir); err != nil {
@@ -640,4 +656,95 @@ func (m *Manager) vodReplaysRoot() string {
 // finiteNumber reports whether v is a real number, not NaN or an infinity.
 func finiteNumber(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func buildVODPreviewProxy(ctx context.Context, dataDir, rawURL, outputPath string, startSec, endSec float64) (string, error) {
+	tools, err := vod.EnsureTools(ctx, dataDir)
+	if err != nil {
+		return "", err
+	}
+	stream, err := vod.ResolveStreamURL(ctx, tools.YTDLP, rawURL)
+	if err != nil {
+		return "", err
+	}
+	if err := vod.BuildPreviewProxy(ctx, tools.FFmpeg, stream, outputPath, startSec, endSec-startSec); err != nil {
+		return "", err
+	}
+	return outputPath, nil
+}
+
+func (m *Manager) ensureVODPreviewProxy(ctx context.Context, j *vodJob) (string, bool) {
+	if j == nil {
+		return "", false
+	}
+	dataDir := strings.TrimSpace(m.paths.DataDir)
+	if dataDir == "" || strings.TrimSpace(j.req.VODURL) == "" {
+		return "", false
+	}
+	dir := filepath.Join(dataDir, "vod_previews")
+	out := filepath.Join(dir, vodPreviewKey(j.replayID)+".mp4")
+	if info, err := os.Stat(out); err == nil && !info.IsDir() && info.Size() > 0 {
+		return out, true
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("vod job %s: preview proxy directory: %v", j.id, err)
+		return "", false
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, vodPreviewProxyTimeout)
+	defer cancel()
+	if _, err := vodPreviewProxyBuilder(buildCtx, dataDir, j.req.VODURL, out, j.req.StartSec, j.req.EndSec); err != nil {
+		log.Printf("vod job %s: preview proxy not generated: %v", j.id, err)
+		return "", false
+	}
+	info, err := os.Stat(out)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		log.Printf("vod job %s: preview proxy was not written to %s", j.id, out)
+		return "", false
+	}
+	return out, true
+}
+
+func vodPreviewKey(id string) string {
+	key := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
+			return r
+		default:
+			return '_'
+		}
+	}, strings.TrimSpace(id))
+	if key == "" {
+		return "preview"
+	}
+	return key
+}
+
+func recordVODPreviewProxy(bundleDir, proxyPath string) error {
+	path := filepath.Join(bundleDir, "replay.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	doc := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	value, err := json.Marshal(proxyPath)
+	if err != nil {
+		return err
+	}
+	doc["sourceVodProxyFile"] = value
+	updated, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, updated, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

@@ -19,6 +19,83 @@ func sideHUDTestMapAsset() *assets.MapAsset {
 	}
 }
 
+func ultTestFrame(tMs int64, observed []int, ready map[int]bool) vodanalyze.SideHUDFrame {
+	frame := vodanalyze.SideHUDFrame{TMs: tMs, Visible: true}
+	for i := range frame.HP {
+		frame.HP[i] = 100
+	}
+	for _, card := range observed {
+		frame.UltObserved[card] = true
+	}
+	for card, value := range ready {
+		frame.UltReady[card] = value
+	}
+	return frame
+}
+
+// TestBuildUltTelemetryMapsCardConsumptionsToSlots pins the deterministic
+// mapping: only a card whose agent slug matches its bundle player supplies
+// telemetry, and a ready-to-charging transition becomes a round-scoped cast.
+func TestBuildUltTelemetryMapsCardConsumptionsToSlots(t *testing.T) {
+	players := makeTenPlayers()
+	agents := [replay.RosterSize]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"}
+	frames := []vodanalyze.SideHUDFrame{}
+	for ms := int64(500); ms <= 3000; ms += 500 {
+		frames = append(frames, ultTestFrame(ms, []int{2}, map[int]bool{2: ms < 2000}))
+	}
+	analysis := &vodanalyze.Analysis{SideHUD: frames, SideHUDAgents: agents}
+	rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 30_000, AttackerStartTeam: "attacker"}}
+
+	telemetry := buildUltTelemetry(analysis, rounds, players)
+	if len(telemetry) != 1 {
+		t.Fatalf("telemetry rounds = %d, want 1", len(telemetry))
+	}
+	slot := telemetry[0][2]
+	if slot == nil {
+		t.Fatalf("slot 2 telemetry is missing: %+v", telemetry[0])
+	}
+	if slot.observed != len(frames) {
+		t.Errorf("observed frames = %d, want %d", slot.observed, len(frames))
+	}
+	if len(slot.consumptions) != 1 || slot.consumptions[0] != 2000 {
+		t.Errorf("consumptions = %v, want [2000]", slot.consumptions)
+	}
+	if telemetry[0][3] != nil {
+		t.Errorf("slot 3 got telemetry from a card that was never ready: %+v", telemetry[0][3])
+	}
+
+	outside := []vodanalyze.SideHUDFrame{
+		ultTestFrame(40_000, []int{2}, map[int]bool{2: true}),
+		ultTestFrame(40_500, []int{2}, map[int]bool{2: true}),
+		ultTestFrame(41_000, []int{2}, map[int]bool{2: false}),
+	}
+	outsideAnalysis := &vodanalyze.Analysis{SideHUD: outside, SideHUDAgents: agents}
+	if got := buildUltTelemetry(outsideAnalysis, rounds, players); len(got) != 1 || got[0] != nil {
+		t.Errorf("out-of-round consumptions produced %+v, want no round telemetry", got)
+	}
+}
+
+// TestBuildUltTelemetryRequiresAnAgentMatch pins the attribution guard: a side
+// HUD card without a matching agent slug is not trusted, so a card cannot
+// spend another player's ultimate.
+func TestBuildUltTelemetryRequiresAnAgentMatch(t *testing.T) {
+	players := makeTenPlayers()
+	agents := [replay.RosterSize]string{"sova", "chamber", "jett", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"}
+	frames := []vodanalyze.SideHUDFrame{
+		ultTestFrame(1000, []int{2}, map[int]bool{2: true}),
+		ultTestFrame(1500, []int{2}, map[int]bool{2: true}),
+		ultTestFrame(2000, []int{2}, map[int]bool{2: false}),
+	}
+	analysis := &vodanalyze.Analysis{SideHUD: frames, SideHUDAgents: agents}
+	rounds := []replay.Round{{Index: 0, ResetMs: 0, EndMs: 30_000, AttackerStartTeam: "attacker"}}
+	if got := buildUltTelemetry(analysis, rounds, players); len(got) != 1 || got[0] != nil {
+		t.Fatalf("mismatched card produced %+v, want no telemetry", got)
+	}
+	if got := buildUltTelemetry(&vodanalyze.Analysis{SideHUD: frames}, rounds, players); len(got) != 0 {
+		t.Fatalf("unresolved side HUD agents produced %+v, want no telemetry", got)
+	}
+}
+
 func makeTenPlayers() []replay.Player {
 	agents := []string{"Sova", "Chamber", "Omen", "Sage", "Neon", "Chamber", "Sage", "Omen", "Fade", "Neon"}
 	out := make([]replay.Player, 10)

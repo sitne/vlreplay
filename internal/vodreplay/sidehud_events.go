@@ -174,6 +174,76 @@ func agentSlugMatches(pl *replay.Player, slug string) bool {
 	return cleanAgent == slug
 }
 
+type ultRoundTelemetry struct {
+	observed     int
+	consumptions []int64
+}
+
+func buildUltTelemetry(analysis *vodanalyze.Analysis, bundleRounds []replay.Round, players []replay.Player) []map[int]*ultRoundTelemetry {
+	if analysis == nil || len(analysis.SideHUD) == 0 || len(bundleRounds) == 0 || len(players) == 0 {
+		return nil
+	}
+	leftTeam, rightTeam := resolveSideHUDCardTeams(analysis.SideHUD, bundleRounds)
+	cardToSlot := mapSideHUDCardsToSlots(analysis.SideHUDAgents, players, leftTeam, rightTeam)
+	playerBySlot := make(map[int]*replay.Player, len(players))
+	for i := range players {
+		playerBySlot[players[i].Slot] = &players[i]
+	}
+	cardSlot := make(map[int]int, replay.RosterSize)
+	for card, slot := range cardToSlot {
+		player, ok := playerBySlot[slot]
+		if !ok {
+			continue
+		}
+		slug := normalizedAgentKey(analysis.SideHUDAgents[card])
+		if slug == "" || !agentSlugMatches(player, slug) {
+			continue
+		}
+		cardSlot[card] = slot
+	}
+	if len(cardSlot) == 0 {
+		return nil
+	}
+	consumptions := vodanalyze.UltConsumptions(analysis.SideHUD)
+	out := make([]map[int]*ultRoundTelemetry, len(bundleRounds))
+	for rIdx := range bundleRounds {
+		rd := bundleRounds[rIdx]
+		slots := make(map[int]*ultRoundTelemetry)
+		for _, frame := range analysis.SideHUD {
+			if frame.TMs < rd.ResetMs || frame.TMs > rd.EndMs {
+				continue
+			}
+			for card, slot := range cardSlot {
+				if !frame.UltObserved[card] {
+					continue
+				}
+				st := slots[slot]
+				if st == nil {
+					st = &ultRoundTelemetry{}
+					slots[slot] = st
+				}
+				st.observed++
+			}
+		}
+		for _, spent := range consumptions {
+			slot, ok := cardSlot[spent.Card]
+			if !ok || spent.TMs < rd.ResetMs || spent.TMs > rd.EndMs {
+				continue
+			}
+			st := slots[slot]
+			if st == nil {
+				st = &ultRoundTelemetry{}
+				slots[slot] = st
+			}
+			st.consumptions = append(st.consumptions, spent.TMs)
+		}
+		if len(slots) > 0 {
+			out[rIdx] = slots
+		}
+	}
+	return out
+}
+
 func roundAttackerTeam(rd replay.Round) string {
 	if rd.AttackerStartTeam != "" {
 		return rd.AttackerStartTeam

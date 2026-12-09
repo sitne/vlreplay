@@ -61,7 +61,7 @@ func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg bui
 		if slot < len(cfg.players) {
 			allowBuff = teamSpeedBuff[cfg.players[slot].StartTeam]
 		}
-		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, round.BuyEndMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff, frameStep, maxGapMs)
+		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, round.BuyEndMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff, frameStep, maxGapMs, cfg.ultGate(round.Index, slot))
 		resolved[slot] = smoothResolvedTrack(pts)
 	}
 	return resolved
@@ -254,6 +254,7 @@ func lintSlotTrajectory(
 	allowBuff bool,
 	frameStep int64,
 	maxGapMs int64,
+	ult ...*ultTeleportGate,
 ) []resolvedTrackPoint {
 	if len(points) == 0 || mapAsset == nil {
 		return nil
@@ -328,12 +329,23 @@ func lintSlotTrajectory(
 		}
 
 		if res.Plausible {
-			if res.MaxPerRound > 0 && usedPerRound[res.AbilityID] >= res.MaxPerRound {
-				continue
-			}
-			if res.CooldownMs > 0 {
-				if last, ok := lastAbilityAt[res.AbilityID]; ok && cur.tMs-last < res.CooldownMs {
+			ultWindow := -1
+			gateByUlt := false
+			if len(ult) > 0 && ult[0] != nil && isGlobalTeleportAbility(spec, res.AbilityID) {
+				ultWindow = ult[0].match(cur.tMs)
+				if ultWindow < 0 {
 					continue
+				}
+				gateByUlt = true
+			}
+			if !gateByUlt {
+				if res.MaxPerRound > 0 && usedPerRound[res.AbilityID] >= res.MaxPerRound {
+					continue
+				}
+				if res.CooldownMs > 0 {
+					if last, ok := lastAbilityAt[res.AbilityID]; ok && cur.tMs-last < res.CooldownMs {
+						continue
+					}
 				}
 			}
 			if res.IsTeleport || res.DistanceCm > 1000 {
@@ -363,6 +375,9 @@ func lintSlotTrajectory(
 				if !instant.Plausible {
 					cur.ruleTag = "gap"
 				}
+			}
+			if gateByUlt {
+				ult[0].claim(ultWindow)
 			}
 			if res.AbilityID != "" {
 				lastAbilityAt[res.AbilityID] = cur.tMs

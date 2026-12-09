@@ -2,8 +2,12 @@ package vod
 
 import (
 	"context"
+	"errors"
 	"image"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -178,4 +182,352 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+func TestPreviewDecoderResolvesPageURLOnce(t *testing.T) {
+	const resolved = "https://cdn.example/videoplayback?x=1"
+	var (
+		mu    sync.Mutex
+		calls int
+		srcs  []string
+	)
+	dec := &PreviewDecoder{
+		Source: "https://www.youtube.com/watch?v=abc123",
+		ResolveStream: func(context.Context, string) (string, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			return resolved, nil
+		},
+		DecodeFrame: func(_ context.Context, source string, _ float64) (*image.RGBA, error) {
+			mu.Lock()
+			srcs = append(srcs, source)
+			mu.Unlock()
+			return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+		},
+	}
+	defer dec.Close()
+
+	dec.FrameAt(0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(srcs) >= 1
+	})
+	dec.FrameAt(1.0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(srcs) >= 2
+	})
+
+	mu.Lock()
+	gotCalls := calls
+	gotSrcs := append([]string(nil), srcs...)
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Errorf("ResolveStream calls = %d, want 1 (the resolution is cached)", gotCalls)
+	}
+	for _, source := range gotSrcs {
+		if source != resolved {
+			t.Errorf("decoded source = %q, want the resolved stream %q", source, resolved)
+		}
+	}
+}
+
+func TestPreviewDecoderNeverResolvesLocalFiles(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "clip.mp4")
+	if err := os.WriteFile(local, []byte("not a real video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu  sync.Mutex
+		got string
+	)
+	dec := &PreviewDecoder{
+		Source: local,
+		ResolveStream: func(context.Context, string) (string, error) {
+			t.Error("ResolveStream was called for a local file path")
+			return "", errors.New("must not resolve")
+		},
+		DecodeFrame: func(_ context.Context, source string, _ float64) (*image.RGBA, error) {
+			mu.Lock()
+			got = source
+			mu.Unlock()
+			return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+		},
+	}
+	defer dec.Close()
+
+	dec.FrameAt(0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return got != ""
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if got != local {
+		t.Errorf("decoded source = %q, want the local path %q", got, local)
+	}
+}
+
+func TestPreviewDecoderKeepsDirectMediaURL(t *testing.T) {
+	const direct = "https://cdn.example/map.mp4?token=a"
+	var (
+		mu  sync.Mutex
+		got string
+	)
+	dec := &PreviewDecoder{
+		Source: direct,
+		ResolveStream: func(context.Context, string) (string, error) {
+			t.Error("ResolveStream was called for a direct media URL")
+			return "", errors.New("must not resolve")
+		},
+		DecodeFrame: func(_ context.Context, source string, _ float64) (*image.RGBA, error) {
+			mu.Lock()
+			got = source
+			mu.Unlock()
+			return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+		},
+	}
+	defer dec.Close()
+
+	dec.FrameAt(0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return got != ""
+	})
+	if got != direct {
+		t.Errorf("decoded source = %q, want the direct URL %q", got, direct)
+	}
+}
+
+func TestPreviewDecoderResolveFailureIsReported(t *testing.T) {
+	decodeCalls := 0
+	dec := &PreviewDecoder{
+		Source: "https://youtu.be/abc123",
+		ResolveStream: func(context.Context, string) (string, error) {
+			return "", errors.New("yt-dlp exploded")
+		},
+		DecodeFrame: func(context.Context, string, float64) (*image.RGBA, error) {
+			decodeCalls++
+			return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+		},
+	}
+	defer dec.Close()
+
+	dec.FrameAt(0)
+	waitFor(t, func() bool { return dec.Err() != nil })
+	if err := dec.Err(); !strings.Contains(err.Error(), "resolve stream URL") ||
+		!strings.Contains(err.Error(), "yt-dlp exploded") {
+		t.Errorf("Err() = %v, want a clear stream-resolution failure", err)
+	}
+	if decodeCalls != 0 {
+		t.Errorf("DecodeFrame ran %d times despite the resolution failure", decodeCalls)
+	}
+}
+
+func TestPreviewDecoderStreamResolutionTTL(t *testing.T) {
+	old := previewStreamTTL
+	previewStreamTTL = time.Nanosecond
+	t.Cleanup(func() { previewStreamTTL = old })
+
+	var (
+		mu      sync.Mutex
+		calls   int
+		decodes int
+	)
+	dec := &PreviewDecoder{
+		Source: "https://www.youtube.com/watch?v=ttl",
+		ResolveStream: func(context.Context, string) (string, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			return "https://cdn.example/stream.mp4", nil
+		},
+		DecodeFrame: func(context.Context, string, float64) (*image.RGBA, error) {
+			mu.Lock()
+			decodes++
+			mu.Unlock()
+			return image.NewRGBA(image.Rect(0, 0, 4, 4)), nil
+		},
+	}
+	defer dec.Close()
+
+	dec.FrameAt(0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return decodes >= 1
+	})
+	time.Sleep(time.Millisecond)
+	dec.FrameAt(1.0)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return decodes >= 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Errorf("ResolveStream calls = %d after the TTL expired, want 2", calls)
+	}
+}
+
+func TestNeedsPreviewStreamResolve(t *testing.T) {
+	cases := map[string]bool{
+		"":                                        false,
+		"clip.mp4":                                false,
+		`C:\videos\clip.mp4`:                      false,
+		"https://youtu.be/abc123":                 true,
+		"https://www.youtube.com/watch?v=abc123":  true,
+		"https://cdn.example/map.mp4?token=a":     false,
+		"https://cdn.example/live.m3u8?token=a":   false,
+		"https://cdn.example/hls/index.M3U8":      false,
+		"https://cdn.example/manifest.mpd":        false,
+		"https://cdn.example/videoplayback?x=abc": true,
+	}
+	for source, want := range cases {
+		if got := needsPreviewStreamResolve(source); got != want {
+			t.Errorf("needsPreviewStreamResolve(%q) = %v, want %v", source, got, want)
+		}
+	}
+}
+
+func TestResolveStreamURLBuildsYTDLPArgs(t *testing.T) {
+	oldLook, oldRun := lookPreviewYTDLP, runPreviewYTDLP
+	t.Cleanup(func() {
+		lookPreviewYTDLP, runPreviewYTDLP = oldLook, oldRun
+	})
+	lookPreviewYTDLP = func() (string, error) { return "fake-yt-dlp", nil }
+	var gotExe string
+	var gotArgs []string
+	runPreviewYTDLP = func(_ context.Context, exe string, args []string) (string, string, error) {
+		gotExe = exe
+		gotArgs = append([]string(nil), args...)
+		return "https://cdn.example/one.mp4\nhttps://cdn.example/two.mp4\n", "", nil
+	}
+
+	out, err := ResolveStreamURL(context.Background(), "", "https://www.youtube.com/watch?v=args")
+	if err != nil {
+		t.Fatalf("ResolveStreamURL: %v", err)
+	}
+	if !strings.Contains(out, "one.mp4") {
+		t.Errorf("output = %q, want the yt-dlp URL", out)
+	}
+	if gotExe != "fake-yt-dlp" {
+		t.Errorf("exe = %q, want the discovered yt-dlp", gotExe)
+	}
+	if len(gotArgs) < 2 || gotArgs[len(gotArgs)-1] != "https://www.youtube.com/watch?v=args" ||
+		gotArgs[len(gotArgs)-2] != "--" {
+		t.Errorf("yt-dlp args = %v, want the URL last behind --", gotArgs)
+	}
+	if !hasPreviewArg(gotArgs, "-g") || !hasPreviewArg(gotArgs, "--no-playlist") {
+		t.Errorf("yt-dlp args = %v, want -g and --no-playlist", gotArgs)
+	}
+	for i := range gotArgs {
+		if gotArgs[i] == "-f" && (i+1 >= len(gotArgs) || gotArgs[i+1] != previewResolveFormat) {
+			t.Errorf("yt-dlp -f = %v, want %q", gotArgs, previewResolveFormat)
+		}
+	}
+}
+
+func hasPreviewArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildPreviewProxySkipsExistingOutput(t *testing.T) {
+	oldRun := runPreviewFFmpeg
+	t.Cleanup(func() { runPreviewFFmpeg = oldRun })
+	runPreviewFFmpeg = func(context.Context, string, []string) (string, error) {
+		t.Error("ffmpeg ran for an existing non-empty proxy")
+		return "", nil
+	}
+	out := filepath.Join(t.TempDir(), "vod_previews", "key.mp4")
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, []byte("already built"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := BuildPreviewProxy(context.Background(), "ffmpeg", "input.mp4", out, 5, 10); err != nil {
+		t.Fatalf("BuildPreviewProxy on an existing proxy = %v, want nil", err)
+	}
+}
+
+func TestBuildPreviewProxyWritesAtomically(t *testing.T) {
+	oldRun := runPreviewFFmpeg
+	t.Cleanup(func() { runPreviewFFmpeg = oldRun })
+	var gotExe string
+	var gotArgs []string
+	runPreviewFFmpeg = func(_ context.Context, exe string, args []string) (string, error) {
+		gotExe = exe
+		gotArgs = append([]string(nil), args...)
+		if err := os.WriteFile(args[len(args)-1], []byte("proxy bytes"), 0o644); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+	out := filepath.Join(t.TempDir(), "vod_previews", "key.mp4")
+	if err := BuildPreviewProxy(context.Background(), "ffmpeg-custom", "input.mp4", out, 12.5, 30); err != nil {
+		t.Fatalf("BuildPreviewProxy: %v", err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil || string(raw) != "proxy bytes" {
+		t.Fatalf("output = %q, err = %v, want the renamed temporary file", raw, err)
+	}
+	if _, err := os.Stat(out + ".tmp.mp4"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("temporary file was left behind: %v", err)
+	}
+	if gotExe != "ffmpeg-custom" {
+		t.Errorf("exe = %q, want the given ffmpeg", gotExe)
+	}
+	ss := indexOfPreviewArg(gotArgs, "-ss")
+	in := indexOfPreviewArg(gotArgs, "-i")
+	dur := indexOfPreviewArg(gotArgs, "-t")
+	if ss < 0 || in < 0 || dur < 0 || !(ss < in && in < dur) {
+		t.Fatalf("ffmpeg args = %v, want -ss before -i and -t after it", gotArgs)
+	}
+	if gotArgs[ss+1] != "12.500" || gotArgs[dur+1] != "30.000" {
+		t.Errorf("ffmpeg seek/duration = %q/%q, want 12.500/30.000", gotArgs[ss+1], gotArgs[dur+1])
+	}
+	for _, want := range []string{"-an", "scale=480:-2", "libx264", "ultrafast", "30", "+faststart"} {
+		if !hasPreviewArg(gotArgs, want) {
+			t.Errorf("ffmpeg args = %v, missing %q", gotArgs, want)
+		}
+	}
+}
+
+func TestBuildPreviewProxyCleansTempOnFailure(t *testing.T) {
+	oldRun := runPreviewFFmpeg
+	t.Cleanup(func() { runPreviewFFmpeg = oldRun })
+	runPreviewFFmpeg = func(context.Context, string, []string) (string, error) {
+		return "ffmpeg exploded", errors.New("exit status 1")
+	}
+	out := filepath.Join(t.TempDir(), "vod_previews", "key.mp4")
+	err := BuildPreviewProxy(context.Background(), "ffmpeg", "input.mp4", out, 0, 0)
+	if err == nil || !strings.Contains(err.Error(), "ffmpeg exploded") {
+		t.Fatalf("BuildPreviewProxy error = %v, want the ffmpeg stderr", err)
+	}
+	for _, file := range []string{out, out + ".tmp.mp4"} {
+		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("%s was left behind: %v", file, statErr)
+		}
+	}
+}
+
+func indexOfPreviewArg(args []string, want string) int {
+	for i, arg := range args {
+		if arg == want {
+			return i
+		}
+	}
+	return -1
 }

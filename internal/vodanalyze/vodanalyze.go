@@ -177,6 +177,9 @@ type Analysis struct {
 	// Warnings reports recoverable analysis anomalies: roster observations the
 	// bound could not place, and impossible agent labels it had to reassign.
 	Warnings []string `json:"warnings,omitempty"`
+
+	DetectorBackend        string  `json:"detectorBackend,omitempty"`
+	MeanDetectionsPerFrame float64 `json:"meanDetectionsPerFrame,omitempty"`
 	// Profiles is the per-template score evidence the label repair needs when
 	// a caller merges analyses. It is not part of the document.
 	Profiles AgentProfiles `json:"-"`
@@ -420,6 +423,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	var portraitMatcher *sideHUDPortraitMatcher
 	var kfCol *killFeedCollector
 	var onnxDetector *minimap.ONNXDetector
+	var tally detectTally
 	if len(cfg.agentIcons) > 0 {
 		portraitMatcher = newSideHUDPortraitMatcher(cfg.agentIcons)
 		kfCol = newKillFeedCollector(cfg.agentIcons, cfg.attack, cfg.defense)
@@ -509,7 +513,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 		if pool == nil {
 			if _, safe := detector.(*minimap.ClassicalDetector); safe && runtime.NumCPU() > 1 {
-				pool = startDetectPool(detector, roi, transform, updater, analysis)
+				pool = startDetectPool(detector, roi, transform, updater, analysis, &tally)
 			}
 		}
 		if pool != nil {
@@ -524,6 +528,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		if err != nil {
 			return fmt.Errorf("vodanalyze: detect at %d ms: %w", frame.TMs, err)
 		}
+		tally.add(len(candidates))
 		analysis.Frames = append(analysis.Frames, Frame{
 			TMs:    frame.TMs,
 			Agents: updater.updateAt(frameIndex, frame.TMs, candidates, transform),
@@ -610,7 +615,36 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if utilCol != nil {
 		analysis.SpikeSamples, analysis.Smokes = utilCol.Finalize(analysis.Frames)
 	}
+	fillDetectorTelemetry(analysis, detectorBackendName(detector), tally.markers, tally.frames)
 	return analysis, nil
+}
+
+type detectTally struct {
+	markers int64
+	frames  int64
+}
+
+func (t *detectTally) add(n int) {
+	t.markers += int64(n)
+	t.frames++
+}
+
+func detectorBackendName(detector minimap.Detector) string {
+	switch detector.(type) {
+	case *minimap.ONNXDetector:
+		return "onnx"
+	case *minimap.ClassicalDetector:
+		return "classical"
+	}
+	return ""
+}
+
+func fillDetectorTelemetry(analysis *Analysis, backend string, markers, frames int64) {
+	if analysis == nil || backend == "" || frames <= 0 {
+		return
+	}
+	analysis.DetectorBackend = backend
+	analysis.MeanDetectionsPerFrame = roundTo(float64(markers)/float64(frames), scoreDecimals)
 }
 
 // alignFailure explains why the leading frames produced no usable transform.
@@ -996,7 +1030,7 @@ type detectPool struct {
 	wg       sync.WaitGroup
 }
 
-func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform minimap.Transform, tracker frameUpdater, analysis *Analysis) *detectPool {
+func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform minimap.Transform, tracker frameUpdater, analysis *Analysis, tally *detectTally) *detectPool {
 	workers := runtime.NumCPU()
 	if workers > 8 {
 		workers = 8
@@ -1033,6 +1067,9 @@ func startDetectPool(detector minimap.Detector, roi image.Rectangle, transform m
 			if slot.err != nil {
 				p.setErr(fmt.Errorf("vodanalyze: detect at %d ms: %w", slot.tMs, slot.err))
 				continue
+			}
+			if tally != nil {
+				tally.add(len(slot.candidates))
 			}
 			analysis.Frames = append(analysis.Frames, Frame{
 				TMs:    slot.tMs,

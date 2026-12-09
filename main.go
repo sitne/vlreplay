@@ -65,6 +65,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "watchparty":
+			if err := runWatchPartyCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "scouting":
 			if err := runScoutingCLI(os.Args[2:]); err != nil {
 				log.Fatal(err)

@@ -68,6 +68,7 @@ type drawerState struct {
 const (
 	drawerTabNotes = iota
 	drawerTabAnalytics
+	drawerTabWatchparty
 	drawerTabSlides
 	drawerTabCount
 )
@@ -108,7 +109,7 @@ const (
 )
 
 // drawerTabs are the tab labels, in the WebView's order and tone.
-var drawerTabs = [drawerTabCount]string{"仮説・メモ", "戦術分析", "スライド"}
+var drawerTabs = [drawerTabCount]string{"仮説・メモ", "戦術分析", "動画・検索", "スライド"}
 
 // drawerSeq numbers hypotheses and notes made in this process, so two made in
 // the same nanosecond still get distinct IDs (as the WebView's Date.now IDs do
@@ -150,6 +151,7 @@ func (a *App) resetDrawerForReplay() {
 	a.drawer.confirmNoteDelete = ""
 	a.drawer.textFocused = false
 	a.drawer.blurOnEscape = false
+	a.watchparty = watchpartyState{}
 }
 
 // drawerOverlay reports whether the drawer should float over the map. The
@@ -209,6 +211,8 @@ func (a *App) drawerPanel(c *ui.Context, p *replaySession, overlay bool) {
 				switch a.drawer.tab {
 				case drawerTabAnalytics:
 					a.drawerAnalytics(c, p)
+				case drawerTabWatchparty:
+					a.drawerWatchparty(c, p)
 				case drawerTabSlides:
 					a.drawerSlides(c, p)
 				default:

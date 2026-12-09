@@ -101,6 +101,7 @@
     "internal/nativeui/vision.go": 55,
     "internal/nativeui/visual.go": 231,
     "internal/nativeui/warnings.go": 11,
+    "internal/nativeui/watchparty_drawer.go": 0,
     "internal/procutil/hidewindow_other.go": 3,
     "internal/procutil/hidewindow_windows.go": 4,
     "internal/replay/analytics_text.go": 36,
@@ -208,7 +209,15 @@
     "internal/vrf/spike.go": 19,
     "internal/vrf/status.go": 12,
     "internal/vrf/util.go": 7,
-    "internal/vrf/vrfkit.go": 30
+    "internal/vrf/vrfkit.go": 30,
+    "internal/watchparty/audio.go": 5,
+    "internal/watchparty/discover.go": 9,
+    "internal/watchparty/gemini.go": 6,
+    "internal/watchparty/index.go": 8,
+    "internal/watchparty/playbook_enrich.go": 8,
+    "internal/watchparty/round_index.go": 14,
+    "internal/watchparty/sync.go": 22,
+    "internal/watchparty/types.go": 11
   },
   "violations": {
     "internal/assets/sync.go": {

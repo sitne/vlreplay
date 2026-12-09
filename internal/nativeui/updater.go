@@ -62,7 +62,7 @@ func (a *App) checkAppUpdate(manual bool) {
 			if info != nil && info.AuthRequiredToView {
 				if manual {
 					if info.HTMLURL != "" {
-						_ = openExternalURL(a, info.HTMLURL)
+						_ = openUpdateURL(a, info.HTMLURL)
 					}
 					a.notifyInfo("リリースページをブラウザで開きました", "Private リポジトリのため、自動確認には gh ログインまたは GITHUB_TOKEN が必要です")
 				}
@@ -100,7 +100,7 @@ func (a *App) installAppUpdate() {
 	}
 	if info.InstallerURL == "" && info.InstallerAPIURL == "" {
 		if info.HTMLURL != "" {
-			_ = openExternalURL(a, info.HTMLURL)
+			_ = openUpdateURL(a, info.HTMLURL)
 		}
 		return
 	}
@@ -327,7 +327,7 @@ func (a *App) updateStatusBanner(c *ui.Context) {
 			}
 			if htmlURL != "" {
 				if ui.Button(c.Key("update-open-release"), "リリースページを開く").FontSize(fontSizeMeta).Padding(spaceXS, spaceM).Clicked() {
-					_ = openExternalURL(a, htmlURL)
+					_ = openUpdateURL(a, htmlURL)
 				}
 			}
 			if ui.Button(c.Key("update-err-close"), "閉じる").FontSize(fontSizeMeta).Padding(spaceXS, spaceS).Clicked() {
@@ -394,7 +394,7 @@ func (a *App) spawnUIJob(work func() func()) {
 	})
 }
 
-func openExternalURL(a *App, target string) error {
+func openUpdateURL(a *App, target string) error {
 	u, err := url.Parse(strings.TrimSpace(target))
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
 		return fmt.Errorf("refusing to open non-https URL: %q", target)

@@ -64,6 +64,7 @@ type App struct {
 
 	saveDialog func(mygo.SaveDialogOptions) (string, error)
 	openPath   func(string) error
+	openURL    func(string) error
 
 	exitApp func(int)
 
@@ -98,6 +99,7 @@ type App struct {
 	bootLoader func() bootData
 
 	pendingSeekMs int64
+	pendingJump   roundJump
 
 	drop dropState
 
@@ -126,7 +128,8 @@ type App struct {
 
 	rep *replaySession
 
-	drawer drawerState
+	drawer     drawerState
+	watchparty watchpartyState
 
 	share shareState
 
@@ -163,6 +166,7 @@ func New(paths config.Paths) *App {
 		openFileDialog:    mygo.Dialog.Open,
 		saveDialog:        mygo.Dialog.Save,
 		openPath:          mygo.Shell.OpenPath,
+		openURL:           openExternalURL,
 		exitApp:           os.Exit,
 	}
 	a.loadNativeState()
@@ -451,6 +455,7 @@ func (a *App) applyPending() {
 		a.annotPresets.reset()
 		a.openReplayAsync(id)
 	}
+	a.applyPendingRoundJump()
 	a.applyBootSeek()
 	if a.rep != nil && a.rep.pendingFocus != focusKeep {
 		a.rep.focusedSlot = a.rep.pendingFocus

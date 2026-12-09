@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/replay"
@@ -64,70 +63,6 @@ func normToWorld(u, v float64, m *assets.MapAsset) (float64, float64, bool) {
 	return worldX, worldY, true
 }
 
-// sampleTrackAt returns the track's position at tMs: linear interpolation
-// between the two samples around it, or the nearest sample when the two are
-// further apart than maxGapMs. It reports false where the nearest sample is
-// itself further away than maxGapMs, which is how a track that left the round
-// (or was occluded for a long time) stops being drawn instead of being frozen
-// in place.
-func sampleTrackAt(points []trackPoint, tMs, maxGapMs int64) (float64, float64, bool) {
-	n := len(points)
-	if n == 0 {
-		return 0, 0, false
-	}
-	if maxGapMs < 0 {
-		maxGapMs = 0
-	}
-	// First sample strictly after tMs.
-	i := sort.Search(n, func(k int) bool { return points[k].tMs > tMs })
-	switch {
-	case i == 0:
-		first := points[0]
-		if absI64(first.tMs-tMs) > maxGapMs {
-			return 0, 0, false
-		}
-		return first.u, first.v, true
-	case i == n:
-		last := points[n-1]
-		if absI64(last.tMs-tMs) > maxGapMs {
-			return 0, 0, false
-		}
-		return last.u, last.v, true
-	}
-
-	lo, hi := points[i-1], points[i]
-	gap := hi.tMs - lo.tMs
-	if gap > maxGapMs {
-		// Too far apart to interpolate across: snap to the nearer sample when
-		// that sample is still inside the gap budget.
-		if absI64(lo.tMs-tMs) <= absI64(hi.tMs-tMs) {
-			if absI64(lo.tMs-tMs) > maxGapMs {
-				return 0, 0, false
-			}
-			return lo.u, lo.v, true
-		}
-		if absI64(hi.tMs-tMs) > maxGapMs {
-			return 0, 0, false
-		}
-		return hi.u, hi.v, true
-	}
-	dist := math.Hypot(hi.u-lo.u, hi.v-lo.v)
-	if gap > 0 && dist > 0.10*float64(gap)/1000.0+0.045 && dist > 0.085 {
-		if absI64(lo.tMs-tMs) <= 300 {
-			return lo.u, lo.v, true
-		}
-		if absI64(hi.tMs-tMs) <= 300 {
-			return hi.u, hi.v, true
-		}
-		return 0, 0, false
-	}
-	alpha := 0.0
-	if gap > 0 {
-		alpha = float64(tMs-lo.tMs) / float64(gap)
-	}
-	return lo.u + (hi.u-lo.u)*alpha, lo.v + (hi.v-lo.v)*alpha, true
-}
-
 // movementBinary encodes one round's movement track for every player slot.
 //
 // The frame grid starts at the round's reset time and steps at cfg.frameStep for
@@ -135,8 +70,9 @@ func sampleTrackAt(points []trackPoint, tMs, maxGapMs int64) (float64, float64, 
 // the map is marked valid; one that does not keeps the player's last known
 // world position with the valid bit clear, which is how the reader already
 // renders a dead or unseen player (a dimmed dot rather than a teleport to the
-// origin). Facing is 0 degrees and z is 0: the minimap and the track carry no
-// height and no yaw.
+// origin). Facing comes from the marker's observed facing vector when the
+// tracker reported one, otherwise the last observed yaw is held; z is 0
+// because the minimap carries no height.
 func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) ([]byte, error) {
 	numPlayers := len(tracks)
 	if numPlayers == 0 || numPlayers > maxRosterPlayers {

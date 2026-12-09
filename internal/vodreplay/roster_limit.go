@@ -10,7 +10,7 @@ import (
 // address. A movement binary can carry more, but the viewer draws a bundle
 // against these ten slots, so writing a larger roster would trade a loud build
 // error for a silently incomplete replay.
-const bundleRosterPlayers = 10
+const bundleRosterPlayers = replay.RosterSize
 
 // checkBundleRoster refuses a roster the bundle cannot address.
 func checkBundleRoster(players []replay.Player) error {

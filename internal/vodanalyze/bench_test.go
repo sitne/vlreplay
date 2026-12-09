@@ -122,7 +122,7 @@ func BenchmarkDetectAndTrack(b *testing.B) {
 	drawBenchMarker(frame, 180, 160, color.NRGBA{R: 220, G: 30, B: 40, A: 255}, benchFace(icons["jett"], 13, 11, 0.72))
 	drawBenchMarker(frame, 340, 300, color.NRGBA{R: 20, G: 200, B: 160, A: 255}, benchFace(icons["omen"], 13, 11, 0.72))
 	roi := detector.ROI()
-	tracker := newTracker(TrackingOptions{MaxAge: DefaultMaxAge, MaxDistanceFraction: DefaultMaxDistanceFraction}, DefaultFPS)
+	tracker := newTracker(TrackingOptions{}, DefaultFPS, nil)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -135,7 +135,7 @@ func BenchmarkDetectAndTrack(b *testing.B) {
 		if len(candidates) == 0 {
 			b.Fatal("synthetic frame produced no candidates")
 		}
-		tracker.update(i, candidates, transform)
+		tracker.updateAt(i, testTMs(i, DefaultFPS), candidates, transform)
 	}
 	elapsed := time.Since(start)
 	b.ReportMetric(float64(elapsed.Nanoseconds())/float64(b.N)/1e6, "ms/frame")

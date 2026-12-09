@@ -101,24 +101,134 @@ func TestCheckPhysicalMoveEnvelope(t *testing.T) {
 		t.Fatalf("Bind teleporter by MapURL should be plausible for Sova: %+v", r)
 	}
 
-	if got := SmokeRadiusCmForAgent("omen"); got != 400 {
-		t.Fatalf("omen smoke radius = %v, want 400", got)
-	}
-	if got := SmokeRadiusCmForAgent("brimstone"); got != 450 {
-		t.Fatalf("brimstone smoke radius = %v, want 450", got)
-	}
-	if got := SmokeRadiusCmForAgent("astra"); got != 475 {
-		t.Fatalf("astra smoke radius = %v, want 475", got)
-	}
-	if got := SmokeRadiusCmForAgent("Wraith"); got != 400 {
-		t.Fatalf("Wraith (Omen dev name) smoke radius = %v, want 400", got)
-	}
 	if r := CheckPhysicalMoveEnvelope(spec, MoveCheckInput{
 		AgentName: "Wraith", FromCm: [2]float64{0, 0}, ToCm: [2]float64{1400, 0}, DtMs: 500,
 	}, false); !r.Plausible || r.Reason != "ability:shrouded-step" {
 		t.Fatalf("Wraith (Omen dev name) Shrouded Step should match: %+v", r)
 	}
-	if !TeamHasReviveAgent([]string{"Thorne"}) || !TeamHasReviveAgent([]string{"Smonk"}) {
-		t.Fatalf("TeamHasReviveAgent must resolve Thorne (Sage) and Smonk (Clove)")
+}
+
+func TestSmokeRadiusCmForAgentMatchesCatalog(t *testing.T) {
+	for agent, slug := range agentSmokeAbilitySlug {
+		def, ok := smokeDefaults[slug]
+		if !ok {
+			t.Errorf("agent %q points at missing smoke %q", agent, slug)
+			continue
+		}
+		if got := SmokeRadiusCmForAgent(agent); got != def.radiusCm {
+			t.Errorf("SmokeRadiusCmForAgent(%q) = %v, want catalog %v", agent, got, def.radiusCm)
+		}
+	}
+	for devName, canonical := range agentDevNameToSlug {
+		if _, ok := agentSmokeAbilitySlug[canonical]; !ok {
+			continue
+		}
+		if got, want := SmokeRadiusCmForAgent(devName), SmokeRadiusCmForAgent(canonical); got != want {
+			t.Errorf("dev name %q radius = %v, want alias %q radius %v", devName, got, canonical, want)
+		}
+	}
+	if got, want := SmokeRadiusCmForAgent("no-such-agent"), smokeDefaults["smoke"].radiusCm; got != want {
+		t.Errorf("unknown agent radius = %v, want generic smoke %v", got, want)
+	}
+}
+
+func TestCheckPhysicalMoveBoundary(t *testing.T) {
+	spec := DefaultMobilitySpec()
+	baseMax := spec.BaseSpeedCmPerSec.KnifeRun + spec.TrackerMarginCm
+	omen := spec.Agents["omen"].Abilities[0]
+	abilityMax := omen.MaxRangeCm + spec.TrackerMarginCm
+	cases := []struct {
+		name   string
+		in     MoveCheckInput
+		plaus  bool
+		reason string
+	}{
+		{
+			name:   "base one centimetre inside",
+			in:     MoveCheckInput{AgentName: "Sova", FromCm: [2]float64{0, 0}, ToCm: [2]float64{baseMax - 1, 0}, DtMs: 1000},
+			plaus:  true,
+			reason: "base",
+		},
+		{
+			name:   "base exactly at the envelope",
+			in:     MoveCheckInput{AgentName: "Sova", FromCm: [2]float64{0, 0}, ToCm: [2]float64{baseMax, 0}, DtMs: 1000},
+			plaus:  true,
+			reason: "base",
+		},
+		{
+			name:   "base one centimetre past",
+			in:     MoveCheckInput{AgentName: "Sova", FromCm: [2]float64{0, 0}, ToCm: [2]float64{baseMax + 1, 0}, DtMs: 1000},
+			plaus:  false,
+			reason: "implausible",
+		},
+		{
+			name:   "ability one centimetre inside",
+			in:     MoveCheckInput{AgentName: "Omen", FromCm: [2]float64{0, 0}, ToCm: [2]float64{abilityMax - 1, 0}, DtMs: 1000, ChargeSpent: true},
+			plaus:  true,
+			reason: "ability:shrouded-step",
+		},
+		{
+			name:   "ability exactly at the envelope",
+			in:     MoveCheckInput{AgentName: "Omen", FromCm: [2]float64{0, 0}, ToCm: [2]float64{abilityMax, 0}, DtMs: 1000, ChargeSpent: true},
+			plaus:  true,
+			reason: "ability:shrouded-step",
+		},
+		{
+			name:   "ability one centimetre past",
+			in:     MoveCheckInput{AgentName: "Omen", FromCm: [2]float64{0, 0}, ToCm: [2]float64{abilityMax + 1, 0}, DtMs: 1000, ChargeSpent: true},
+			plaus:  false,
+			reason: "implausible",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := CheckPhysicalMove(spec, tc.in)
+			if r.Plausible != tc.plaus || r.Reason != tc.reason {
+				t.Fatalf("CheckPhysicalMove = %+v, want plausible=%v reason=%q", r, tc.plaus, tc.reason)
+			}
+		})
+	}
+}
+
+func TestTeamHasReviveAgentFromMobilityJSON(t *testing.T) {
+	spec := DefaultMobilitySpec()
+	if am, ok := spec.Agents["sage"]; !ok || !am.Revive {
+		t.Fatalf("mobility.json sage = %+v, want revive", am)
+	}
+	if am, ok := spec.Agents["clove"]; !ok || !am.Revive {
+		t.Fatalf("mobility.json clove = %+v, want revive", am)
+	}
+	phoenix, ok := spec.Agents["phoenix"]
+	if !ok {
+		t.Fatal("mobility.json has no phoenix")
+	}
+	reviveAbility := false
+	for _, ability := range phoenix.Abilities {
+		if ability.ID == "run-it-back" && ability.Revive {
+			reviveAbility = true
+		}
+	}
+	if !reviveAbility {
+		t.Fatalf("mobility.json phoenix = %+v, want run-it-back revive", phoenix)
+	}
+	for _, team := range [][]string{
+		{"Sage"}, {"Thorne"}, {"Clove"}, {"Smonk"}, {"Phoenix"}, {"phoenix"},
+	} {
+		if !TeamHasReviveAgent(team) {
+			t.Errorf("TeamHasReviveAgent(%v) = false, want true", team)
+		}
+	}
+	if TeamHasReviveAgent([]string{"Sova", "Jett"}) {
+		t.Error("a team without a revive agent must not be reported as one")
+	}
+
+	custom := MobilitySpec{Agents: map[string]AgentMobilitySpec{
+		"test-reviver": {Abilities: []MobilityAbilitySpec{{ID: "test", Revive: true}}},
+	}}
+	if !teamHasReviveAgent(custom, []string{"test-reviver"}) {
+		t.Error("teamHasReviveAgent must derive an ability revive from the supplied spec")
+	}
+	if teamHasReviveAgent(custom, []string{"sage"}) {
+		t.Error("teamHasReviveAgent must not keep a hardcoded sage revive")
 	}
 }

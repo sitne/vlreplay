@@ -144,8 +144,8 @@ func TestHUDSamplerCardEconomyFailureIsNotCounted(t *testing.T) {
 	if len(sampler.economies) != 0 {
 		t.Fatalf("economies = %d, want 0", len(sampler.economies))
 	}
-	if sampler.lastEconMs != -100000 {
-		t.Fatalf("lastEconMs = %d, want -100000", sampler.lastEconMs)
+	if sampler.lastEconMs != neverSampledEconMs {
+		t.Fatalf("lastEconMs = %d, want the never-sampled sentinel %d", sampler.lastEconMs, int64(neverSampledEconMs))
 	}
 	if sampler.failures != 0 {
 		t.Fatalf("failures = %d, want 0", sampler.failures)

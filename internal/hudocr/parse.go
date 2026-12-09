@@ -9,7 +9,7 @@ import (
 var (
 	timerClockRE = regexp.MustCompile(`^(\d{1,2})[:.](\d{2})$`)
 	timerDecimal = regexp.MustCompile(`^(\d{1,2})\.(\d{1,2})$`)
-	scoreRE      = regexp.MustCompile(`(\d{1,2})\s*[-–—]\s*(\d{1,2})`)
+	scoreRE      = regexp.MustCompile(`(?:^|[^0-9])(\d{1,2})\s*[-–—]\s*(\d{1,2})(?:$|[^0-9])`)
 )
 
 // NormalizeText turns raw recognition output into the ASCII subset HUD fields

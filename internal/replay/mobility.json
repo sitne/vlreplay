@@ -8,6 +8,10 @@
   },
   "trackerMarginCm": 220,
   "agents": {
+    "sage": {
+      "revive": true,
+      "abilities": []
+    },
     "omen": {
       "abilities": [
         { "id": "shrouded-step", "slot": "Ability1", "maxRangeCm": 1500, "castMs": 1000, "cooldownMs": 2500, "maxPerRound": 2, "teleport": true, "requiresCharge": true },
@@ -55,10 +59,11 @@
     },
     "phoenix": {
       "abilities": [
-        { "id": "run-it-back", "slot": "Ultimate", "global": true, "castMs": 1000, "cooldownMs": 60000, "maxPerRound": 1, "teleport": true, "requiresUlt": true }
+        { "id": "run-it-back", "slot": "Ultimate", "global": true, "castMs": 1000, "cooldownMs": 60000, "maxPerRound": 1, "teleport": true, "requiresUlt": true, "revive": true }
       ]
     },
     "clove": {
+      "revive": true,
       "abilities": [
         { "id": "pick-me-up", "slot": "Ability1", "maxSpeedCmPerSec": 774, "requiresCharge": true }
       ]

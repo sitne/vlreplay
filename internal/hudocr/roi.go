@@ -158,7 +158,7 @@ func cardROIs(side string, index int) CardROIs {
 		HPBar:    measured(name("hpbar"), 1596, y0+34, 1844, y0+41),
 		Ult:      measured(name("ult"), 1853, y0+44, 1899, y0+90),
 		Weapon:   measured(name("weapon"), 1636, y0+44, 1724, y0+74),
-		Money:    measured(name("money"), 1592, y0+66, 1670, y0+90),
+		Money:    measured(name("money"), 1592, y0+66, 1680, y0+90),
 	}
 }
 

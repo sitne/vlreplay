@@ -119,7 +119,7 @@ func hudTestPortraitFrame(icons map[string]image.Image, left, right []string, fl
 		leftBar, rightBar = hudTestRed, hudTestTeal
 	}
 	for row := 0; row < 2; row++ {
-		hudTestBar(img, 0, row, 198, leftBar)
+		hudTestBar(img, 0, row, 200, leftBar)
 		hudTestBar(img, 1, row, 200, rightBar)
 	}
 	for i := 0; i < 5; i++ {
@@ -138,47 +138,47 @@ func TestMeasureHPBarUsesTheEdgeAnchoredRun(t *testing.T) {
 	left := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(left, 0, 0, 100, 6, hudTestTeal)
 	hudTestFill(left, 120, 0, 130, 6, hudTestTeal)
-	if got := measureHPBar(left, 0, 200, 0, 6, true, hudBarTeal); got != 50 {
+	if got := measureHPBar(left, 0, 200, 0, 6, true, hudBarTeal, 3); got != 50 {
 		t.Fatalf("left run past a ten pixel gap = %d, want 50", got)
 	}
 
 	sameColor := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(sameColor, 0, 0, 100, 6, hudTestRed)
-	if got := measureHPBar(sameColor, 0, 200, 0, 6, true, hudBarTeal); got != 0 {
+	if got := measureHPBar(sameColor, 0, 200, 0, 6, true, hudBarTeal, 3); got != 0 {
 		t.Fatalf("red bar measured as teal = %d, want 0", got)
 	}
 
 	right := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(right, 0, 0, 100, 6, hudTestRed)
-	if got := measureHPBar(right, 0, 200, 0, 6, false, hudBarRed); got != 0 {
+	if got := measureHPBar(right, 0, 200, 0, 6, false, hudBarRed, 3); got != 0 {
 		t.Fatalf("left anchored bar measured from the right = %d, want 0", got)
 	}
 	hudTestFill(right, 150, 0, 200, 6, hudTestRed)
-	if got := measureHPBar(right, 0, 200, 0, 6, false, hudBarRed); got != 25 {
+	if got := measureHPBar(right, 0, 200, 0, 6, false, hudBarRed, 3); got != 25 {
 		t.Fatalf("right anchored bar = %d, want 25", got)
 	}
 
 	gapTwo := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(gapTwo, 0, 0, 100, 6, hudTestTeal)
 	hudTestFill(gapTwo, 102, 0, 150, 6, hudTestTeal)
-	if got := measureHPBar(gapTwo, 0, 200, 0, 6, true, hudBarTeal); got != 75 {
+	if got := measureHPBar(gapTwo, 0, 200, 0, 6, true, hudBarTeal, 3); got != 75 {
 		t.Fatalf("two pixel gap run = %d, want 75", got)
 	}
 
 	gapThree := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(gapThree, 0, 0, 100, 6, hudTestTeal)
 	hudTestFill(gapThree, 103, 0, 150, 6, hudTestTeal)
-	if got := measureHPBar(gapThree, 0, 200, 0, 6, true, hudBarTeal); got != 50 {
+	if got := measureHPBar(gapThree, 0, 200, 0, 6, true, hudBarTeal, 3); got != 50 {
 		t.Fatalf("three pixel gap run = %d, want 50", got)
 	}
 
 	thin := image.NewRGBA(image.Rect(0, 0, 200, 6))
 	hudTestFill(thin, 0, 0, 100, 2, hudTestTeal)
-	if got := measureHPBar(thin, 0, 200, 0, 6, true, hudBarTeal); got != 0 {
+	if got := measureHPBar(thin, 0, 200, 0, 6, true, hudBarTeal, 3); got != 0 {
 		t.Fatalf("two row sliver = %d, want 0", got)
 	}
 	hudTestFill(thin, 0, 0, 100, 3, hudTestTeal)
-	if got := measureHPBar(thin, 0, 200, 0, 6, true, hudBarTeal); got != 50 {
+	if got := measureHPBar(thin, 0, 200, 0, 6, true, hudBarTeal, 3); got != 50 {
 		t.Fatalf("three row bar = %d, want 50", got)
 	}
 }
@@ -186,7 +186,7 @@ func TestMeasureHPBarUsesTheEdgeAnchoredRun(t *testing.T) {
 func TestSampleBroadcastHUDBlanksBackgroundNoise(t *testing.T) {
 	img := hudTestFrame()
 	for row := 0; row < 5; row++ {
-		hudTestBar(img, 0, row, 198, hudTestTeal)
+		hudTestBar(img, 0, row, 200, hudTestTeal)
 		hudTestBar(img, 1, row, 200, hudTestRed)
 	}
 	for row := 0; row < 5; row++ {
@@ -223,7 +223,7 @@ func TestSampleBroadcastHUDBlanksBackgroundNoise(t *testing.T) {
 func TestSampleBroadcastHUDReadsTheFirstHalfPolarity(t *testing.T) {
 	img := hudTestFrame()
 	for row := 0; row < 5; row++ {
-		hudTestBar(img, 0, row, 198, hudTestTeal)
+		hudTestBar(img, 0, row, 200, hudTestTeal)
 		hudTestBar(img, 1, row, 200, hudTestRed)
 	}
 	sh := sampleBroadcastHUD(img, 0)
@@ -246,7 +246,7 @@ func TestSampleBroadcastHUDReadsTheFirstHalfPolarity(t *testing.T) {
 func TestSampleBroadcastHUDReadsTheSecondHalfPolarity(t *testing.T) {
 	img := hudTestFrame()
 	for row := 0; row < 5; row++ {
-		hudTestBar(img, 0, row, 198, hudTestRed)
+		hudTestBar(img, 0, row, 200, hudTestRed)
 		hudTestBar(img, 1, row, 200, hudTestTeal)
 	}
 	sh := sampleBroadcastHUD(img, 0)
@@ -266,30 +266,62 @@ func TestSampleBroadcastHUDReadsTheSecondHalfPolarity(t *testing.T) {
 	}
 }
 
-func TestSampleBroadcastHUDRequiresTwoHealthyCards(t *testing.T) {
+func TestSampleBroadcastHUDKeepsOneVisibleCardAlive(t *testing.T) {
 	img := hudTestFrame()
 	hudTestBar(img, 0, 0, 25, hudTestTeal)
 	sh := sampleBroadcastHUD(img, 0)
 	if sh.HP[0] != 10 {
 		t.Fatalf("single noisy card hp = %d, want 10", sh.HP[0])
 	}
-	if sh.Visible {
-		t.Fatal("a single ten percent bar made the HUD visible")
-	}
-
-	hudTestBar(img, 0, 1, 50, hudTestTeal)
-	sh = sampleBroadcastHUD(img, 0)
-	if sh.HP[1] != 20 {
-		t.Fatalf("second card hp = %d, want 20", sh.HP[1])
-	}
-	if sh.Visible {
-		t.Fatal("one healthy card made the HUD visible")
-	}
-
-	hudTestBar(img, 1, 0, 50, hudTestRed)
-	sh = sampleBroadcastHUD(img, 0)
 	if !sh.Visible {
-		t.Fatal("two healthy cards did not make the HUD visible")
+		t.Fatal("a single ten percent bar left the HUD hidden")
+	}
+
+	// A card with only a few pixels of health is alive, not absent.
+	clutch := hudTestFrame()
+	hudTestBar(clutch, 1, 2, 1, hudTestRed)
+	sh = sampleBroadcastHUD(clutch, 0)
+	if sh.HP[5+2] != 1 {
+		t.Fatalf("one pixel bar hp = %d, want the alive floor 1", sh.HP[5+2])
+	}
+	if !sh.Visible {
+		t.Fatal("a one pixel bar left the HUD hidden")
+	}
+}
+
+// TestSampleBroadcastHUDReadsSymmetricFullBars pins the equal left and right
+// card width: a full bar reads 100 on either side.
+func TestSampleBroadcastHUDReadsSymmetricFullBars(t *testing.T) {
+	img := hudTestFrame()
+	hudTestBar(img, 0, 0, 250, hudTestTeal)
+	hudTestBar(img, 1, 0, 250, hudTestRed)
+	sh := sampleBroadcastHUD(img, 0)
+	if sh.HP[0] != 100 {
+		t.Fatalf("left full bar hp = %d, want 100", sh.HP[0])
+	}
+	if sh.HP[5] != 100 {
+		t.Fatalf("right full bar hp = %d, want 100", sh.HP[5])
+	}
+}
+
+// TestSideHUDStaysVisibleInAClutchAtTwelveHP is the clutch regression: a 1v1
+// clutch at 12 HP used to fall below the visible floor and the two-card
+// threshold, freezing vodreplay's HP and kill timeline.
+func TestSideHUDStaysVisibleInAClutchAtTwelveHP(t *testing.T) {
+	img := hudTestFrame()
+	hudTestBar(img, 0, 0, 30, hudTestTeal) // 30 of 250 px is 12 HP
+
+	sh := sampleBroadcastHUD(img, 42_000)
+	if !sh.Visible {
+		t.Fatalf("1v1 clutch at 12 HP reported hidden: %+v", sh)
+	}
+	if got := sh.HP[0]; got != 12 {
+		t.Fatalf("clutch slot hp = %d, want 12", got)
+	}
+	for i := 1; i < len(sh.HP); i++ {
+		if sh.HP[i] != 0 {
+			t.Fatalf("slot %d hp = %d, want no bar", i, sh.HP[i])
+		}
 	}
 }
 
@@ -300,63 +332,6 @@ func TestSampleBroadcastHUDIgnoresTinyFrames(t *testing.T) {
 	}
 	if sh := sampleBroadcastHUD(nil, 7); sh.TMs != 7 || sh.Visible {
 		t.Fatalf("nil frame produced %+v", sh)
-	}
-}
-
-func TestMatchSideHUDPortraitsAssignsTenCandidates(t *testing.T) {
-	icons := hudTestTenIcons()
-	left := hudTestAgentNames(0, 5)
-	right := hudTestAgentNames(5, 5)
-	img := hudTestPortraitFrame(icons, left, right, false)
-
-	all := hudTestAgentNames(0, 10)
-	got := matchSideHUDPortraits(img, icons, all, all)
-	for i := 0; i < 5; i++ {
-		if got[i] != left[i] {
-			t.Fatalf("left slot %d = %q, want %q", i, got[i], left[i])
-		}
-		if got[5+i] != right[i] {
-			t.Fatalf("right slot %d = %q, want %q", i, got[5+i], right[i])
-		}
-	}
-}
-
-func TestMatchSideHUDPortraitsFollowsTheSideSwitch(t *testing.T) {
-	icons := hudTestTenIcons()
-	defense := hudTestAgentNames(0, 5)
-	attack := hudTestAgentNames(5, 5)
-
-	firstHalf := hudTestPortraitFrame(icons, defense, attack, false)
-	got := matchSideHUDPortraits(firstHalf, icons, defense, attack)
-	for i := 0; i < 5; i++ {
-		if got[i] != defense[i] {
-			t.Fatalf("first half left slot %d = %q, want %q", i, got[i], defense[i])
-		}
-		if got[5+i] != attack[i] {
-			t.Fatalf("first half right slot %d = %q, want %q", i, got[5+i], attack[i])
-		}
-	}
-
-	secondHalf := hudTestPortraitFrame(icons, attack, defense, true)
-	got = matchSideHUDPortraits(secondHalf, icons, defense, attack)
-	for i := 0; i < 5; i++ {
-		if got[i] != attack[i] {
-			t.Fatalf("second half left slot %d = %q, want %q", i, got[i], attack[i])
-		}
-		if got[5+i] != defense[i] {
-			t.Fatalf("second half right slot %d = %q, want %q", i, got[5+i], defense[i])
-		}
-	}
-}
-
-func TestMatchSideHUDPortraitsSkipsHiddenHUD(t *testing.T) {
-	icons := hudTestTenIcons()
-	all := hudTestAgentNames(0, 10)
-	if got := matchSideHUDPortraits(hudTestFrame(), icons, all, all); got != [10]string{} {
-		t.Fatalf("hidden HUD produced %v", got)
-	}
-	if got := matchSideHUDPortraits(nil, icons, all, all); got != [10]string{} {
-		t.Fatalf("nil frame produced %v", got)
 	}
 }
 

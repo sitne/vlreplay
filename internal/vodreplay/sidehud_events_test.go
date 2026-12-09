@@ -1,6 +1,7 @@
 package vodreplay
 
 import (
+	"math"
 	"testing"
 
 	"github.com/sitne/vlreplay/internal/assets"
@@ -174,19 +175,79 @@ func TestFuseCardEconomyPopulatesMoneyAndShield(t *testing.T) {
 	}
 }
 
-// TestSmokeRadiusUsesAbilityCatalog pins the smoke radius source: the
-// controller's abilities.json radius, not a local constant.
+// TestSmokeRadiusUsesAbilityCatalog pins the smoke radius source: the catalog
+// smoke ability of the team, snapped to the observed minimap area when there is
+// one.
 func TestSmokeRadiusUsesAbilityCatalog(t *testing.T) {
-	if got, want := smokeRadiusForTeam(makeTenPlayers(), "defender"), 400.0; got != want {
-		t.Errorf("defender (omen) smoke radius = %v, want the catalog omen radius %v", got, want)
+	generic := replay.SmokeRadiusCmForAgent("")
+	omen := replay.SmokeRadiusCmForAgent("omen")
+	brimstone := replay.SmokeRadiusCmForAgent("brimstone")
+	if omen == generic || brimstone == generic || omen == brimstone {
+		t.Fatalf("catalog radii are not distinct: generic %v omen %v brimstone %v", generic, omen, brimstone)
+	}
+	if got := smokeRadiusForTeam(makeTenPlayers(), "defender", 0, false); got != omen {
+		t.Errorf("defender smoke radius = %v, want the catalog omen radius %v", got, omen)
 	}
 	players := makeTenPlayers()
-	players[2].AgentName, players[2].DeveloperName = "Brimstone", "brimstone"
-	if got, want := smokeRadiusForTeam(players, "defender"), 450.0; got != want {
-		t.Errorf("brimstone team smoke radius = %v, want the catalog brimstone radius %v", got, want)
+	players[4].AgentName, players[4].DeveloperName = "Brimstone", "brimstone"
+	if got := smokeRadiusForTeam(players, "defender", 0, false); got != omen {
+		t.Errorf("unobserved two-controller radius = %v, want the first catalog ability %v", got, omen)
 	}
-	if got, want := smokeRadiusForTeam(nil, "attacker"), replay.SmokeRadiusCmForAgent(""); got != want {
-		t.Errorf("smokeless team radius = %v, want the catalog fallback %v", got, want)
+	if got := smokeRadiusForTeam(players, "defender", brimstone+10, true); got != brimstone {
+		t.Errorf("observed radius near brimstone = %v, want %v", got, brimstone)
+	}
+	if got := smokeRadiusForTeam(players, "defender", omen-10, true); got != omen {
+		t.Errorf("observed radius near omen = %v, want %v", got, omen)
+	}
+	if got := smokeRadiusForTeam(nil, "attacker", 0, false); got != replay.SmokeRadiusCmForAgent("") {
+		t.Errorf("smokeless team radius = %v, want the catalog fallback %v", got, replay.SmokeRadiusCmForAgent(""))
+	}
+}
+
+// TestSmokeObservedRadiusRoundTripsArea proves the minimap area is converted
+// with the map calibration and the smoke detector's grid, so a catalog-sized
+// blob measures back to its catalog radius.
+func TestSmokeObservedRadiusRoundTripsArea(t *testing.T) {
+	m := sideHUDTestMapAsset()
+	transform := vodanalyze.Transform{Size: 192}
+	wantCm := replay.SmokeRadiusCmForAgent("omen")
+	cellAreaCm2 := 1.0 / (192.0 * 192.0 * math.Abs(m.XMultiplier) * math.Abs(m.YMultiplier))
+	avgArea := math.Pi * wantCm * wantCm / cellAreaCm2
+	gotCm, ok := smokeObservedRadiusCm(avgArea, transform, m)
+	if !ok {
+		t.Fatal("smokeObservedRadiusCm rejected a calibrated measurement")
+	}
+	if math.Abs(gotCm-wantCm) > wantCm*0.01 {
+		t.Errorf("observed radius = %.1f cm, want the catalog %.1f cm", gotCm, wantCm)
+	}
+	if _, ok := smokeObservedRadiusCm(avgArea, vodanalyze.Transform{}, m); ok {
+		t.Error("smokeObservedRadiusCm accepted a smoke with no minimap transform")
+	}
+	if _, ok := smokeObservedRadiusCm(avgArea, transform, &assets.MapAsset{}); ok {
+		t.Error("smokeObservedRadiusCm accepted an uncalibrated map")
+	}
+}
+
+// TestBuildMinimapSmokesEnforcesCatalogDuration pins the smoke lifetime gate:
+// blobs shorter than the catalog minimum are noise, while a real smoke clipped
+// by the round boundary is kept.
+func TestBuildMinimapSmokesEnforcesCatalogDuration(t *testing.T) {
+	analysis := &vodanalyze.Analysis{
+		FPS:       2,
+		Transform: vodanalyze.Transform{Size: 192},
+		Smokes: []vodanalyze.MinimapSmoke{
+			{StartMs: 40_000, EndMs: 45_000, X: 0.5, Y: 0.5, Team: "atk"},
+			{StartMs: 50_000, EndMs: 58_000, X: 0.5, Y: 0.5, Team: "atk"},
+			{StartMs: 97_000, EndMs: 100_000, X: 0.5, Y: 0.5, Team: "def"},
+		},
+	}
+	rounds := []replay.Round{{Index: 0, RoundNumber: 0, ResetMs: 0, BuyEndMs: 30_000, EndMs: 100_000, AttackerStartTeam: "attacker"}}
+	smokes := buildMinimapSmokes(analysis, rounds, makeTenPlayers(), 200_000, sideHUDTestMapAsset())
+	if len(smokes) != 2 {
+		t.Fatalf("got %d smokes, want the 8 s smoke and the round-clipped smoke: %+v", len(smokes), smokes)
+	}
+	if smokes[0].SpawnMs != 50_000 || smokes[1].SpawnMs != 97_000 {
+		t.Errorf("smoke spawns = %d, %d; want 50000, 97000", smokes[0].SpawnMs, smokes[1].SpawnMs)
 	}
 }
 
@@ -300,41 +361,50 @@ func TestFuseSideHUDEventsKeepsKillFeedBackedMultikill(t *testing.T) {
 	}
 }
 
-// TestFuseSideHUDEventsRestoresRevivedTrack pins S8: a Sage team's revived
-// player keeps their post-revive track, while a team without Sage or Clove
-// stays latched dead.
+// TestFuseSideHUDEventsRestoresRevivedTrack pins the revive contract: a team
+// with a revive agent (Sage, or Phoenix's run-it-back) keeps the player's
+// post-revive track at the observed revive health, while a team with no revive
+// agent stays latched dead and never fabricates a 50 HP resurrection.
 func TestFuseSideHUDEventsRestoresRevivedTrack(t *testing.T) {
-	revivedTrack := func(t *testing.T, agents [10]string) int {
+	fullHP := [replay.RosterSize]int{}
+	for i := range fullHP {
+		fullHP[i] = replay.DefaultReviveHp
+	}
+	deadFirst := fullHP
+	deadFirst[0] = 0
+	revivedTrack := func(t *testing.T, agents [replay.RosterSize]string) (int, int) {
 		t.Helper()
 		players := makeTenPlayers()
-		for i := 0; i < 10; i++ {
+		for i := 0; i < replay.RosterSize; i++ {
 			players[i].AgentName = agents[i]
 			players[i].DeveloperName = agents[i]
 		}
-		tracks := make([][]trackPoint, 10)
-		for i := 0; i < 10; i++ {
+		tracks := make([][]trackPoint, replay.RosterSize)
+		for i := 0; i < replay.RosterSize; i++ {
 			for ms := int64(0); ms <= 20000; ms += 500 {
 				tracks[i] = append(tracks[i], trackPoint{tMs: ms, u: 0.2 + 0.03*float64(i), v: 0.5})
 			}
 		}
 		sideHUD := []vodanalyze.SideHUDFrame{
-			{TMs: 1000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 1500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 2000, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 2500, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 3000, Visible: true, HP: [10]int{0, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 9000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 9500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 10000, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
-			{TMs: 10500, Visible: true, HP: [10]int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+			{TMs: 1000, Visible: true, HP: fullHP},
+			{TMs: 1500, Visible: true, HP: fullHP},
+			{TMs: 2000, Visible: true, HP: deadFirst},
+			{TMs: 2500, Visible: true, HP: deadFirst},
+			{TMs: 3000, Visible: true, HP: deadFirst},
+			{TMs: 9000, Visible: true, HP: fullHP},
+			{TMs: 9500, Visible: true, HP: fullHP},
+			{TMs: 10000, Visible: true, HP: fullHP},
+			{TMs: 10500, Visible: true, HP: fullHP},
 		}
 		analysis := &vodanalyze.Analysis{SideHUD: sideHUD, SideHUDAgents: agents}
 		rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
 		hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
 		revived := false
+		reviveHp := 0
 		for _, snap := range hp {
 			if snap.Slot == 0 && snap.Alive && snap.T > 8000 {
 				revived = true
+				reviveHp = snap.Hp
 			}
 		}
 		if revived {
@@ -344,17 +414,177 @@ func TestFuseSideHUDEventsRestoresRevivedTrack(t *testing.T) {
 					tot++
 				}
 			}
-			return tot
+			return tot, reviveHp
 		}
-		return -1
+		return -1, 0
 	}
 
-	withSage := [10]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"}
-	if got := revivedTrack(t, withSage); got < 10 {
-		t.Errorf("revived track kept %d points after the revive, want the post-revive track", got)
+	withSage := [replay.RosterSize]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"}
+	if points, hp := revivedTrack(t, withSage); points < 10 || hp != replay.DefaultReviveHp {
+		t.Errorf("Sage revive kept %d points at %d HP, want the post-revive track at %d HP",
+			points, hp, replay.DefaultReviveHp)
 	}
-	noRevive := [10]string{"sova", "chamber", "omen", "jett", "neon", "chamber", "jett", "omen", "fade", "neon"}
-	if got := revivedTrack(t, noRevive); got != -1 {
-		t.Errorf("non-revive team emitted an alive snapshot or kept %d post-death points, want a dead latch", got)
+	withPhoenix := [replay.RosterSize]string{"phoenix", "chamber", "omen", "jett", "neon", "chamber", "jett", "omen", "fade", "neon"}
+	if points, hp := revivedTrack(t, withPhoenix); points < 10 || hp != replay.DefaultReviveHp {
+		t.Errorf("Phoenix run-it-back kept %d points at %d HP, want the post-ult track at %d HP",
+			points, hp, replay.DefaultReviveHp)
+	}
+	noRevive := [replay.RosterSize]string{"sova", "chamber", "omen", "jett", "neon", "chamber", "jett", "omen", "fade", "neon"}
+	if points, hp := revivedTrack(t, noRevive); points != -1 || hp != 0 {
+		t.Errorf("non-revive team emitted a %d HP alive snapshot or kept %d post-death points, want a dead latch",
+			hp, points)
+	}
+}
+
+// TestReviveHpUsesObservedOrDefault pins the revive snapshot health: the HUD
+// value when it was observed, replay.DefaultReviveHp otherwise.
+func TestReviveHpUsesObservedOrDefault(t *testing.T) {
+	fullHP := [replay.RosterSize]int{}
+	for i := range fullHP {
+		fullHP[i] = replay.DefaultReviveHp
+	}
+	wounded := fullHP
+	wounded[0] = 87
+	frames := []vodanalyze.SideHUDFrame{
+		{TMs: 1000, Visible: true, HP: wounded},
+		{TMs: 1500, Visible: false, HP: fullHP},
+	}
+	for _, tc := range []struct {
+		name string
+		tMs  int64
+		card int
+		want int
+	}{
+		{name: "observed health", tMs: 1000, card: 0, want: 87},
+		{name: "hidden HUD frame", tMs: 1500, card: 0, want: replay.DefaultReviveHp},
+		{name: "missing frame", tMs: 5000, card: 0, want: replay.DefaultReviveHp},
+		{name: "unmapped card", tMs: 1000, card: -1, want: replay.DefaultReviveHp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviveHpAt(frames, tc.tMs, tc.card); got != tc.want {
+				t.Errorf("reviveHpAt(%d, %d) = %d, want %d", tc.tMs, tc.card, got, tc.want)
+			}
+		})
+	}
+}
+
+func sideHUDTestTracks(endMs int64) [][]trackPoint {
+	tracks := make([][]trackPoint, replay.RosterSize)
+	for i := range tracks {
+		for ms := int64(0); ms <= endMs; ms += 500 {
+			tracks[i] = append(tracks[i], trackPoint{tMs: ms, u: 0.2 + 0.03*float64(i), v: 0.5})
+		}
+	}
+	return tracks
+}
+
+func fusePlantedRound(t *testing.T, plantStartMs, elapsedMs int64, winner string) (replay.Round, replay.SpikePlantedEvent) {
+	t.Helper()
+	players := makeTenPlayers()
+	roundEndMs := plantStartMs + 500 + elapsedMs
+	tracks := sideHUDTestTracks(roundEndMs)
+	fullHP := [replay.RosterSize]int{}
+	for i := range fullHP {
+		fullHP[i] = replay.DefaultReviveHp
+	}
+	sideHUD := make([]vodanalyze.SideHUDFrame, 0, roundEndMs/500+1)
+	for ms := int64(0); ms <= roundEndMs; ms += 500 {
+		sideHUD = append(sideHUD, vodanalyze.SideHUDFrame{
+			TMs:          ms,
+			Visible:      true,
+			SpikePlanted: ms >= plantStartMs,
+			HP:           fullHP,
+		})
+	}
+	analysis := &vodanalyze.Analysis{
+		SideHUD:       sideHUD,
+		SideHUDAgents: [replay.RosterSize]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"},
+	}
+	win := winner
+	bundleRounds := []replay.Round{{
+		Index: 0, RoundNumber: 0, ResetMs: 0, EndMs: roundEndMs,
+		AttackerStartTeam: "attacker", WinningSide: &win,
+	}}
+	_, _, planted, _ := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, sideHUDTestMapAsset())
+	if len(planted) != 1 {
+		t.Fatalf("got %d planted events, want 1", len(planted))
+	}
+	return bundleRounds[0], planted[0]
+}
+
+// TestSpikeOutcomeMatchesVALORANTRules pins the post-plant clock: a defender win
+// before the 7 s defuse completes is an elimination, not a defuse; a defender
+// win after it is a defuse; and the spike explodes when the 45 s fuse runs out.
+func TestSpikeOutcomeMatchesVALORANTRules(t *testing.T) {
+	cases := []struct {
+		name        string
+		elapsedMs   int64
+		winner      string
+		wantDefuse  bool
+		wantExplode bool
+	}{
+		{name: "five second elimination is not a defuse", elapsedMs: 5_000, winner: "defender"},
+		{name: "defender win at the minimum defuse time", elapsedMs: replay.DefaultDefuseMs, winner: "defender", wantDefuse: true},
+		{name: "defender win after the minimum defuse time", elapsedMs: 8_000, winner: "defender", wantDefuse: true},
+		{name: "post-plant elimination win is not an explosion", elapsedMs: 10_000, winner: "attacker"},
+		{name: "attacker win one second before the fuse is not an explosion", elapsedMs: 44_000, winner: "attacker"},
+		{name: "attacker win at the fuse is an explosion", elapsedMs: replay.DefaultSpikeMs, winner: "attacker", wantExplode: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			round, event := fusePlantedRound(t, 1_000, tc.elapsedMs, tc.winner)
+			if event.T != 1_500 {
+				t.Fatalf("plant time = %d, want the second planted frame 1500", event.T)
+			}
+			if got, want := event.DefuseMs != nil, tc.wantDefuse; got != want {
+				t.Fatalf("defuse recorded = %v, want %v (elapsed %d ms, winner %s)",
+					got, want, tc.elapsedMs, tc.winner)
+			}
+			if got, want := event.ExplodeMs != nil, tc.wantExplode; got != want {
+				t.Fatalf("explosion recorded = %v, want %v (elapsed %d ms, winner %s)",
+					got, want, tc.elapsedMs, tc.winner)
+			}
+			if tc.wantDefuse {
+				if *event.DefuseMs != round.EndMs {
+					t.Errorf("defuse time = %d, want the round end %d", *event.DefuseMs, round.EndMs)
+				}
+				if round.DefuseMs == nil || *round.DefuseMs != *event.DefuseMs {
+					t.Errorf("round defuse = %v, want the planted event's %d", round.DefuseMs, *event.DefuseMs)
+				}
+			} else if round.DefuseMs != nil {
+				t.Errorf("round defuse = %d, want none", *round.DefuseMs)
+			}
+			if tc.wantExplode {
+				if *event.ExplodeMs != round.EndMs {
+					t.Errorf("explode time = %d, want the round end %d", *event.ExplodeMs, round.EndMs)
+				}
+				if round.ExplodeMs == nil || *round.ExplodeMs != *event.ExplodeMs {
+					t.Errorf("round explode = %v, want the planted event's %d", round.ExplodeMs, *event.ExplodeMs)
+				}
+			} else if round.ExplodeMs != nil {
+				t.Errorf("round explode = %d, want none", *round.ExplodeMs)
+			}
+		})
+	}
+}
+
+// TestSpikeOutcomeUsesObservedDefuseDisappearance pins the second defuse signal:
+// the planted indicator clearing before the fuse is a defuse even when the round
+// boundary alone would be too late to be consistent with a defuse.
+func TestSpikeOutcomeUsesObservedDefuseDisappearance(t *testing.T) {
+	frames := make([]vodanalyze.SideHUDFrame, 0, 121)
+	for ms := int64(0); ms <= 60_000; ms += 500 {
+		frames = append(frames, vodanalyze.SideHUDFrame{
+			TMs: ms, Visible: true, SpikePlanted: ms < 30_000,
+		})
+	}
+	winner := "defender"
+	round := replay.Round{ResetMs: 0, EndMs: 60_000, WinningSide: &winner}
+	out := spikeOutcome(round, frames, true, 1_500, 2)
+	if out.defuseMs == nil || *out.defuseMs != 30_000 {
+		t.Fatalf("defuse = %v, want the indicator's clearing time 30000", out.defuseMs)
+	}
+	if out.explodeMs != nil {
+		t.Errorf("explode = %d, want none for a defused spike", *out.explodeMs)
 	}
 }

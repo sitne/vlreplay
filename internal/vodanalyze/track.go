@@ -4,19 +4,21 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const (
-	// gateReferenceFPS is the rate the pixel gate is calibrated at. A marker's
-	// displacement grows with the interval, so the gate scales by
-	// gateReferenceFPS/fps: at 1 fps a player step is about 40 px on a 413 px
-	// minimap, well past the 21 px reference gate.
+	// gateReferenceFPS calibrates an explicit MaxDistanceFraction override:
+	// the fraction is measured at 2 fps, so a lower sampling rate widens it by
+	// the same factor the frame interval grew.
 	gateReferenceFPS = 2.0
 	// reacquireGateFactor widens same-agent reacquire beyond the gate; 2x the
 	// gate still refuses a marker that jumped across the minimap.
 	reacquireGateFactor = 2.0
+	// viewConfidenceFloor is the smallest view-cone confidence that prices a pair.
+	viewConfidenceFloor = 0.15
 	// agentMismatchPenaltyFraction and roleMismatchPenaltyFraction price a
 	// label disagreement, as a fraction of the gate: distance stays the only
 	// hard condition.
@@ -34,9 +36,9 @@ const (
 	// mobilityReacquireFactor is the wider radius of an agent that can cross
 	// ground between samples with a movement ability.
 	mobilityReacquireFactor = 4.0
-	// expiredRecycleFactor bounds how far an exhausted ID budget reaches for a
-	// retired ID.
-	expiredRecycleFactor = 4.0
+	// recycleGateFactor bounds how far a retired ID is reused for a different
+	// agent, as a multiple of the association gate.
+	recycleGateFactor = 4.0
 )
 
 // track is one live association target. Positions stay in frame pixels; the
@@ -89,6 +91,9 @@ type tracker struct {
 	maxAge      int
 	maxDistance float64
 	fps         float64
+	uvPerCm     float64
+	knifeRunCm  float64
+	marginCm    float64
 	maxIDs      int
 	nextID      int
 	tracks      []*track
@@ -97,29 +102,39 @@ type tracker struct {
 	dropped     int
 }
 
-func newTracker(opts TrackingOptions, fps float64) *tracker {
+func newTracker(opts TrackingOptions, fps float64, mapAsset *assets.MapAsset) *tracker {
 	maxIDs := opts.MaxIDs
 	if maxIDs <= 0 {
 		maxIDs = DefaultMaxIDs
 	}
+	fps = normalizeFPS(fps)
+	maxAge := opts.MaxAge
+	if maxAge <= 0 {
+		maxAge = defaultMaxAgeFrames(fps)
+	}
+	spec := replay.DefaultMobilitySpec()
 	return &tracker{
-		maxAge:      opts.MaxAge,
+		maxAge:      maxAge,
 		maxDistance: opts.MaxDistanceFraction,
-		fps:         normalizeFPS(fps),
+		fps:         fps,
+		uvPerCm:     uvPerCmForMap(mapAsset),
+		knifeRunCm:  spec.BaseSpeedCmPerSec.KnifeRun,
+		marginCm:    spec.TrackerMarginCm,
 		maxIDs:      maxIDs,
 		profiles:    newAgentProfiles(),
 	}
 }
 
 // gate returns the association radius in frame pixels for transform. The
-// fraction is measured at gateReferenceFPS, so a lower sampling rate widens the
-// gate by the same factor the frame interval grew.
+// default gate is the ground a knife-running player covers in one sample plus
+// the tracker margin, converted to minimap units; an explicit MaxDistanceFraction
+// override keeps its 2 fps reference calibration instead.
 func (t *tracker) gate(transform minimap.Transform) float64 {
-	fps := t.fps
-	if math.IsNaN(fps) || math.IsInf(fps, 0) || fps <= 0 {
-		fps = DefaultFPS
+	fps := normalizeFPS(t.fps)
+	if t.maxDistance > 0 {
+		return t.maxDistance * float64(transform.Size) * (gateReferenceFPS / fps)
 	}
-	return t.maxDistance * float64(transform.Size) * (gateReferenceFPS / fps)
+	return (t.knifeRunCm/fps + t.marginCm) * t.uvPerCm * float64(transform.Size)
 }
 
 // move assigns the candidate position to the track at index ti and records the
@@ -224,11 +239,6 @@ func majorityLabel(votes map[string]int, current string) string {
 		}
 	}
 	return best
-}
-
-// update consumes one frame's candidates at an unknown time.
-func (t *tracker) update(frame int, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
-	return t.updateAt(frame, 0, candidates, transform)
 }
 
 // updateAt consumes one frame's candidates and returns the tracks observed in
@@ -390,7 +400,7 @@ func (t *tracker) pairCost(tr *track, c minimap.Candidate, gate float64, frame i
 		cost += gate * roleMismatchPenaltyFraction
 	}
 	cost += appearanceCost(tr, c, gate)
-	if c.ViewConf >= 0.15 && tr.viewConf >= 0.15 {
+	if c.ViewConf >= viewConfidenceFloor && tr.viewConf >= viewConfidenceFloor {
 		if cos, ok := viewCos(tr.viewDX, tr.viewDY, c.ViewDX, c.ViewDY); ok {
 			cost += gate * headingPenaltyFraction * (1 - cos) / 2
 		}
@@ -413,14 +423,14 @@ func appearanceCost(tr *track, c minimap.Candidate, gate float64) float64 {
 		if other > score {
 			top = false
 		}
-		if other >= 0.45 {
+		if other >= minimap.StrongFaceScore {
 			better = true
 		}
 	}
 	switch {
-	case top && score >= 0.40:
+	case top && score >= minimap.StrongFaceScore:
 		return -gate * appearanceBonusFraction
-	case score < 0.25 && better:
+	case score < minimap.MinFaceScore && better:
 		return gate * appearanceMismatchFraction
 	}
 	return 0
@@ -521,7 +531,7 @@ func (t *tracker) takeRetired(frame int, c minimap.Candidate, gate float64) (int
 			continue
 		}
 		dist := math.Hypot(c.PX-r.px, c.PY-r.py)
-		if !same && c.Agent != "" && r.agent != "" && c.Agent != r.agent && gate > 0 && dist > gate*2.5 {
+		if !same && c.Agent != "" && r.agent != "" && c.Agent != r.agent && gate > 0 && dist > gate*recycleGateFactor {
 			continue
 		}
 		if best < 0 {
@@ -554,7 +564,7 @@ func (t *tracker) takeExpired(frame int, c minimap.Candidate, gate float64) (int
 			continue
 		}
 		same := c.Agent != "" && r.agent == c.Agent
-		if !same && math.Hypot(c.PX-r.px, c.PY-r.py) > gate*expiredRecycleFactor {
+		if !same && math.Hypot(c.PX-r.px, c.PY-r.py) > gate*recycleGateFactor {
 			continue
 		}
 		if best < 0 {
@@ -589,7 +599,7 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 		}
 		radius := gate * reacquireGateFactor
 		if replay.AgentHasMobility(spec, tr.agent) {
-			if same || score >= 0.40 {
+			if same || score >= minimap.StrongFaceScore {
 				radius = gate * mobilityReacquireFactor
 			} else if c.Agent != "" && tr.agent != "" {
 				continue

@@ -23,9 +23,9 @@ const (
 	KindShield Kind = "shield"
 	// KindMoney is a player's credits, 0..9,000.
 	KindMoney Kind = "money"
-	// KindTimer is a round countdown, 0:00..9:59 (0..599 seconds).
+	// KindTimer is a round countdown, 0:00..2:00 (0..120 seconds).
 	KindTimer Kind = "timer"
-	// KindScore is one side of the top-bar score, 0..30.
+	// KindScore is one side of the top-bar score, 0..99.
 	KindScore Kind = "score"
 )
 
@@ -35,8 +35,8 @@ const (
 	MaxHP           = 100
 	MaxShield       = 50
 	MaxMoney        = 9000
-	MaxTimerSeconds = 9*60 + 59
-	MaxScore        = 30
+	MaxTimerSeconds = 2 * 60
+	MaxScore        = 99
 )
 
 // Value is an interpreted HUD field. Number holds HP, shield, money or timer

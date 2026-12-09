@@ -26,7 +26,7 @@ const (
 	killFeedMinBand    = 0.5
 	killFeedMinNCC     = 0.25
 	killFeedDebounceMs = int64(6000)
-	killFeedBandGap    = 6
+	killFeedBandGap    = 6.0
 
 	killFeedVictimBandX0 = 1756.0
 	killFeedVictimBandX1 = 1838.0
@@ -103,6 +103,7 @@ func (c *killFeedCollector) AddFrame(tMs int64, img image.Image) {
 	if iconW < 4 {
 		iconW = 4
 	}
+	bandGap := int(math.Max(1, math.Round(killFeedBandGap*sy)))
 
 	for row := 0; row < killFeedMaxRows; row++ {
 		top := killFeedRowTop + float64(row)*killFeedRowStride
@@ -114,7 +115,7 @@ func (c *killFeedCollector) AddFrame(tMs int64, img image.Image) {
 		if !ok {
 			continue
 		}
-		killerColor, edge, ok := killFeedKillerBand(img, kbx0, kbx1, y0, y1)
+		killerColor, edge, ok := killFeedKillerBand(img, kbx0, kbx1, y0, y1, bandGap)
 		if !ok || killerColor == victimColor {
 			continue
 		}
@@ -238,10 +239,13 @@ func killFeedBandColor(img image.Image, x0, x1, y0, y1 int) (hudBarColor, bool) 
 	return 0, false
 }
 
-func killFeedKillerBand(img image.Image, x0, x1, y0, y1 int) (hudBarColor, int, bool) {
+func killFeedKillerBand(img image.Image, x0, x1, y0, y1, gapPixels int) (hudBarColor, int, bool) {
 	color, ok := killFeedBandColor(img, x0, x1, y0, y1)
 	if !ok {
 		return 0, 0, false
+	}
+	if gapPixels < 1 {
+		gapPixels = 1
 	}
 	rows := y1 - y0
 	colored := func(x int) bool {
@@ -265,7 +269,7 @@ func killFeedKillerBand(img image.Image, x0, x1, y0, y1 int) (hudBarColor, int, 
 			continue
 		}
 		gap++
-		if gap > killFeedBandGap {
+		if gap > gapPixels {
 			break
 		}
 	}

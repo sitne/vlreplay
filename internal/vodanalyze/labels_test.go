@@ -185,10 +185,11 @@ func TestAnalyzeReassignsDuplicateRosterLabels(t *testing.T) {
 // outside the association gate instead of starting a second ID.
 func TestTrackerReacquiresUnlabelledCandidate(t *testing.T) {
 	transform := minimap.Transform{Size: 400}
-	tr := newTracker(TrackingOptions{MaxAge: 2, MaxDistanceFraction: 0.05}, 2)
-	tr.update(0, detectOne("jett", minimap.RoleAttack, 100, 100), transform)
-	got := tr.update(1, []minimap.Candidate{{
-		Role: minimap.RoleAttack, PX: 132, PY: 100, AgentScore: 0.2,
+	gate := trackerGatePx(2, transform.Size)
+	tr := newTracker(TrackingOptions{MaxAge: 2}, 2, testTrackingMap())
+	tr.updateAt(0, 0, detectOne("jett", minimap.RoleAttack, 100, 100), transform)
+	got := tr.updateAt(1, testTMs(1, 2), []minimap.Candidate{{
+		Role: minimap.RoleAttack, PX: 100 + gate*1.8, PY: 100, AgentScore: 0.2,
 	}}, transform)
 	if len(got) != 1 || got[0].ID != "a1" || got[0].Agent != "jett" {
 		t.Fatalf("unlabelled step = %+v, want the continued a1 labelled jett", got)

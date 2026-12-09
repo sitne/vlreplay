@@ -3,8 +3,8 @@
 //
 // The package is the first step of the VOD pipeline: it extracts frames with
 // internal/vod, aligns the minimap, and tracks a short ID per detected agent.
-// It deliberately stops before HUD OCR, round segmentation, and ReplayDocument
-// conversion.
+// It also samples the broadcast Side-HUD, kill feed, spike sightings and
+// smokes. It stops before round segmentation and ReplayDocument conversion.
 //
 // The two expensive/networked pieces are interfaces:
 //
@@ -36,6 +36,7 @@ import (
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/vod"
 )
 
@@ -51,43 +52,36 @@ const (
 	// extractor's limit.
 	MaxRangeSeconds = vod.MaxRangeSeconds
 
-	// DefaultMaxAge is the number of frames a track survives without a
-	// detection before its ID is retired.
-	DefaultMaxAge = 5
-	// DefaultMaxDistanceFraction is the tracking gate as a fraction of the
-	// minimap edge, measured at the 2 fps reference rate. The gate is in frame
-	// pixels, so it scales with the minimap's rendered size (transform.Size)
-	// and, because a marker's displacement between samples grows with the
-	// interval, with the inverse of Options.FPS: at 1 fps the same fraction is
-	// twice as wide.
-	DefaultMaxDistanceFraction = 0.05
+	// DefaultMaxAgeMs is how long a track survives without a detection.
+	DefaultMaxAgeMs int64 = 2500
 	// DefaultMaxIDs bounds the number of track IDs one analysis may issue.
 	// Retired IDs are reused (by agent once the retirement is old), and once the
 	// budget is spent the oldest ID of the role is recycled instead of dropping
 	// markers. A noisy 1 fps broadcast can otherwise spend thousands of tracks.
 	DefaultMaxIDs = 256
 	// DefaultMaxRoster is the number of tracked players Analyze keeps in its
-	// output: five attack and five defense markers, the VALORANT team size.
+	// output: five attack and five defense markers, the VALORANT roster size.
 	// A detector working on a noisy broadcast can identify more IDs over a
 	// long window; vodreplay allocates one bundle slot per ID, so the analysis
 	// merges the IDs that can only be one player (same role and agent,
 	// non-overlapping in time), keeps the players covering the most of the
 	// window, and trims the rest to the roster before handing it on.
-	DefaultMaxRoster = 10
+	DefaultMaxRoster = replay.RosterSize
 	// DefaultMinAlignScore is the lowest minimap alignment score Analyze
 	// accepts. A lower score fails the analysis instead of silently emitting
 	// empty frames.
 	DefaultMinAlignScore = 0.30
-	// DefaultAlignSkipFrames is how many leading frames Analyze may skip while
-	// the minimap alignment keeps failing or scoring below MinAlignScore. A
-	// VLR.gg ?t= timestamp typically starts 20–30 s before the round and the
-	// broadcast is still flying over the map, so the first usable frame is
-	// rarely the first extracted one. At the default 2 fps, 60 frames is 30 s.
-	DefaultAlignSkipFrames = 60
+	// DefaultAlignSkipMs is how long Analyze may spend skipping leading frames
+	// while the minimap alignment keeps failing or scoring below MinAlignScore.
+	// A VLR.gg ?t= timestamp typically starts 20–30 s before the round and the
+	// broadcast is still flying over the map, so at Options.FPS this covers 30
+	// seconds worth of frames.
+	DefaultAlignSkipMs int64 = 30_000
 	// DefaultAcceptAlignScore is the alignment score that ends the leading-frame
 	// search immediately: a transform this good is unlikely to be improved on by
 	// a later frame. It matches v2t's minimap accept_score.
 	DefaultAcceptAlignScore = 0.42
+	fallbackUVPerCm         = 8e-5
 )
 
 // Errors callers can match with errors.Is.
@@ -98,7 +92,7 @@ var (
 	// ErrInvalidRange reports a negative, empty, or non-finite range.
 	ErrInvalidRange = errors.New("vodanalyze: invalid time range")
 	// ErrRangeTooLong reports a range longer than MaxRangeSeconds.
-	ErrRangeTooLong = errors.New("vodanalyze: range is longer than 30 minutes")
+	ErrRangeTooLong = errors.New("vodanalyze: range is longer than 75 minutes")
 	// ErrMissingURL reports that the default frame source has no VOD URL.
 	ErrMissingURL = errors.New("vodanalyze: VOD URL is required when no FrameSource is supplied")
 	// ErrNoFrames reports that the frame source produced no frames at all.
@@ -182,7 +176,9 @@ type Analysis struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Profiles is the per-template score evidence the label repair needs when
 	// a caller merges analyses. It is not part of the document.
-	Profiles      AgentProfiles         `json:"-"`
+	Profiles AgentProfiles `json:"-"`
+	// MapAsset is the map scale roster consolidation needs.
+	MapAsset      *assets.MapAsset      `json:"-"`
 	SideHUD       []SideHUDFrame        `json:"-"`
 	SideHUDAgents [10]string            `json:"-"`
 	KillFeed      []KillFeedObservation `json:"-"`
@@ -228,13 +224,12 @@ type FrameSource interface {
 // TrackingOptions tunes nearest-neighbour association.
 type TrackingOptions struct {
 	// MaxAge is how many consecutive frames a track may miss before its ID is
-	// retired. Zero selects DefaultMaxAge; negative values are an error.
+	// retired. Zero selects ceil(DefaultMaxAgeMs*Options.FPS/1000) frames;
+	// negative values are an error.
 	MaxAge int
-	// MaxDistanceFraction is the association gate as a fraction of the
-	// minimap edge at the 2 fps reference rate. The tracker scales it by
-	// 2/Options.FPS, so a 1 fps analysis accepts twice the pixel displacement
-	// between two samples. Zero selects DefaultMaxDistanceFraction; values
-	// outside (0, 1] are an error.
+	// MaxDistanceFraction overrides the association gate with a fraction of
+	// the minimap edge at the 2 fps reference rate. Zero keeps the physical
+	// default gate; values outside (0, 1] are an error.
 	MaxDistanceFraction float64
 	// MaxIDs bounds the number of IDs the tracker issues over one analysis.
 	// Zero selects DefaultMaxIDs; negative values are an error. Retired IDs are
@@ -283,6 +278,9 @@ type Options struct {
 
 	// Store resolves the map texture and agent icons for the default detector.
 	Store *assets.Store
+	// MapAsset is the map's world-to-minimap transform, the scale the cm-based
+	// gates use. Nil resolves it from Store by MapName.
+	MapAsset *assets.MapAsset
 	// MapImage is the minimap texture, overriding Store. It is required for
 	// alignment when Detector is nil.
 	MapImage image.Image
@@ -308,8 +306,8 @@ type Options struct {
 	// minimap alignment fails or scores below MinAlignScore. The first frame
 	// that aligns at or above DefaultAcceptAlignScore starts the analysis
 	// immediately; otherwise the best-scoring frame of the skipped window is
-	// adopted. Zero selects DefaultAlignSkipFrames (60), and a negative value
-	// disables the skip so the first frame must align.
+	// adopted. Zero selects 30 seconds worth of frames at Options.FPS, and a
+	// negative value disables the skip so the first frame must align.
 	AlignSkipFrames int
 
 	// Tracking tunes association.
@@ -384,7 +382,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if detector != nil {
 		roi = transform.ROI(cfg.pad)
 	}
-	tracker := newTracker(cfg.tracking, cfg.fps)
+	tracker := newTracker(cfg.tracking, cfg.fps, cfg.mapAsset)
 
 	// Until the minimap slot is known every leading frame is only a candidate
 	// for alignment. Frames whose alignment fails or is too weak are skipped;
@@ -398,9 +396,10 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	bestSeen := math.Inf(-1)
 
 	analysis := &Analysis{
-		MapName: cfg.mapName,
-		FPS:     roundFPS(cfg.fps),
-		Frames:  []Frame{},
+		MapName:  cfg.mapName,
+		FPS:      roundFPS(cfg.fps),
+		Frames:   []Frame{},
+		MapAsset: cfg.mapAsset,
 	}
 	if detector != nil {
 		analysis.Transform = transformRecord(transform)
@@ -463,7 +462,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			}
 			if missing := classical.MissingTemplates(); len(missing) > 0 {
 				analysis.Warnings = append(analysis.Warnings, fmt.Sprintf(
-					"%d 体分のテンプレートが無い: %s", len(missing), strings.Join(missing, ", ")))
+					"%d agent templates are missing: %s", len(missing), strings.Join(missing, ", ")))
 			}
 			detector = classical
 			transform = best
@@ -473,7 +472,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		}
 
 		if utilCol == nil && cfg.mapImage != nil && transform.Size > 0 {
-			utilCol = newMinimapUtilCollector(cfg.mapImage, transform)
+			utilCol = newMinimapUtilCollector(cfg.mapImage, transform, cfg.fps, cfg.uvPerCm)
 		}
 		if utilCol != nil {
 			utilCol.AddFrame(frame.TMs, frame.Image)
@@ -575,7 +574,8 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	analysis.Profiles = AgentProfiles(tracker.profiles)
 	if !cfg.deferRosterTrim {
 		var rosterStats RosterStats
-		analysis.Frames, rosterStats = trimRoster(analysis.Frames, cfg.maxRoster, cfg.fps)
+		analysis.Frames, rosterStats = trimRosterOn(analysis.Frames, cfg.maxRoster, cfg.fps,
+			newRosterSpace(cfg.mapAsset, cfg.mapName))
 		rebalanceWarnings, _ := rebalanceAgentLabelsWithUniverse(analysis.Frames, tracker.profiles, atkUniverse, defUniverse)
 		analysis.Warnings = append(analysis.Warnings, rebalanceWarnings...)
 		if rosterStats.RemappedObservations > 0 || rosterStats.DroppedObservations > 0 {
@@ -620,6 +620,8 @@ type config struct {
 	transform minimap.Transform
 
 	mapImage        image.Image
+	mapAsset        *assets.MapAsset
+	uvPerCm         float64
 	agentIcons      map[string]image.Image
 	background      image.Image
 	attack          []string
@@ -644,7 +646,7 @@ func prepare(opts Options) (*config, error) {
 		return nil, err
 	}
 	fps := normalizeFPS(opts.FPS)
-	tracking, err := normalizeTracking(opts.Tracking)
+	tracking, err := normalizeTracking(opts.Tracking, fps)
 	if err != nil {
 		return nil, err
 	}
@@ -671,6 +673,13 @@ func prepare(opts Options) (*config, error) {
 		maxRoster:       maxRoster,
 		deferRosterTrim: opts.DeferRosterTrim,
 	}
+	cfg.mapAsset = opts.MapAsset
+	if cfg.mapAsset == nil && opts.Store != nil {
+		if meta, metaErr := opts.Store.GetMetadata(); metaErr == nil {
+			cfg.mapAsset = replay.ResolveMapAsset(mapName, meta)
+		}
+	}
+	cfg.uvPerCm = uvPerCmForMap(cfg.mapAsset)
 	if cfg.detector != nil {
 		transform := opts.Transform.Normalized()
 		if transform.Size <= 0 {
@@ -692,7 +701,7 @@ func prepare(opts Options) (*config, error) {
 	}
 	cfg.alignSkip = opts.AlignSkipFrames
 	if cfg.alignSkip == 0 {
-		cfg.alignSkip = DefaultAlignSkipFrames
+		cfg.alignSkip = defaultAlignSkipFrames(fps)
 	}
 	if cfg.alignSkip < 0 {
 		cfg.alignSkip = 0
@@ -793,10 +802,35 @@ func normalizeFPS(fps float64) float64 {
 	return fps
 }
 
+// uvPerCmForMap returns normalised minimap units per world centimetre. Map
+// multipliers are UV per world centimetre, so their magnitude is the scale; a
+// missing asset falls back to the standard VALORANT minimap scale.
+func uvPerCmForMap(mapAsset *assets.MapAsset) float64 {
+	if mapAsset != nil {
+		if scale := math.Abs(mapAsset.XMultiplier); scale > 0 && !math.IsInf(scale, 0) {
+			return scale
+		}
+		if scale := math.Abs(mapAsset.YMultiplier); scale > 0 && !math.IsInf(scale, 0) {
+			return scale
+		}
+	}
+	return fallbackUVPerCm
+}
+
+// defaultMaxAgeFrames is the time-based track lifetime in frames.
+func defaultMaxAgeFrames(fps float64) int {
+	return int(math.Ceil(float64(DefaultMaxAgeMs) / 1000 * normalizeFPS(fps)))
+}
+
+// defaultAlignSkipFrames is the time-based leading-frame window in frames.
+func defaultAlignSkipFrames(fps float64) int {
+	return int(math.Ceil(float64(DefaultAlignSkipMs) / 1000 * normalizeFPS(fps)))
+}
+
 // normalizeTracking applies defaults and rejects impossible values.
-func normalizeTracking(opts TrackingOptions) (TrackingOptions, error) {
+func normalizeTracking(opts TrackingOptions, fps float64) (TrackingOptions, error) {
 	if opts.MaxAge == 0 {
-		opts.MaxAge = DefaultMaxAge
+		opts.MaxAge = defaultMaxAgeFrames(fps)
 	}
 	if opts.MaxAge < 0 {
 		return TrackingOptions{}, fmt.Errorf("%w: MaxAge %d is negative", ErrInvalidTracking, opts.MaxAge)
@@ -809,9 +843,6 @@ func normalizeTracking(opts TrackingOptions) (TrackingOptions, error) {
 	}
 	if math.IsNaN(opts.MaxDistanceFraction) || math.IsInf(opts.MaxDistanceFraction, 0) {
 		return TrackingOptions{}, fmt.Errorf("%w: MaxDistanceFraction must be finite", ErrInvalidTracking)
-	}
-	if opts.MaxDistanceFraction == 0 {
-		opts.MaxDistanceFraction = DefaultMaxDistanceFraction
 	}
 	if opts.MaxDistanceFraction < 0 || opts.MaxDistanceFraction > 1 {
 		return TrackingOptions{}, fmt.Errorf("%w: MaxDistanceFraction %.3f is outside (0, 1]",

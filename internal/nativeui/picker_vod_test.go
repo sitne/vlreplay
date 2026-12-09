@@ -11,12 +11,16 @@ package nativeui
 
 import (
 	"errors"
+	"math"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/ingest"
+	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/vod"
 )
 
 // vodAnalyzeTestURL is the VOD URL the form tests type in.
@@ -146,6 +150,128 @@ func TestVODAnalyzeRequestCarriesTheInspectedVLRRoster(t *testing.T) {
 	}
 	if req.TeamAFirstHalfSide != "" {
 		t.Errorf("TeamAFirstHalfSide = %q, want empty without an inspected match", req.TeamAFirstHalfSide)
+	}
+}
+
+// TestVODAnalyzeRequestCarriesACompleteFiveVersusFiveRoster pins Stage 1's
+// replay.TeamSize: an inspected map's roster reaches the job request as two
+// complete teams of five, each player with their own agent slug.
+func TestVODAnalyzeRequestCarriesACompleteFiveVersusFiveRoster(t *testing.T) {
+	h := newPickerHarness(t)
+	maps := h.app.availableMaps()
+	if len(maps) == 0 {
+		t.Fatal("the app offers no maps to pick from")
+	}
+	agents := []string{"jett", "omen", "sova", "sage", "raze", "viper", "cypher", "reyna", "neon", "breach"}
+	roster := make([]ingest.VLRPlayerInfo, 0, replay.RosterSize)
+	for i := 0; i < replay.RosterSize; i++ {
+		team := "A"
+		if i >= replay.TeamSize {
+			team = "B"
+		}
+		roster = append(roster, ingest.VLRPlayerInfo{
+			Name:  "p" + strconv.Itoa(i+1),
+			Team:  team,
+			Agent: agents[i],
+		})
+	}
+	h.app.picker.vlr = &ingest.VLRInspectResult{
+		TeamA: "Alpha", TeamB: "Bravo",
+		Maps: []ingest.VLRMapInfo{{
+			MapIndex: 1, MapName: maps[0].name,
+			Players: roster, TeamAFirstHalfSide: "atk",
+		}},
+	}
+	h.app.picker.vodAnalyzeURL = vodAnalyzeTestURL
+	h.app.picker.vodAnalyzeStart = "0"
+	h.app.picker.vodAnalyzeEnd = "60"
+	h.app.picker.vodAnalyzeMap = maps[0].key
+
+	req, errMsg := h.app.vodAnalyzeRequest()
+	if errMsg != "" {
+		t.Fatalf("vodAnalyzeRequest: %s", errMsg)
+	}
+	if len(req.Players) != replay.RosterSize {
+		t.Fatalf("Players = %d, want a complete %d-player roster", len(req.Players), replay.RosterSize)
+	}
+	teams := map[string]int{}
+	for i, player := range req.Players {
+		teams[player.Team]++
+		if player.Name != roster[i].Name || player.Agent != roster[i].Agent {
+			t.Errorf("player %d = %+v, want %+v", i, player, roster[i])
+		}
+	}
+	if teams["A"] != replay.TeamSize || teams["B"] != replay.TeamSize {
+		t.Errorf("roster teams = %d A / %d B, want %d each", teams["A"], teams["B"], replay.TeamSize)
+	}
+
+	resolved, ok := ingest.VLRRosterForMap(h.app.picker.vlr, maps[0].name)
+	if !ok {
+		t.Fatal("VLRRosterForMap did not resolve the inspected map")
+	}
+	if len(resolved.TeamA) != replay.TeamSize || len(resolved.TeamB) != replay.TeamSize {
+		t.Errorf("resolved roster = %d A / %d B, want %d each",
+			len(resolved.TeamA), len(resolved.TeamB), replay.TeamSize)
+	}
+}
+
+// TestVODAnalyzeRequestFrameBudgetAcrossFPS pins that the form forwards the
+// requested rate unchanged at 1, 2 and 5 fps and that the implied frame count is
+// exactly duration*fps, so the extraction's vod.MaxFrames budget is the only
+// deterministic ceiling.
+func TestVODAnalyzeRequestFrameBudgetAcrossFPS(t *testing.T) {
+	h := newPickerHarness(t)
+	maps := h.app.availableMaps()
+	if len(maps) == 0 {
+		t.Fatal("the app offers no maps to pick from")
+	}
+	for _, fps := range []int{1, 2, 5} {
+		t.Run(strconv.Itoa(fps)+"fps", func(t *testing.T) {
+			// The longest range whose frames still fit the budget at this rate.
+			atBudgetSec := vod.MaxFrames / fps
+			cases := []struct {
+				durationSec int
+				wantFrames  int
+				fits        bool
+			}{
+				{atBudgetSec, atBudgetSec * fps, true},
+				{atBudgetSec + 1, (atBudgetSec + 1) * fps, false},
+			}
+			for _, tc := range cases {
+				p := &h.app.picker
+				p.vodAnalyzeURL = vodAnalyzeTestURL
+				p.vodAnalyzeStart = "0"
+				p.vodAnalyzeEnd = strconv.Itoa(tc.durationSec)
+				p.vodAnalyzeFPS = strconv.Itoa(fps)
+				p.vodAnalyzeMap = maps[0].key
+
+				req, errMsg := h.app.vodAnalyzeRequest()
+				if errMsg != "" {
+					t.Fatalf("%ds: vodAnalyzeRequest: %s", tc.durationSec, errMsg)
+				}
+				if req.FPS != float64(fps) {
+					t.Fatalf("FPS = %g, want the form's %d", req.FPS, fps)
+				}
+				duration := req.EndSec - req.StartSec
+				if duration != float64(tc.durationSec) {
+					t.Fatalf("range = %g s, want %d s", duration, tc.durationSec)
+				}
+				if frames := int(math.Ceil(duration * req.FPS)); frames != tc.wantFrames {
+					t.Errorf("%d fps, %d s: frames = %d, want %d", fps, tc.durationSec, frames, tc.wantFrames)
+				}
+				fits := tc.wantFrames <= vod.MaxFrames
+				if fits != tc.fits {
+					t.Errorf("%d fps, %d s: fits %d-frame budget = %v, want %v",
+						fps, tc.durationSec, vod.MaxFrames, fits, tc.fits)
+				}
+				// The same form fields always build the same request.
+				again, errMsg := h.app.vodAnalyzeRequest()
+				if errMsg != "" || !reflect.DeepEqual(req, again) {
+					t.Errorf("%d fps, %d s: second request = %+v (%q), want %+v",
+						fps, tc.durationSec, again, errMsg, req)
+				}
+			}
+		})
 	}
 }
 

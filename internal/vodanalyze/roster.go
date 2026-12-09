@@ -20,21 +20,18 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/replay"
 )
 
 const (
 	// rosterMergeGapSeconds is the longest silent gap between two same-role,
-	// same-agent tracks that still counts as one player: a fragment rejoining
-	// after a few seconds is the same player after a detection gap. Past a round
-	// boundary, two different players misread as the same agent would be joined.
-	rosterMergeGapSeconds = 15.0
-	// rosterMergeGapMinFrames keeps the window three samples wide at any rate.
-	rosterMergeGapMinFrames = 3
-	// rosterRoundSlotSeconds approximates one round cycle. vodanalyze stops
-	// before round segmentation, so coverage is counted in slots of this width;
-	// the count separates a whole-match player from a few dense rounds.
-	rosterRoundSlotSeconds = 120.0
+	// same-agent tracks that still count as one player.
+	rosterMergeGapSeconds = float64(replay.DefaultBuyPhaseMs) / 1000
+	// rosterRoundSlotSeconds approximates one round cycle: the buy phase plus
+	// the live round, so coverage separates a whole-match player from a few
+	// dense rounds.
+	rosterRoundSlotSeconds = float64(replay.DefaultBuyPhaseMs+replay.DefaultRoundMs) / 1000
 	// rosterIDAgentSeparator keeps the role and agent halves of a merge key
 	// apart. Agent slugs cannot contain a NUL byte.
 	rosterIDAgentSeparator = "\x00"
@@ -42,10 +39,19 @@ const (
 	// same-agent jump across the map inside it is two mislabeled players, not
 	// one player teleporting, unless the agent names a mobility ability.
 	rosterTeleportGapSeconds = 4.0
-	// rosterTeleportDistanceUV is the normalized map distance above which such
-	// a short-gap merge is refused.
-	rosterTeleportDistanceUV = 0.24
 )
+
+// rosterSpace is the map scale and identity context for physical checks. A
+// zero asset keeps the fallback scale and skips map links.
+type rosterSpace struct {
+	asset   *assets.MapAsset
+	mapSlug string
+	uvPerCm float64
+}
+
+func newRosterSpace(asset *assets.MapAsset, mapSlug string) rosterSpace {
+	return rosterSpace{asset: asset, mapSlug: mapSlug, uvPerCm: uvPerCmForMap(asset)}
+}
 
 // rosterTrack summarizes one track ID and the evidence the roster ranking uses.
 type rosterTrack struct {
@@ -91,11 +97,12 @@ type rosterPlayer struct {
 // the same role. Evidence is covered round slots times observed frames, then
 // summed score, then creation order, so the selection is deterministic.
 func trimRoster(frames []Frame, maxRoster int, fps float64) ([]Frame, RosterStats) {
-	return trimRosterWith(frames, maxRoster, fps, false, 0)
+	return trimRosterOn(frames, maxRoster, fps, newRosterSpace(nil, ""))
 }
 
-// trimRosterWith runs the roster bound; merged selects the half-aware ranking.
-func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, halfStartMs int64) ([]Frame, RosterStats) {
+// trimRosterOn runs the roster bound with the map scale and slug physical
+// identity checks need.
+func trimRosterOn(frames []Frame, maxRoster int, fps float64, space rosterSpace) ([]Frame, RosterStats) {
 	if maxRoster <= 0 || len(frames) == 0 {
 		return frames, RosterStats{}
 	}
@@ -104,13 +111,8 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 	if len(tracks) == 0 {
 		return frames, RosterStats{}
 	}
-	players := mergeRosterTracks(tracks, rosterMergeGapFrames(fps), normalizeFPS(fps))
-	var kept []*rosterPlayer
-	if merged {
-		kept = selectMergedRosterPlayers(players, maxRoster, mergedRosterCoverage(frames, players, slotFrames, halfStartMs))
-	} else {
-		kept = selectRosterPlayers(players, maxRoster)
-	}
+	players := mergeRosterTracks(tracks, rosterMergeGapFrames(fps), normalizeFPS(fps), space)
+	kept := selectRosterPlayers(players, maxRoster)
 
 	// Map every surviving ID to the player that represents it.
 	playerOf := make(map[string]*rosterPlayer, len(tracks))
@@ -150,7 +152,7 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 
 	// Second pass: attribute an unselected ID's observations to the nearest
 	// kept player inside the spatial gate; the rest is dropped.
-	gate := rosterRemapGate(fps)
+	gate := rosterRemapGate(fps, space.uvPerCm)
 	stats := RosterStats{TrackIDs: len(tracks), KeptPlayers: len(kept)}
 	for i, frame := range frames {
 		emitted := make(map[string]int, len(out[i].Agents))
@@ -161,7 +163,7 @@ func trimRosterWith(frames []Frame, maxRoster int, fps float64, merged bool, hal
 			if _, keep := playerOf[strings.TrimSpace(agent.ID)]; keep {
 				continue
 			}
-			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate, !merged)
+			player, point, ok := nearestRosterPlayer(kept, history, i, agent, gate, true)
 
 			if !ok {
 				stats.DroppedObservations++
@@ -208,10 +210,10 @@ type rosterPoint struct {
 }
 
 // rosterRemapGate returns the spatial attribution radius in normalised minimap
-// coordinates: the tracker's gate fraction at the 2 fps reference rate, widened
-// by 2/fps when the analysis samples less often.
-func rosterRemapGate(fps float64) float64 {
-	return DefaultMaxDistanceFraction * (gateReferenceFPS / normalizeFPS(fps))
+// coordinates: one sample of knife-run ground plus the tracker margin.
+func rosterRemapGate(fps, uvPerCm float64) float64 {
+	spec := replay.DefaultMobilitySpec()
+	return (spec.BaseSpeedCmPerSec.KnifeRun/normalizeFPS(fps) + spec.TrackerMarginCm) * uvPerCm
 }
 
 // nearestRosterPlayer finds the kept player whose recorded position is nearest
@@ -287,23 +289,15 @@ func absInt(v int) int {
 }
 
 // rosterMergeGapFrames converts rosterMergeGapSeconds into frames, so the window
-// follows the analysis clock, and keeps it at least rosterMergeGapMinFrames.
+// follows the analysis clock.
 func rosterMergeGapFrames(fps float64) int {
-	gap := int(math.Round(rosterMergeGapSeconds * normalizeFPS(fps)))
-	if gap < rosterMergeGapMinFrames {
-		gap = rosterMergeGapMinFrames
-	}
-	return gap
+	return int(math.Round(rosterMergeGapSeconds * normalizeFPS(fps)))
 }
 
 // rosterSlotFrames converts rosterRoundSlotSeconds into frames, so coverage
 // counts time rather than samples.
 func rosterSlotFrames(fps float64) int {
-	frames := int(math.Round(rosterRoundSlotSeconds * normalizeFPS(fps)))
-	if frames < 1 {
-		frames = 1
-	}
-	return frames
+	return int(math.Round(rosterRoundSlotSeconds * normalizeFPS(fps)))
 }
 
 // collectRosterTracks summarizes every ID of the analysis in first-seen order.
@@ -358,7 +352,7 @@ func collectRosterTracks(frames []Frame, slotFrames int) []*rosterTrack {
 // cluster becomes its representative. Inside one live round a same-agent jump
 // across the map is not a merge: two mislabeled non-mobility players would fuse
 // into a teleport, so those tracks stay separate.
-func mergeRosterTracks(tracks []*rosterTrack, gap int, fps float64) []*rosterPlayer {
+func mergeRosterTracks(tracks []*rosterTrack, gap int, fps float64, space rosterSpace) []*rosterPlayer {
 	players := make([]*rosterPlayer, 0, len(tracks))
 	groups := make(map[string][]*rosterTrack, len(tracks))
 	groupOrder := make([]string, 0, len(tracks))
@@ -395,7 +389,7 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int, fps float64) []*rosterPla
 				if tr.first-player.last-1 > gap {
 					continue
 				}
-				if isRosterTeleport(spec, tr, player, fps) {
+				if isRosterTeleport(spec, tr, player, fps, space) {
 					continue
 				}
 				// Attach to the nearest preceding player; ties go to the
@@ -426,15 +420,59 @@ func mergeRosterTracks(tracks []*rosterTrack, gap int, fps float64) []*rosterPla
 }
 
 // isRosterTeleport reports whether rejoining tr after player would move a
-// non-mobility agent across the map inside one live round.
-func isRosterTeleport(spec replay.MobilitySpec, tr *rosterTrack, player *rosterPlayer, fps float64) bool {
-	if float64(tr.first-player.last)/fps > rosterTeleportGapSeconds {
+// non-mobility agent beyond the world-cm envelope inside one live round.
+func isRosterTeleport(spec replay.MobilitySpec, tr *rosterTrack, player *rosterPlayer, fps float64, space rosterSpace) bool {
+	gapFrames := float64(tr.first-player.last) / normalizeFPS(fps)
+	if gapFrames > rosterTeleportGapSeconds {
 		return false
 	}
 	if replay.AgentHasMobility(spec, tr.agent) {
 		return false
 	}
-	return math.Hypot(tr.firstPos[0]-player.lastPos[0], tr.firstPos[1]-player.lastPos[1]) > rosterTeleportDistanceUV
+	dtMs := int64(math.Round(gapFrames * 1000))
+	if dtMs < 1 {
+		dtMs = 1
+	}
+	from, ok := rosterWorldPoint(player.lastPos, space.asset)
+	if !ok {
+		return false
+	}
+	to, ok := rosterWorldPoint(tr.firstPos, space.asset)
+	if !ok {
+		return false
+	}
+	check := replay.CheckPhysicalMoveEnvelope(spec, replay.MoveCheckInput{
+		AgentName: tr.agent,
+		MapSlug:   space.mapSlug,
+		FromCm:    from,
+		ToCm:      to,
+		DtMs:      dtMs,
+	}, false)
+	return !check.Plausible
+}
+
+// rosterWorldPoint converts normalised map coordinates to world centimetres,
+// the inverse of viewer.WorldToRawUV.
+func rosterWorldPoint(pos [2]float64, mapAsset *assets.MapAsset) ([2]float64, bool) {
+	if math.IsNaN(pos[0]) || math.IsNaN(pos[1]) || math.IsInf(pos[0], 0) || math.IsInf(pos[1], 0) {
+		return [2]float64{}, false
+	}
+	if mapAsset == nil {
+		return [2]float64{pos[0] / fallbackUVPerCm, pos[1] / fallbackUVPerCm}, true
+	}
+	xm, ym := mapAsset.XMultiplier, mapAsset.YMultiplier
+	if xm == 0 || math.IsNaN(xm) || math.IsInf(xm, 0) {
+		xm = fallbackUVPerCm
+	}
+	if ym == 0 || math.IsNaN(ym) || math.IsInf(ym, 0) {
+		ym = -fallbackUVPerCm
+	}
+	worldX := (pos[1] - mapAsset.YScalarToAdd) / ym
+	worldY := (pos[0] - mapAsset.XScalarToAdd) / xm
+	if math.IsNaN(worldX) || math.IsInf(worldX, 0) || math.IsNaN(worldY) || math.IsInf(worldY, 0) {
+		return [2]float64{}, false
+	}
+	return [2]float64{worldX, worldY}, true
 }
 
 // newRosterPlayer starts a player from one track.

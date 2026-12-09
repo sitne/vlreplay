@@ -366,6 +366,172 @@ func TestOvertime(t *testing.T) {
 	}
 }
 
+func TestHalftimeBoundaryContract(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	atk, def := 0, 0
+	for round := 0; round < 13; round++ {
+		observations = addRound(observations, &tMs, atk, def, WinnerAtk)
+		atk++
+	}
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 13 {
+		t.Fatalf("got %d rounds, want 13: %+v", len(got), got)
+	}
+	for i, round := range got {
+		if round.Number != i+1 {
+			t.Errorf("round %d Number = %d, want %d", i, round.Number, i+1)
+		}
+	}
+	if got[11].Number != 12 || got[12].Number != 13 {
+		t.Fatalf("halftime rounds = R%d, R%d; want R12, R13", got[11].Number, got[12].Number)
+	}
+	if got[11].EndMs != got[12].StartMs {
+		t.Errorf("R12 end %d != R13 start %d", got[11].EndMs, got[12].StartMs)
+	}
+	start, ok := HalftimeStartMs(got)
+	if !ok {
+		t.Fatal("HalftimeStartMs found no second half")
+	}
+	if start != got[12].StartMs {
+		t.Errorf("HalftimeStartMs = %d, want R13 start %d", start, got[12].StartMs)
+	}
+	if HalftimeRound != OvertimeEntryScore+1 {
+		t.Errorf("HalftimeRound = %d, want OvertimeEntryScore+1", HalftimeRound)
+	}
+	if HalftimeRound != 13 {
+		t.Errorf("HalftimeRound = %d, want 13", HalftimeRound)
+	}
+}
+
+func TestSideSwappedForRound(t *testing.T) {
+	cases := []struct {
+		round int
+		want  bool
+	}{
+		{1, false}, {12, false},
+		{13, true}, {24, true},
+		{25, false}, {26, true}, {27, false}, {28, true}, {29, false}, {30, true},
+	}
+	for _, tc := range cases {
+		if got := SideSwappedForRound(tc.round); got != tc.want {
+			t.Errorf("SideSwappedForRound(%d) = %v, want %v", tc.round, got, tc.want)
+		}
+	}
+}
+
+func TestScoreSumAndWinnerMonotonic(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	atk, def := 0, 0
+	for round := 0; round < 24; round++ {
+		winner := WinnerAtk
+		if round%2 == 1 {
+			winner = WinnerDef
+		}
+		observations = addRound(observations, &tMs, atk, def, winner)
+		if winner == WinnerAtk {
+			atk++
+		} else {
+			def++
+		}
+	}
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 24 {
+		t.Fatalf("got %d rounds, want 24: %+v", len(got), got)
+	}
+	previousAtk, previousDef := 0, 0
+	for i, round := range got {
+		if round.Number != i+1 {
+			t.Errorf("round %d Number = %d, want %d", i, round.Number, i+1)
+		}
+		if previousAtk+previousDef != round.Number-1 {
+			t.Errorf("round %d carried score %d-%d sums to %d, want Number-1 = %d",
+				i, previousAtk, previousDef, previousAtk+previousDef, round.Number-1)
+		}
+		if round.Winner == "" {
+			t.Errorf("round %d has no winner", i)
+			continue
+		}
+		if round.ScoreAtk+round.ScoreDef != round.Number {
+			t.Errorf("round %d score %d-%d sums to %d, want Number %d",
+				i, round.ScoreAtk, round.ScoreDef, round.ScoreAtk+round.ScoreDef, round.Number)
+		}
+		deltaAtk := round.ScoreAtk - previousAtk
+		deltaDef := round.ScoreDef - previousDef
+		if deltaAtk+deltaDef != 1 {
+			t.Errorf("round %d score moved by %d+%d, want exactly one winner", i, deltaAtk, deltaDef)
+		}
+		if round.Winner == WinnerAtk && deltaAtk != 1 || round.Winner == WinnerDef && deltaDef != 1 {
+			t.Errorf("round %d winner %q does not match score delta %d-%d", i, round.Winner, deltaAtk, deltaDef)
+		}
+		previousAtk, previousDef = round.ScoreAtk, round.ScoreDef
+	}
+}
+
+func TestOvertimeWinByTwo(t *testing.T) {
+	scores := []struct {
+		atk, def int
+		want     bool
+	}{
+		{13, 11, true}, {13, 12, false}, {12, 11, false}, {12, 12, false},
+		{14, 12, true}, {14, 13, false},
+		{24, 24, false}, {25, 24, false}, {26, 24, true},
+		{30, 29, false}, {31, 29, true},
+	}
+	for _, tc := range scores {
+		score := scorePair{atk: tc.atk, def: tc.def}
+		if got := scoreWinsMap(score); got != tc.want {
+			t.Errorf("scoreWinsMap(%d-%d) = %v, want %v", tc.atk, tc.def, got, tc.want)
+		}
+		if got := scoreDecidesMap(scoreEvent{atk: tc.atk, def: tc.def}); got != tc.want {
+			t.Errorf("scoreDecidesMap(%d-%d) = %v, want %v", tc.atk, tc.def, got, tc.want)
+		}
+	}
+
+	build := func(atk, def int) []Round {
+		var (
+			observations []Observation
+			tMs          int64
+		)
+		observations = addRound(observations, &tMs, atk, def, WinnerAtk)
+		observations = addRound(observations, &tMs, atk+1, def, WinnerAtk)
+		got, err := Estimate(observations, Options{})
+		if err != nil {
+			t.Fatalf("Estimate(%d-%d): %v", atk, def, err)
+		}
+		return got
+	}
+	for _, start := range []scorePair{{atk: 12, def: 12}, {atk: 24, def: 24}} {
+		got := build(start.atk, start.def)
+		if len(got) != 2 {
+			t.Fatalf("overtime from %d-%d gave %d rounds, want 2: %+v", start.atk, start.def, len(got), got)
+		}
+		first := scorePair{atk: got[0].ScoreAtk, def: got[0].ScoreDef}
+		second := scorePair{atk: got[1].ScoreAtk, def: got[1].ScoreDef}
+		if scoreWinsMap(first) {
+			t.Errorf("%d-%d should continue overtime", first.atk, first.def)
+		}
+		if !scoreWinsMap(second) {
+			t.Errorf("%d-%d should end overtime by two", second.atk, second.def)
+		}
+		if got[0].Number != start.atk+start.def+1 || got[1].Number != start.atk+start.def+2 {
+			t.Errorf("overtime numbers = R%d, R%d; want R%d, R%d",
+				got[0].Number, got[1].Number, start.atk+start.def+1, start.atk+start.def+2)
+		}
+	}
+}
+
 func TestScoreJumpDoesNotFabricateRounds(t *testing.T) {
 	var (
 		observations []Observation

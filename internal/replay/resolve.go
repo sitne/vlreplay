@@ -94,14 +94,9 @@ func resolveMapAsset(mapKey string, meta *assets.Metadata) *assets.MapAsset {
 	return best
 }
 
-// ResolveMapAsset resolves a map key — a VOD slug such as "ascent", a display
-// name, or a mapsByUrl key — to its asset entry, with the same matching rules
-// resolveMapAsset applies when the loaders map a bundle's mapUrl. It returns nil
-// when the metadata does not describe the map.
-//
-// It is exported for producers that build a bundle outside this package: a
-// converter needs the map's calibration multipliers to turn normalised minimap
-// coordinates back into world centimetres.
+// ResolveMapAsset resolves a map key (a VOD slug, display name or mapsByUrl
+// key) to its asset entry, with the same rules resolveMapAsset applies when
+// the loaders map a bundle's mapUrl; nil means the metadata has no such map.
 func ResolveMapAsset(mapKey string, meta *assets.Metadata) *assets.MapAsset {
 	return resolveMapAsset(mapKey, meta)
 }
@@ -270,6 +265,25 @@ func init() {
 	reconSlugs = stringSet(cat.Recons...)
 	flashSlugs = stringSet(cat.Flashes...)
 	mollySlugs = stringSet(cat.Mollies...)
+}
+
+// SmokeDurationRangeMs returns the shortest and longest circular smoke
+// lifetime declared in abilities.json.
+func SmokeDurationRangeMs() (minMs, maxMs int64) {
+	have := false
+	for _, def := range smokeDefaults {
+		if def.durMs <= 0 {
+			continue
+		}
+		if !have || def.durMs < minMs {
+			minMs = def.durMs
+		}
+		if !have || def.durMs > maxMs {
+			maxMs = def.durMs
+		}
+		have = true
+	}
+	return minMs, maxMs
 }
 
 func stringSet(values ...string) map[string]struct{} {

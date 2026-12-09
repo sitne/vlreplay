@@ -78,48 +78,46 @@ func regulationObservations(t *testing.T, count int) []Observation {
 	return observations
 }
 
-// TestGuardContinuesIntoOvertimeAndStopsAtTwentyFive follows 12-12 past 13 and
-// 14 wins: once both sides reached 12 the regulation score decides nothing, and
-// the map runs to the overtime score.
-func TestGuardContinuesIntoOvertimeAndStopsAtTwentyFive(t *testing.T) {
-	var (
-		observations []Observation
-		tMs          int64
-	)
-	atk, def := 12, 12
-	// Two overtime rounds split the score (13-13), then the attacker takes one
-	// more for 14-12. None of these may stop the analysis.
-	observations = addRound(observations, &tMs, atk, def, WinnerAtk)
-	observations = addRound(observations, &tMs, atk+1, def, WinnerDef)
-	observations = addRound(observations, &tMs, atk+1, def+1, WinnerAtk)
-	if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
-		t.Fatalf("guard stopped at 14-12 overtime: %+v", stop)
-	}
+// TestGuardContinuesIntoOvertimeAndStopsOnWinByTwo pins unbounded overtime:
+// 12-12 -> 13-12 continues, 14-12 ends; 24-24 -> 25-24 continues, 26-24 ends.
+func TestGuardContinuesIntoOvertimeAndStopsOnWinByTwo(t *testing.T) {
+	t.Run("12-12 to 14-12", func(t *testing.T) {
+		var (
+			observations []Observation
+			tMs          int64
+		)
+		observations = addRound(observations, &tMs, 12, 12, WinnerAtk)
+		if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
+			t.Fatalf("guard stopped at 13-12 overtime: %+v", stop)
+		}
+		observations = addRound(observations, &tMs, 13, 12, WinnerAtk)
+		stop, ok := feedGuard(t, observations, StopOptions{})
+		if !ok || stop.Reason != StopReasonScore {
+			t.Fatalf("guard did not stop at 14-12: %+v, %v", stop, ok)
+		}
+		if want := firstObservationWithScore(observations, 14); stop.TMs != want {
+			t.Errorf("stop TMs = %d, want the first 14-score observation %d", stop.TMs, want)
+		}
+	})
 
-	// Continue alternating until the attacker reaches 25-24.
-	atk, def = 14, 13
-	for atk < OvertimeWinScore {
-		winner := WinnerAtk
-		if (atk+def)%2 == 1 {
-			winner = WinnerDef
+	t.Run("24-24 to 26-24", func(t *testing.T) {
+		var (
+			observations []Observation
+			tMs          int64
+		)
+		observations = addRound(observations, &tMs, 24, 24, WinnerAtk)
+		if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
+			t.Fatalf("guard stopped at 25-24 overtime: %+v", stop)
 		}
-		observations = addRound(observations, &tMs, atk, def, winner)
-		if winner == WinnerAtk {
-			atk++
-		} else {
-			def++
+		observations = addRound(observations, &tMs, 25, 24, WinnerAtk)
+		stop, ok := feedGuard(t, observations, StopOptions{})
+		if !ok || stop.Reason != StopReasonScore {
+			t.Fatalf("guard did not stop at 26-24: %+v, %v", stop, ok)
 		}
-	}
-	stop, ok := feedGuard(t, observations, StopOptions{})
-	if !ok {
-		t.Fatalf("guard did not stop at the overtime score %d-%d", atk, def)
-	}
-	if stop.Reason != StopReasonScore {
-		t.Errorf("reason = %q, want %q", stop.Reason, StopReasonScore)
-	}
-	if want := firstObservationWithScore(observations, OvertimeWinScore); stop.TMs != want {
-		t.Errorf("stop TMs = %d, want the first %d-score observation %d", stop.TMs, OvertimeWinScore, want)
-	}
+		if want := firstObservationWithScore(observations, 26); stop.TMs != want {
+			t.Errorf("stop TMs = %d, want the first 26-score observation %d", stop.TMs, want)
+		}
+	})
 }
 
 // readableOutage builds a readable prefix at one observation per second
@@ -204,8 +202,11 @@ func TestGuardStopsOnThePostMatchScreenAfterTheDecidingScore(t *testing.T) {
 	if stop, ok := feedGuard(t, readableOutage(5, 12, 12, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); ok {
 		t.Fatalf("guard stopped at 12-12 before the overtime target: %+v", stop)
 	}
-	if stop, ok := feedGuard(t, readableOutage(5, OvertimeWinScore, 24, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); !ok || stop.Reason != StopReasonHUDMissing {
+	if stop, ok := feedGuard(t, readableOutage(5, 14, 12, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); !ok || stop.Reason != StopReasonHUDMissing {
 		t.Fatalf("guard did not stop after the overtime score: %+v, %v", stop, ok)
+	}
+	if stop, ok := feedGuard(t, readableOutage(5, 25, 24, DefaultDecidedHUDOutageFrames), StopOptions{FPS: 1}); ok {
+		t.Fatalf("guard stopped at 25-24 before the win-by-two target: %+v", stop)
 	}
 }
 

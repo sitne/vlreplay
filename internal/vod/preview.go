@@ -34,12 +34,14 @@ type PreviewDecoder struct {
 	FFmpeg      string
 	DecodeFrame func(ctx context.Context, source string, sec float64) (*image.RGBA, error)
 
-	mu         sync.Mutex
-	cache      map[int64]*image.RGBA
-	order      []int64
-	pendingSec float64
-	pending    bool
-	closed     bool
+	mu          sync.Mutex
+	cache       map[int64]*image.RGBA
+	order       []int64
+	pendingKey  int64
+	pending     bool
+	inflightKey int64
+	inflight    bool
+	closed      bool
 	started    bool
 	err        error
 	wake       chan struct{}
@@ -73,7 +75,12 @@ func (d *PreviewDecoder) FrameAt(sec float64) (*image.RGBA, bool) {
 		return img, true
 	}
 	d.startLocked()
-	d.pendingSec = float64(key) / 1000
+	if d.inflight && d.inflightKey == key {
+		d.pending = false
+		d.mu.Unlock()
+		return nil, false
+	}
+	d.pendingKey = key
 	d.pending = true
 	select {
 	case d.wake <- struct{}{}:
@@ -147,8 +154,15 @@ func (d *PreviewDecoder) loop(ctx context.Context) {
 				d.mu.Unlock()
 				break
 			}
-			sec := d.pendingSec
+			key := d.pendingKey
 			d.pending = false
+			if _, ok := d.cache[key]; ok {
+				d.mu.Unlock()
+				continue
+			}
+			d.inflight = true
+			d.inflightKey = key
+			sec := float64(key) / 1000
 			source := d.Source
 			decode := d.DecodeFrame
 			ffmpeg := d.FFmpeg
@@ -168,11 +182,12 @@ func (d *PreviewDecoder) loop(ctx context.Context) {
 			}
 
 			d.mu.Lock()
+			d.inflight = false
 			if err != nil {
 				d.err = err
 			} else if img != nil {
 				d.err = nil
-				d.storeLocked(PreviewFrameMs(sec), img)
+				d.storeLocked(key, img)
 			}
 			more := d.pending && !d.closed
 			d.mu.Unlock()

@@ -22,6 +22,9 @@ const (
 	economyEarlyMaxSec = 105
 	economyLateMinSec  = 70
 	economyLateMaxSec  = 102
+
+	timerOutageGapMs        = 10000
+	timerRedWarningFraction = 0.10
 )
 
 type cardEconomySample struct {
@@ -60,6 +63,12 @@ type hudSampler struct {
 	leftStartDefVotes int
 	leftStartAtkVotes int
 
+	haveTimerRead   bool
+	lastTimerReadMs int64
+	timerMissed     bool
+	phaseScore      [2]int
+	havePhaseScore  bool
+
 	sampleEconomy bool
 	economies     []cardEconomySample
 	lastEconMs    int64
@@ -84,10 +93,27 @@ func newHUDSampler(reader OCR, layout hudocr.Layout, maxConsecutive int, guard *
 // errors are counted, and the frame is still represented by a timestamp-only
 // observation so the observation timeline keeps the run's end.
 func (h *hudSampler) observe(ctx context.Context, tMs int64, frame image.Image) {
+	prevAtk, prevDef, hadScore := h.phaseScore[0], h.phaseScore[1], h.havePhaseScore
 	timer, timerOK := h.readTimer(ctx, frame)
 	attacker, defender, scoreOK := h.readScore(ctx, frame)
 	if timerOK {
-		h.phase.update(timer)
+		signal := timerSignal{
+			afterGap:     !h.haveTimerRead || h.timerMissed || tMs-h.lastTimerReadMs > timerOutageGapMs,
+			scoreChanged: scoreOK && hadScore && (attacker != prevAtk || defender != prevDef),
+		}
+		if timer > 0 && timer <= BuyPhaseSeconds {
+			signal.timerRed = timerWarningRed(frame, h.layout.Timer.Bounds(frame.Bounds()))
+		}
+		h.phase.update(timer, signal)
+		h.haveTimerRead = true
+		h.lastTimerReadMs = tMs
+		h.timerMissed = false
+	} else {
+		h.timerMissed = true
+	}
+	if scoreOK {
+		h.phaseScore = [2]int{attacker, defender}
+		h.havePhaseScore = true
 	}
 
 	observation := rounds.Observation{TMs: tMs, BuyPhase: h.phase.current()}
@@ -397,19 +423,25 @@ func crop(frame image.Image, bounds image.Rectangle) image.Image {
 
 // phaseTracker derives the buy-phase flag from the round timer.
 //
-// The HUD timer shows the buy countdown in the same field as the live countdown,
-// so the phase is not a separate text field. A reset from near zero into the
-// 0:30 window starts the buy phase; a reading above 0:30 starts the live phase.
-// A decreasing timer never changes the phase, and a small increase (an OCR
-// misread inside a phase) is ignored because it does not start near zero.
+// The HUD timer shows the buy countdown in the same field as the live
+// countdown. A reading above 0:30 starts the live phase; a rise from near zero
+// into the buy window starts the buy phase. A buy-window reading after a timer
+// outage or score change is equally a round start, since the broadcast can hide
+// the rising edge; a clearly red timer ROI vetoes it as the spike warning.
 type phaseTracker struct {
 	buy       bool
 	lastTimer int
 	haveTimer bool
 }
 
+type timerSignal struct {
+	afterGap     bool
+	scoreChanged bool
+	timerRed     bool
+}
+
 // update feeds one timer reading and advances the phase.
-func (p *phaseTracker) update(timer int) {
+func (p *phaseTracker) update(timer int, signal timerSignal) {
 	switch {
 	case timer > BuyPhaseSeconds:
 		p.buy = false
@@ -417,9 +449,31 @@ func (p *phaseTracker) update(timer int) {
 		p.lastTimer <= buyPhaseResetTolerance &&
 		timer >= BuyPhaseSeconds-buyPhaseResetTolerance:
 		p.buy = true
+	case timer > 0 && timer <= BuyPhaseSeconds && !signal.timerRed &&
+		(p.haveTimer && timer > p.lastTimer && p.lastTimer <= buyPhaseResetTolerance ||
+			signal.afterGap || signal.scoreChanged):
+		p.buy = true
 	}
 	p.lastTimer = timer
 	p.haveTimer = true
+}
+
+func timerWarningRed(frame image.Image, bounds image.Rectangle) bool {
+	if frame == nil || bounds.Empty() {
+		return false
+	}
+	red, total := 0, 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r16, g16, b16, _ := frame.At(x, y).RGBA()
+			r, g, b := int(r16>>8), int(g16>>8), int(b16>>8)
+			total++
+			if r >= 120 && r-g >= 60 && r-b >= 60 {
+				red++
+			}
+		}
+	}
+	return total > 0 && float64(red)/float64(total) >= timerRedWarningFraction
 }
 
 // current returns the phase the latest observation belongs to.

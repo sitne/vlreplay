@@ -8,42 +8,41 @@
 //
 // The output is the same format internal/vrf writes, so replay.Load reads it,
 // replay.Validate checks it and the existing viewer draws it without a
-// VOD-specific code path. The broadcast Side-HUD, kill feed, spike marker and
-// minimap supply kills, health, economy, spike plants/defuses/explosions and
-// smokes; what they do not show is left out rather than invented. Pose yaw
-// comes from the minimap marker's facing vector when the tracker reports one,
-// and round sides follow VALORANT's halftime and overtime swap schedule.
+// VOD-specific code path. The Side-HUD, kill feed, spike marker and minimap
+// supply kills, health, economy, plants/defuses/explosions and smokes; what they
+// do not show is left out rather than invented. Pose yaw comes from the minimap
+// marker's facing vector when the tracker reports one, and round sides follow
+// VALORANT's halftime and overtime swap schedule.
 package vodreplay
 
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"sort"
 	"strings"
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/library"
+	"github.com/sitne/vlreplay/internal/minimap"
 	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
 
-// Build defaults.
 const (
-	// DefaultBuyPhaseMs is the freezetime used when a StartBuy round does not
-	// carry a barrier drop of its own: VALORANT's buy phase runs 30 seconds,
-	// so the live round starts that long after the round resets. It is a
+	// DefaultBuyPhaseMs is the freezetime assumed for a StartBuy round with no
+	// observed barrier drop: VALORANT's buy phase runs 30 seconds. It is a
 	// default, not a measurement; Build reports it as a warning.
 	DefaultBuyPhaseMs int64 = 30_000
 	// DefaultFrameStepMs is the movement binary's frame step. 40 ms is 25 Hz,
 	// the rate every other bundle in the library uses, and replay's sampler
 	// interpolates between those frames.
 	DefaultFrameStepMs int64 = 40
-	// DefaultMaxSampleGapMs is how far a movement frame may sit from the
-	// nearest tracked sample and still count as a live position. vodanalyze
-	// samples at 2 Hz by default, so a gap of five frames is a short occlusion
-	// and a longer one means the track is not in this round at all.
+	// DefaultMaxSampleGapMs is how far a movement frame may sit from the nearest
+	// tracked sample. vodanalyze samples at 2 Hz, so five frames is a short
+	// occlusion and a longer gap means the track is not in this round at all.
 	DefaultMaxSampleGapMs int64 = 2_500
 
 	blankLeadWindowMs int64 = 5_000
@@ -81,8 +80,7 @@ var (
 	// binary format can describe.
 	ErrRoundTooLong = errors.New("vodreplay: round is too long for a movement binary")
 	// ErrTooManyPlayers reports a tracked roster larger than the bundle's
-	// replay.RosterSize player slots. The movement binary can carry up to
-	// maxRosterPlayers (64), but the bundle's state arrays are the tighter limit.
+	// replay.RosterSize player slots (the movement binary itself allows 64).
 	ErrTooManyPlayers = errors.New("vodreplay: too many tracked players for the bundle")
 )
 
@@ -92,15 +90,15 @@ type Options struct {
 	// missing and required.
 	Dir string
 
-	// ReplayID identifies the bundle in the library. Empty derives an ID from
-	// the map name; pass a stable, unique ID in production.
-	ReplayID string
-	// MatchID is copied into the bundle verbatim.
-	MatchID string
-	// Branch is the VLR.gg branch label, copied verbatim.
-	Branch string
-	// TimestampUTC is the recording time, copied verbatim.
-	TimestampUTC string
+	// ReplayID, MatchID, Branch and TimestampUTC are copied into the bundle.
+	// SourceVODURL and SourceVODStartSec are the VOD page and the start offset
+	// on the VOD clock, copied into the bundle for the in-app preview pane.
+	ReplayID          string
+	MatchID           string
+	Branch            string
+	TimestampUTC      string
+	SourceVODURL      string
+	SourceVODStartSec float64
 
 	// BuyPhaseMs is the freezetime assumed for a StartBuy round that carries
 	// no observed barrier drop of its own. Zero selects DefaultBuyPhaseMs;
@@ -112,6 +110,15 @@ type Options struct {
 	// MaxSampleGapMs is how far a movement frame may sit from the nearest
 	// tracked sample. Zero selects DefaultMaxSampleGapMs.
 	MaxSampleGapMs int64
+
+	// MapImage is the minimap texture Build derives the walkable grid from.
+	// The grid routes interpolated positions around walls instead of through
+	// them. When MapImage is nil and Store is non-nil, the texture is loaded
+	// from the asset store; a texture that cannot be loaded leaves the grid
+	// unset, which keeps the straight-line interpolation.
+	MapImage image.Image
+	// Store loads the map minimap when MapImage is nil.
+	Store *assets.Store
 
 	RosterPlayers      []RosterPlayer
 	TeamAFirstHalfSide string
@@ -170,6 +177,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 
 	cfg := buildConfig{
 		mapAsset:  mapAsset,
+		nav:       newNavGrid(resolveMapImage(opts, analysis.MapName)),
 		frameStep: opts.FrameStepMs,
 		maxGap:    opts.MaxSampleGapMs,
 		buyPhase:  opts.BuyPhaseMs,
@@ -208,12 +216,13 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		// before the bundle is written: the viewer draws a partial roster.
 		warnings.add("the analysis tracked %d agents; a full round has %d", len(players), replay.RosterSize)
 	}
-	bundleRounds := buildRounds(roundInput, cfg.buyPhase, opts.BuyPhaseMs == 0, tracks, warnings)
+	bundleRounds, startKinds := buildRoundsWithStartKinds(roundInput, cfg.buyPhase, opts.BuyPhaseMs == 0, tracks, warnings)
 	duration := bundleDuration(analysis, bundleRounds)
 	if duration <= 0 {
 		duration = 1
 	}
-	hpTimeline, kills, plantedEvents, deathByRound := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, mapAsset)
+	hpTimeline, kills, plantedEvents, deathByRound := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, mapAsset, cfg.buyPhase, startKinds, warnings)
+	cfg.deathByRound = deathByRound
 	economyTimeline := fuseCardEconomy(opts.CardEconomies, analysis, bundleRounds, players, deathByRound, &hpTimeline)
 	carrierTimeline := buildSpikeCarrierTimeline(analysis, bundleRounds, players, tracks, plantedEvents, deathByRound, mapAsset)
 	smokeAbilities := buildMinimapSmokes(analysis, bundleRounds, players, duration, mapAsset)
@@ -249,6 +258,10 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		},
 		DefaultCustomNames: defaultCustomNames,
 	}
+	if url := strings.TrimSpace(opts.SourceVODURL); url != "" {
+		bundle.SourceVODURL = url
+		bundle.SourceVODStartSec = opts.SourceVODStartSec
+	}
 
 	if err := writeBundle(dir, bundle, tracks, cfg, warnings); err != nil {
 		return nil, err
@@ -261,11 +274,30 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 
 // buildConfig is Options after defaulting plus the resolved map asset.
 type buildConfig struct {
-	mapAsset  *assets.MapAsset
-	players   []replay.Player
-	frameStep int64
-	maxGap    int64
-	buyPhase  int64
+	mapAsset     *assets.MapAsset
+	nav          *navGrid
+	players      []replay.Player
+	frameStep    int64
+	maxGap       int64
+	buyPhase     int64
+	deathByRound []map[int]int64
+}
+
+// resolveMapImage returns the caller's map texture, or the map's minimap from
+// the asset store when only the store was supplied. A load failure is not fatal:
+// the build then runs without a walkable grid.
+func resolveMapImage(opts Options, mapName string) image.Image {
+	if opts.MapImage != nil {
+		return opts.MapImage
+	}
+	if opts.Store == nil {
+		return nil
+	}
+	img, err := minimap.LoadMapIcon(opts.Store, mapName)
+	if err != nil {
+		return nil
+	}
+	return img
 }
 
 // agentVote counts how often the detector named one agent for one track and
@@ -394,13 +426,11 @@ func mostVotedRole(votes map[string]int) string {
 	return best
 }
 
-// disambiguateDuplicateAgents reports players of the same side that carry the
-// same agent label and marks the duplicates in their display names. One team
-// picks each agent at most once, so at least one of the labels is wrong; the
-// bundle is still written because its positions are real, and the players stay
-// separate. The " (2)" suffix makes the ambiguity visible instead of presenting
-// the second player as a different agent, while the first player keeps the plain
-// most-voted name.
+// disambiguateDuplicateAgents reports same-side players carrying the same agent
+// label and marks the duplicates (" (2)") in their display names. One team picks
+// each agent at most once, so at least one label is wrong; the bundle is still
+// written because its positions are real and the players stay separate, while
+// the first player keeps the plain most-voted name.
 func disambiguateDuplicateAgents(players []replay.Player, warnings *warningList) {
 	type group struct {
 		indices []int
@@ -487,8 +517,13 @@ func startTeamOf(role string) string {
 }
 
 // buildRounds maps the detected rounds onto the bundle shape, in start order so
-// replay's round lookup stays correct. Only a StartBuy round gets a buy phase.
+// replay's round lookup stays correct. A video-start round may get a buy phase.
 func buildRounds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks [][]trackPoint, warnings *warningList) []replay.Round {
+	out, _ := buildRoundsWithStartKinds(input, buyPhase, estimateBuy, tracks, warnings)
+	return out
+}
+
+func buildRoundsWithStartKinds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks [][]trackPoint, warnings *warningList) ([]replay.Round, []rounds.StartKind) {
 	ordered := make([]rounds.Round, len(input))
 	copy(ordered, input)
 	orderedBefore := false
@@ -504,6 +539,7 @@ func buildRounds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks 
 	}
 
 	out := make([]replay.Round, 0, len(ordered))
+	kinds := make([]rounds.StartKind, 0, len(ordered))
 	for i, round := range ordered {
 		resetMs := round.StartMs
 		if resetMs < 0 {
@@ -524,15 +560,22 @@ func buildRounds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks 
 				}
 			}
 		}
+		number := round.Number
+		if number <= 0 {
+			number = i + 1
+		}
 		buyEndMs := resolveBuyEndMs(round, resetMs, endMs, buyPhase)
 		if estimateBuy && round.BuyEndMs <= resetMs && round.StartKind == rounds.StartBuy {
 			warnings.add("buyEndMs was estimated as round start + %d ms: the round input carries no buy timing",
 				buyPhase)
 		}
-		number := round.Number
-		if number <= 0 {
-			number = i + 1
+		if round.StartKind == rounds.StartStream && buyEndMs == resetMs && buyPhase > 0 &&
+			endMs-resetMs > replay.DefaultRoundMs {
+			buyEndMs = minI64(resetMs+buyPhase, endMs)
+			warnings.add("round %d starts with the video %d ms before its end; its buy phase was estimated as %d ms so the barrier drop stays visible",
+				number, endMs-resetMs, buyEndMs-resetMs)
 		}
+		kinds = append(kinds, round.StartKind)
 		// The round detector's confidence is a heuristic, not a probability,
 		// and it is not part of the bundle shape. Keep a low one visible so a
 		// caller does not mistake a guessed boundary or result for a measured
@@ -563,7 +606,7 @@ func buildRounds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks 
 			MovementFile:       fmt.Sprintf("rounds/r%02d.bin", i),
 		})
 	}
-	return out
+	return out, kinds
 }
 
 func resolveBuyEndMs(round rounds.Round, resetMs, endMs, buyPhase int64) int64 {
@@ -645,7 +688,7 @@ func winningSide(winner string) *string {
 }
 
 // bundleDuration is the replay's length: the end of its last round, extended to
-// the last analyzed frame when the tracks outlast the rounds.
+// the last analyzed frame.
 func bundleDuration(analysis *vodanalyze.Analysis, rounds []replay.Round) int64 {
 	var end int64
 	for i := range analysis.Frames {
@@ -661,8 +704,7 @@ func bundleDuration(analysis *vodanalyze.Analysis, rounds []replay.Round) int64 
 	return end
 }
 
-// resolveReplayID returns the caller's ID, or a map-derived one for a caller
-// that did not name the bundle.
+// resolveReplayID returns the caller's ID, or a map-derived one.
 func resolveReplayID(requested string, mapAsset *assets.MapAsset) string {
 	if id := strings.TrimSpace(requested); id != "" {
 		return id
@@ -689,6 +731,9 @@ type warningList struct {
 
 // add records one warning.
 func (w *warningList) add(format string, args ...any) {
+	if w == nil {
+		return
+	}
 	message := fmt.Sprintf(format, args...)
 	if w.seen == nil {
 		w.seen = make(map[string]bool)

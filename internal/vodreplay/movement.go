@@ -63,16 +63,31 @@ func normToWorld(u, v float64, m *assets.MapAsset) (float64, float64, bool) {
 	return worldX, worldY, true
 }
 
+// walkEnvelope is an alive player's physically possible travel budget: the
+// agent's maximum normal speed plus the tracker's margin, on the same scale the
+// trajectory lint measures a walkable gap with.
+type walkEnvelope struct {
+	maxSpeedCmPerSec float64
+	marginCm         float64
+	nav              *navGrid
+	mapAsset         *assets.MapAsset
+}
+
+// reachCm is how far the player can travel in dtMs.
+func (w walkEnvelope) reachCm(dtMs int64) float64 {
+	return w.maxSpeedCmPerSec*float64(dtMs)/1000.0 + w.marginCm
+}
+
 // movementBinary encodes one round's movement track for every player slot.
 //
 // The frame grid starts at the round's reset time and steps at cfg.frameStep for
-// as long as the round lasts. A frame whose interpolated position projects into
-// the map is marked valid; one that does not is written as the zero pose with
-// the valid bit clear. The reader and viewer already treat an invalid (0, 0)
-// pose as "not shown", so an occluded or dead player disappears instead of
-// leaving a frozen ghost dot at their last known position. Facing comes from the
-// marker's observed facing vector when the tracker reported one, otherwise 0; z
-// is 0 because the minimap carries no height.
+// as long as the round lasts. An observed or walkable interpolated position is
+// marked valid; an alive player the tracker lost keeps their last confirmed
+// coordinates with the valid bit clear, so the viewer can draw an estimated
+// icon instead of dropping them from the map. A confirmed death is the zero
+// pose with the valid bit clear, because the death cross marks the spot. Facing
+// comes from the marker's observed facing vector when the tracker reported one,
+// otherwise 0; z is 0 because the minimap carries no height.
 func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) ([]byte, error) {
 	numPlayers := len(tracks)
 	if numPlayers == 0 || numPlayers > maxRosterPlayers {
@@ -89,28 +104,68 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 	}
 
 	resolved := resolveRoundTrajectories(round, tracks, cfg)
+	spec := replay.DefaultMobilitySpec()
+	buffByTeam := teamSpeedBuffByStartTeam(cfg.players)
+	var deaths map[int]int64
+	if round.Index >= 0 && round.Index < len(cfg.deathByRound) {
+		deaths = cfg.deathByRound[round.Index]
+	}
 	data := make([]float32, numFrames*int64(numPlayers)*movementSampleFloats)
 	for slot := 0; slot < numPlayers; slot++ {
 		cleanTrack := resolved[slot]
+		allowBuff := false
+		if slot < len(cfg.players) {
+			allowBuff = buffByTeam[cfg.players[slot].StartTeam]
+		}
+		walk := walkEnvelope{
+			maxSpeedCmPerSec: replay.AgentMaxNormalSpeedCmPerSec(spec, playerAgentKey(cfg.players, slot), allowBuff),
+			marginCm:         spec.TrackerMarginCm,
+			nav:              cfg.nav,
+			mapAsset:         cfg.mapAsset,
+		}
+		deathMs, dead := deaths[slot]
+		dead = dead && deathMs > 0
+		reviveMs := int64(0)
+		hasRevive := false
+		if dead {
+			for _, point := range cleanTrack {
+				if point.tMs > deathMs+250 && point.tMs <= round.EndMs {
+					reviveMs, hasRevive = point.tMs, true
+					break
+				}
+			}
+		}
 		lastYaw := 0.0
+		lastX, lastY := 0.0, 0.0
+		hasLast := false
 		for f := int64(0); f < numFrames; f++ {
 			offset := (f*int64(numPlayers) + int64(slot)) * movementSampleFloats
 			tMs := round.ResetMs + f*cfg.frameStep
-			x, y, ok := sampleResolvedTrackAt(cleanTrack, tMs, cfg.maxGap)
-			if !ok || !isFinite(x) || !isFinite(y) {
-				// Unobserved, occluded or dead: a zero pose with the valid
-				// bit clear. Holding the last position here drew a frozen
-				// ghost dot at the player's last known spot for the rest of
-				// the round; the viewer hides a (0, 0) invalid pose.
+			if dead && tMs >= deathMs && (!hasRevive || tMs < reviveMs) {
 				continue
 			}
-			if yaw, hasYaw := sampleResolvedYawAt(cleanTrack, tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
-				lastYaw = yaw
+			if x, y, valid := sampleResolvedTrackAt(cleanTrack, tMs, cfg.maxGap, walk); valid &&
+				isFinite(x) && isFinite(y) {
+				lastX, lastY, hasLast = x, y, true
+				if yaw, hasYaw := sampleResolvedYawAt(cleanTrack, tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
+					lastYaw = yaw
+				}
+				data[offset] = float32(x)
+				data[offset+1] = float32(y)
+				data[offset+3] = float32(lastYaw)
+				data[offset+4] = float32(flagValid)
+				continue
 			}
-			data[offset] = float32(x)
-			data[offset+1] = float32(y)
+			if !hasLast {
+				continue
+			}
+			// An alive player the tracker lost is written at their last
+			// confirmed spot with the valid bit clear: the viewer draws an
+			// estimated icon there, so four or five agents do not vanish
+			// during a short dropout.
+			data[offset] = float32(lastX)
+			data[offset+1] = float32(lastY)
 			data[offset+3] = float32(lastYaw)
-			data[offset+4] = float32(flagValid)
 		}
 	}
 	return encodeMovementBinary(numFrames, round.ResetMs, cfg.frameStep, int64(numPlayers), data)

@@ -12,7 +12,7 @@ import (
 const minViewConfidence = 0.15
 
 const (
-	maxInterpolatedGapMs int64 = 1200
+	maxInterpolatedGapMs int64 = 5000
 )
 
 type resolvedTrackPoint struct {
@@ -525,7 +525,7 @@ func smoothResolvedTrack(pts []resolvedTrackPoint) []resolvedTrackPoint {
 	return out
 }
 
-func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (float64, float64, bool) {
+func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64, walk walkEnvelope) (float64, float64, bool) {
 	n := len(points)
 	if n == 0 {
 		return 0, 0, false
@@ -544,54 +544,32 @@ func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (fl
 	case i == n:
 		last := points[n-1]
 		if absI64(last.tMs-tMs) > maxGapMs {
-			return 0, 0, false
+			return last.worldX, last.worldY, false
 		}
 		return last.worldX, last.worldY, true
 	}
 
 	lo, hi := points[i-1], points[i]
-	gap := hi.tMs - lo.tMs
-	interpCap := maxGapMs
-	if interpCap > maxInterpolatedGapMs {
-		interpCap = maxInterpolatedGapMs
-	}
 	if tMs == lo.tMs {
 		return lo.worldX, lo.worldY, true
 	}
 	if tMs == hi.tMs {
 		return hi.worldX, hi.worldY, true
 	}
-	if gap > maxInterpolatedGapMs {
-		return 0, 0, false
+	gap := hi.tMs - lo.tMs
+	if hi.snapBreak || gap > maxInterpolatedGapMs || gap <= 0 ||
+		math.Hypot(hi.worldX-lo.worldX, hi.worldY-lo.worldY) > walk.reachCm(gap) {
+		return lo.worldX, lo.worldY, false
 	}
-	if hi.snapBreak {
-		if hi.ruleTag == "gap" {
-			return 0, 0, false
-		}
-		if gap > maxGapMs {
-			edgeHold := int64(300)
-			if edgeHold > gap/4 {
-				edgeHold = gap / 4
+	alpha := float64(tMs-lo.tMs) / float64(gap)
+	if walk.nav != nil && walk.mapAsset != nil &&
+		!walk.nav.lineClearUV(lo.u, lo.v, hi.u, hi.v) {
+		if path := walk.nav.PathUV(lo.u, lo.v, hi.u, hi.v); len(path) > 0 {
+			u, v := walk.nav.SamplePath(path, alpha)
+			if x, y, ok := normToWorld(u, v, walk.mapAsset); ok {
+				return x, y, true
 			}
-			if tMs-lo.tMs <= edgeHold {
-				return lo.worldX, lo.worldY, true
-			}
-			if hi.tMs-tMs <= edgeHold {
-				return hi.worldX, hi.worldY, true
-			}
-			return 0, 0, false
 		}
-		if tMs-lo.tMs <= maxGapMs {
-			return lo.worldX, lo.worldY, true
-		}
-		return 0, 0, false
-	}
-	if gap > interpCap {
-		return 0, 0, false
-	}
-	alpha := 0.0
-	if gap > 0 {
-		alpha = float64(tMs-lo.tMs) / float64(gap)
 	}
 	return lo.worldX + (hi.worldX-lo.worldX)*alpha, lo.worldY + (hi.worldY-lo.worldY)*alpha, true
 }

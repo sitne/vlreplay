@@ -29,6 +29,12 @@ func testWorldReachCm(spec replay.MobilitySpec, dtMs int64) float64 {
 	return spec.BaseSpeedCmPerSec.KnifeRun*float64(dtMs)/1000.0 + spec.TrackerMarginCm
 }
 
+// testWalkEnvelope is the sampler's travel budget for a knife-running agent.
+func testWalkEnvelope() walkEnvelope {
+	spec := replay.DefaultMobilitySpec()
+	return walkEnvelope{maxSpeedCmPerSec: spec.BaseSpeedCmPerSec.KnifeRun, marginCm: spec.TrackerMarginCm}
+}
+
 // movementDecodedFrame is one frame of a one-player movement binary, decoded
 // straight from the flags rather than through replay's interpolation, so a test
 // can tell an unobserved frame from a held one.
@@ -360,10 +366,11 @@ func TestMovementBinaryPreservesLegitimateOmenTeleportAndSnaps(t *testing.T) {
 	if err := bundle.SetMovementBytes(0, raw); err != nil {
 		t.Fatalf("SetMovementBytes: %v", err)
 	}
-	// Midpoint before the teleport must stay at the origin, not glide mid-air.
+	// Midpoint before the teleport must stay at the origin, not glide mid-air:
+	// the alive agent is held there as an estimated position.
 	pre := bundle.PoseAtMs(0, 760)[0]
-	if !pre.Valid || math.Abs(pre.X-0) > 10 {
-		t.Fatalf("pre-TP pose at 760ms = %+v, want snap-held near (0,0)", pre)
+	if pre.Valid || math.Abs(pre.X) > 10 {
+		t.Fatalf("pre-TP pose at 760ms = %+v, want an unconfirmed hold near (0,0)", pre)
 	}
 	post := bundle.PoseAtMs(0, 1000)[0]
 	if !post.Valid || math.Abs(post.X-distanceCm) > 10 {
@@ -526,17 +533,21 @@ func TestMovementBinaryOcclusionGapDoesNotCauseMidpointSnapTeleport(t *testing.T
 		t.Fatalf("SetMovementBytes: %v", err)
 	}
 	midFrame := startMs + 500 + (occlusionMs/2/frameStep)*frameStep
-	if mid := bundle.PoseAtMs(0, midFrame)[0]; mid.Valid {
-		t.Fatalf("occlusion midpoint at %d ms should be invalid/unobserved, got %+v", midFrame, mid)
+	mid := bundle.PoseAtMs(0, midFrame)[0]
+	if !mid.Valid {
+		t.Fatalf("occlusion midpoint at %d ms vanished: %+v, want the walkable gap interpolated", midFrame, mid)
+	}
+	if mid.X <= 100 || mid.X >= distanceCm-100 {
+		t.Fatalf("occlusion midpoint at %d ms = %.0f, want a smooth position between 0 and %.0f",
+			midFrame, mid.X, distanceCm)
 	}
 }
 
 // TestMovementBinaryGapReacquireDoesNotEmit40msTeleport pins the distinction
-// between an occlusion reacquire and a genuine teleport: a gap-tagged reacquire
-// after >=1.5s of occlusion must leave the interval before it unobserved (not
-// hold the pre-gap point until the reacquire frame, which reads as a 40ms
-// teleport), while a legitimate Chamber/Omen ability teleport still snaps at one
-// frame step.
+// between a walkable occlusion reacquire and a genuine teleport: a gap the
+// agent could have walked is interpolated smoothly across its full duration, so
+// the agent never vanishes and never jumps at one frame step, while a
+// legitimate Chamber/Omen ability teleport still snaps at one frame step.
 func TestMovementBinaryGapReacquireDoesNotEmit40msTeleport(t *testing.T) {
 	spec := replay.DefaultMobilitySpec()
 	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
@@ -545,7 +556,7 @@ func TestMovementBinaryGapReacquireDoesNotEmit40msTeleport(t *testing.T) {
 		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
 	}
 
-	t.Run("gap reacquire stays unobserved", func(t *testing.T) {
+	t.Run("a walkable gap reacquire stays smooth", func(t *testing.T) {
 		const (
 			anchorX = 0.0
 			// 10 m over 1.5 s is 673*1.5 + 220 = 12.3 m of reach for a
@@ -576,15 +587,24 @@ func TestMovementBinaryGapReacquireDoesNotEmit40msTeleport(t *testing.T) {
 		}
 		frames := decodeMovementFrames(t, raw)
 
-		// The 1500 ms gap exceeds the 1200 ms interpolation cap, so no
-		// interpolation glides the player across it; everything from the
-		// last seen sample (plus at most the 600 ms edge hold) until the
-		// reacquire is unobserved.
+		// The 1500 ms gap is physically walkable, so the agent stays visible
+		// and moves smoothly across it instead of vanishing for the whole
+		// occlusion.
+		prev := movementDecodedFrame{tMs: -1}
 		for _, fr := range frames {
-			if fr.tMs >= 920 && fr.tMs < reacquireMs && fr.valid {
-				t.Fatalf("frame at %d ms is valid (%v,%v) during the occlusion; want unobserved until %d ms",
-					fr.tMs, fr.x, fr.y, reacquireMs)
+			if fr.tMs < lastSeenMs || fr.tMs >= reacquireMs {
+				continue
 			}
+			if !fr.valid {
+				t.Fatalf("frame at %d ms vanished during a walkable occlusion: %+v", fr.tMs, fr)
+			}
+			if prev.tMs >= 0 {
+				if dist := math.Hypot(fr.x-prev.x, fr.y-prev.y); dist > testWorldReachCm(spec, fr.tMs-prev.tMs) {
+					t.Fatalf("frames at %d ms and %d ms are %.0f cm apart in %d ms: a gap reacquire snap",
+						prev.tMs, fr.tMs, dist, fr.tMs-prev.tMs)
+				}
+			}
+			prev = fr
 		}
 		if fr := movementFrameAt(t, frames, reacquireMs); !fr.valid || math.Abs(fr.x-reacquireX) > 25 {
 			t.Fatalf("reacquire frame at %d ms = %+v, want valid near (%.0f,0)", reacquireMs, fr, reacquireX)
@@ -631,8 +651,8 @@ func TestMovementBinaryGapReacquireDoesNotEmit40msTeleport(t *testing.T) {
 		}
 		frames := decodeMovementFrames(t, raw)
 		pre := movementFrameAt(t, frames, 960)
-		if !pre.valid || math.Abs(pre.x-0) > 25 {
-			t.Fatalf("pre-TP frame at 960 ms = %+v, want held near (0,0)", pre)
+		if pre.valid || math.Abs(pre.x-0) > 25 {
+			t.Fatalf("pre-TP frame at 960 ms = %+v, want an unconfirmed hold near (0,0)", pre)
 		}
 		post := movementFrameAt(t, frames, 1000)
 		if !post.valid || math.Abs(post.x-distanceCm) > 25 {
@@ -696,10 +716,10 @@ func TestMovementBinaryRejectsMaxGapBounceBackSpike(t *testing.T) {
 		}
 	}
 	spike := movementFrameAt(t, frames, spikeMs)
-	if spike.valid {
-		// The rejected spike leaves a >1.2 s hole behind it, which is now
-		// honestly unobserved instead of held at the anchor.
-		t.Fatalf("frame at the rejected spike time %d ms = %+v, want no invented pose", spikeMs, spike)
+	if !spike.valid || math.Abs(spike.x-anchorX) > 500 {
+		// The rejected spike leaves an anchor-to-anchor gap behind it; the
+		// alive agent stays visible at the anchor across it.
+		t.Fatalf("frame at the rejected spike time %d ms = %+v, want the anchor kept visible", spikeMs, spike)
 	}
 	end := movementFrameAt(t, frames, returnMs+sampleStepMs)
 	if !end.valid || math.Abs(end.x-anchorX) > 25 {
@@ -753,12 +773,12 @@ func TestMovementBinaryEnforcesRoundChargeAndCooldownLimits(t *testing.T) {
 	}
 }
 
-// TestMovementBinaryDoesNotCompressOcclusionGap pins the rendered elapsed time
-// across a >1.2 s occlusion: a 2.0 s gap used to be held ~500 ms at both edges,
-// which left only 1000 ms between the last pre-gap frame and the first
-// reacquire frame. A physically possible 10 m walk over 2.0 s then rendered as
-// an impossible 10 m jump in 1.0 s.
-func TestMovementBinaryDoesNotCompressOcclusionGap(t *testing.T) {
+// TestMovementBinaryInterpolatesOcclusionGapWithoutCompression pins the honest
+// elapsed time across a 2.0 s occlusion: the walkable gap used to be left
+// unobserved (and, before that, held ~500 ms at both edges), so a possible
+// 10 m walk either vanished or rendered as an impossible jump. The agent now
+// stays visible and moves proportionally across the whole gap.
+func TestMovementBinaryInterpolatesOcclusionGapWithoutCompression(t *testing.T) {
 	spec := replay.DefaultMobilitySpec()
 	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
 	pt := func(tMs int64, wx, wy float64) trackPoint {
@@ -795,10 +815,15 @@ func TestMovementBinaryDoesNotCompressOcclusionGap(t *testing.T) {
 	frames := decodeMovementFrames(t, raw)
 
 	for _, fr := range frames {
-		if fr.tMs > lastSeenMs && fr.tMs < reacquireMs && fr.valid {
-			t.Fatalf("frame at %d ms is valid (%v,%v) inside the occlusion; want the whole gap unobserved",
-				fr.tMs, fr.x, fr.y)
+		if fr.tMs > lastSeenMs && fr.tMs < reacquireMs && !fr.valid {
+			t.Fatalf("frame at %d ms vanished inside a walkable 2 s occlusion; want it interpolated", fr.tMs)
 		}
+	}
+	midMs := int64(1520)
+	mid := movementFrameAt(t, frames, midMs)
+	wantMid := reacquireX * float64(midMs-lastSeenMs) / float64(reacquireMs-lastSeenMs)
+	if !mid.valid || math.Abs(mid.x-wantMid) > 60 {
+		t.Fatalf("occlusion frame at %d ms = %+v, want the honest midpoint near %.0f", midMs, mid, wantMid)
 	}
 	if fr := movementFrameAt(t, frames, reacquireMs); !fr.valid || math.Abs(fr.x-reacquireX) > 25 {
 		t.Fatalf("reacquire frame at %d ms = %+v, want valid near (%.0f,0)", reacquireMs, fr, reacquireX)

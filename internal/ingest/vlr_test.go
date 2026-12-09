@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -51,6 +52,91 @@ func serveVLRFixture(t *testing.T, fixture string) *Manager {
 		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 		_, _ = w.Write(body)
 	})
+}
+
+// TestParseVLRMapBlockRoundOutcomes covers a full regulation map plus overtime:
+// each column carries the winning team, its side, and the round's win type.
+func TestParseVLRMapBlockRoundOutcomes(t *testing.T) {
+	icons := []string{"elim", "defuse", "boom", "time"}
+	var columns strings.Builder
+	scoreA, scoreB := 0, 0
+	for number := 1; number <= 26; number++ {
+		winnerA := number%2 == 1 || number >= 25
+		if winnerA {
+			scoreA++
+		} else {
+			scoreB++
+		}
+		side := "mod-t"
+		if number%2 == 0 {
+			side = "mod-ct"
+		}
+		icon := fmt.Sprintf(`<img src="/img/vlr/game/round/%s.webp" alt="">`, icons[(number-1)%len(icons)])
+		squareA := `<div class="rnd-sq "></div>`
+		squareB := `<div class="rnd-sq "></div>`
+		if winnerA {
+			squareA = fmt.Sprintf(`<div class="rnd-sq mod-win %s">%s</div>`, side, icon)
+		} else {
+			squareB = fmt.Sprintf(`<div class="rnd-sq mod-win %s">%s</div>`, side, icon)
+		}
+		columns.WriteString(fmt.Sprintf(
+			`<div class="vlr-rounds-row-col " title="%d-%d"><div class="rnd-num">%d</div>%s%s</div>`,
+			scoreA, scoreB, number, squareA, squareB))
+	}
+	page := `<html><body><div class="vm-stats-game" data-game-id="1">
+		<div class="vm-stats-game-header">
+			<div class="team"><div class="score">14</div><div class="team-name">Alpha</div></div>
+			<div class="map"><div class="map-name">Ascent</div></div>
+			<div class="team mod-right"><div class="score">12</div><div class="team-name">Beta</div></div>
+		</div>
+		<div class="vlr-rounds"><div class="vlr-rounds-row">
+			<div class="vlr-rounds-row-col mod-teams"><div class="vlr-rounds-head"></div></div>` +
+		columns.String() + `
+		</div></div>
+	</div></body></html>`
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	block := findElement(doc, "div", "vm-stats-game")
+	if block == nil {
+		t.Fatal("vm-stats-game block not found")
+	}
+
+	got := parseVLRMapBlock(block, 1, "", "Alpha", "Beta")
+	if got.ScoreA != 14 || got.ScoreB != 12 {
+		t.Fatalf("score = %d-%d, want 14-12", got.ScoreA, got.ScoreB)
+	}
+	if len(got.Rounds) != 26 {
+		t.Fatalf("rounds = %d, want 26 (24 regulation + 2 overtime)", len(got.Rounds))
+	}
+	for i, round := range got.Rounds {
+		number := i + 1
+		wantTeam := "A"
+		if number <= 24 && number%2 == 0 {
+			wantTeam = "B"
+		}
+		wantSide := "attacker"
+		if number%2 == 0 {
+			wantSide = "defender"
+		}
+		wantOutcome := icons[(number-1)%len(icons)]
+		if wantOutcome == "boom" {
+			wantOutcome = "detonate"
+		}
+		if round.Number != number {
+			t.Errorf("round %d Number = %d", i, round.Number)
+		}
+		if round.WinnerTeam != wantTeam {
+			t.Errorf("round %d WinnerTeam = %q, want %q", number, round.WinnerTeam, wantTeam)
+		}
+		if round.WinnerSide != wantSide {
+			t.Errorf("round %d WinnerSide = %q, want %q", number, round.WinnerSide, wantSide)
+		}
+		if round.Outcome != wantOutcome {
+			t.Errorf("round %d Outcome = %q, want %q", number, round.Outcome, wantOutcome)
+		}
+	}
 }
 
 func TestInspectVLRParsesRealMatchPage(t *testing.T) {
@@ -620,6 +706,7 @@ func TestVLRInspectResultJSONContract(t *testing.T) {
 		"Supported":          "supported",
 		"Players":            "players",
 		"TeamAFirstHalfSide": "teamAFirstHalfSide,omitempty",
+		"Rounds":             "rounds",
 	})
 	assertJSONFields(t, reflect.TypeOf(VLRPlayerInfo{}), map[string]string{
 		"Name":  "name",
@@ -670,7 +757,7 @@ func TestVLRInspectResultJSONContract(t *testing.T) {
 	mapObject := maps[0].(map[string]any)
 	assertJSONKeys(t, "VLRMapInfo", mapObject, []string{
 		"map_index", "map_slug", "map_name", "score_a", "score_b",
-		"vod_urls", "supported", "players",
+		"vod_urls", "supported", "players", "rounds",
 	})
 	players, ok := mapObject["players"].([]any)
 	if !ok || len(players) != 1 {

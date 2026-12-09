@@ -487,6 +487,7 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 	var teamAAgents, teamBAgents []string
 	var teamAFirstHalfSide string
 	var rosterPlayers []vodreplay.RosterPlayer
+	var vlrRounds []rounds.VLRRoundTruth
 	if vlrURL := strings.TrimSpace(*vlrFlag); vlrURL != "" {
 		inspected, err := deps.inspectVLR(paths, vlrURL)
 		if err != nil {
@@ -500,6 +501,7 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 		attackAgents, defenseAgents = attack, defense
 		if roster, ok := ingest.VLRRosterForMap(inspected, mapName); ok {
 			teamAFirstHalfSide = roster.TeamAFirstHalfSide
+			vlrRounds = ingest.VLRRoundTruths(ingest.VLRRoundsForMap(inspected, mapName))
 			for _, p := range roster.TeamA {
 				if p.Agent != "" {
 					teamAAgents = append(teamAAgents, p.Agent)
@@ -580,6 +582,7 @@ func runVODAnalyze(args []string, deps vodCLIDeps) int {
 		TeamBAgents:        teamBAgents,
 		TeamAFirstHalfSide: teamAFirstHalfSide,
 		RosterPlayers:      rosterPlayers,
+		VLRRounds:          vlrRounds,
 		Progress:           tracker.Observe,
 		ToolStderr:         stderrCapture,
 	}

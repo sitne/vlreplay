@@ -8,6 +8,7 @@ import (
 
 	"github.com/sitne/vlreplay/internal/assets"
 	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/rounds"
 	"github.com/sitne/vlreplay/internal/vodanalyze"
 )
 
@@ -18,13 +19,14 @@ type pendingDeath struct {
 }
 
 const (
-	massFadeClusterMs  = int64(2000)
-	massFadeMinCluster = 4
-	massFadeKillFeedMs = int64(3000)
-	massFadeExplodeMs  = int64(3000)
-	reviveFrameStreak  = 3
-	spikeHUDStreak     = 2
-	maxSmokeGridCells  = 192
+	massFadeClusterMs     = int64(2000)
+	massFadeMinCluster    = 4
+	massFadeKillFeedMs    = int64(3000)
+	massFadeExplodeMs     = int64(3000)
+	reviveFrameStreak     = 3
+	spikeHUDStreak        = 2
+	maxSmokeGridCells     = 192
+	videoStartLateEventMs = int64(20_000)
 )
 
 func normalizedAgentKey(raw string) string {
@@ -192,6 +194,9 @@ func fuseSideHUDEvents(
 	players []replay.Player,
 	tracks [][]trackPoint,
 	mapAsset *assets.MapAsset,
+	buyPhaseMs int64,
+	startKinds []rounds.StartKind,
+	warnings *warningList,
 ) (
 	hpTimeline []replay.HpSnapshot,
 	kills []replay.KillEvent,
@@ -397,6 +402,43 @@ func fuseSideHUDEvents(
 			rd.ExplodeMs = ev.ExplodeMs
 		}
 
+		firstLiveMs, hasLive := int64(0), false
+		for _, cd := range acceptedDeaths {
+			if !hasLive || cd.dMs < firstLiveMs {
+				firstLiveMs, hasLive = cd.dMs, true
+			}
+		}
+		if hasPlant && (!hasLive || plantT < firstLiveMs) {
+			firstLiveMs, hasLive = plantT, true
+		}
+		if rIdx < len(startKinds) && startKinds[rIdx] == rounds.StartStream {
+			lateRound := rd.EndMs-rd.ResetMs > replay.DefaultRoundMs
+			lateEvent := hasLive && firstLiveMs >= rd.ResetMs+videoStartLateEventMs
+			if rd.BuyEndMs == rd.ResetMs && (lateRound || lateEvent) {
+				if buyPhaseMs <= 0 {
+					buyPhaseMs = DefaultBuyPhaseMs
+				}
+				end := rd.ResetMs + buyPhaseMs
+				if hasLive && firstLiveMs < end {
+					end = firstLiveMs
+				}
+				if end > rd.EndMs {
+					end = rd.EndMs
+				}
+				if end > rd.ResetMs {
+					rd.BuyEndMs = end
+					if warnings != nil {
+						warnings.add("round %d: the video-start round began behind the buy barrier; its buy phase was estimated as %d ms",
+							rd.RoundNumber+1, end-rd.ResetMs)
+					}
+				}
+			} else if rd.BuyEndMs > rd.ResetMs && hasLive && firstLiveMs < rd.BuyEndMs {
+				rd.BuyEndMs = rd.ResetMs
+				if firstLiveMs > rd.ResetMs {
+					rd.BuyEndMs = firstLiveMs
+				}
+			}
+		}
 		if rd.BuyEndMs > rd.StartMs && eventBeforeBuy(*rd, acceptedDeaths, hasPlant, plantT) {
 			rd.BuyEndMs = rd.StartMs
 		}

@@ -473,6 +473,7 @@ func (a *App) startVODFromVLR(c *ui.Context) {
 		EndSec:   endSec,
 		MapName:  pickerMapSlug(*selected),
 		Players:  selected.Players,
+		Rounds:   selected.Rounds,
 		Title:    pickerVLRTitle(res, *selected),
 	}
 	p.vlrExtractBusy = true

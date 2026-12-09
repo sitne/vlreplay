@@ -14,7 +14,7 @@ func TestDescribeRoundTimelineTimeUsesTheBudgets(t *testing.T) {
 	raw := []byte(`{"version":7,"branch":"test","mapUrl":"/Game/Maps/Jam/Jam","durationMs":300000,` +
 		`"players":[{"slot":0,"agentName":"Omen"}],"rounds":[` +
 		`{"index":0,"roundNumber":0,"resetMs":0,"buyEndMs":10000,"endMs":130000,"plantMs":30000,"explodeMs":70000},` +
-		`{"index":1,"roundNumber":1,"resetMs":130000,"buyEndMs":140000,"endMs":260000}]}`)
+		`{"index":1,"roundNumber":1,"resetMs":130000,"buyEndMs":140000,"postRoundMs":260000,"endMs":270000}]}`)
 	b, err := replay.LoadVLRR(raw)
 	if err != nil {
 		t.Fatalf("LoadVLRR: %v", err)

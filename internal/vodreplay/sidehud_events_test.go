@@ -67,7 +67,7 @@ func TestFuseSideHUDEventsRejectsMassFadeFalseDeaths(t *testing.T) {
 		SideHUDAgents: [10]string{"sova", "chamber", "omen", "sage", "neon", "chamber", "sage", "omen", "fade", "neon"},
 	}
 	rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
-	_, kills, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	_, kills, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	if len(kills) != 0 {
 		t.Fatalf("got %d kills during mass HUD fade, want 0", len(kills))
 	}
@@ -114,7 +114,7 @@ func TestFuseSideHUDEventsUsesKillFeedAndSecondHalfSpikeTeam(t *testing.T) {
 		},
 	}
 	rounds := []replay.Round{{Index: 0, RoundNumber: 15, ResetMs: 0, EndMs: 15000, AttackerStartTeam: "defender"}}
-	_, kills, planted, deathByRound := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	_, kills, planted, deathByRound := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	if len(kills) != 1 {
 		t.Fatalf("got %d kills, want 1", len(kills))
 	}
@@ -277,7 +277,7 @@ func TestFuseCardEconomyKeepsObservedHp(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		tracks[i] = []trackPoint{{tMs: 0, u: 0.2 + 0.03*float64(i), v: 0.5}}
 	}
-	hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	fuseCardEconomy(samples, analysis, rounds, players, []map[int]int64{{}}, &hp)
 	found := false
 	for _, snap := range hp {
@@ -349,7 +349,7 @@ func TestFuseSideHUDEventsKeepsKillFeedBackedMultikill(t *testing.T) {
 		},
 	}
 	rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
-	_, kills, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	_, kills, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	if len(kills) != 4 {
 		t.Fatalf("got %d kills for a killfeed-backed 4K, want 4: %+v", len(kills), kills)
 	}
@@ -362,7 +362,7 @@ func TestFuseSideHUDEventsKeepsKillFeedBackedMultikill(t *testing.T) {
 		}
 	}
 	analysis.KillFeed = nil
-	_, kills, _, _ = fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+	_, kills, _, _ = fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	if len(kills) != 0 {
 		t.Fatalf("got %d kills for an uncorroborated 4-card fade, want 0: %+v", len(kills), kills)
 	}
@@ -405,7 +405,7 @@ func TestFuseSideHUDEventsRestoresRevivedTrack(t *testing.T) {
 		}
 		analysis := &vodanalyze.Analysis{SideHUD: sideHUD, SideHUDAgents: agents}
 		rounds := []replay.Round{{Index: 0, RoundNumber: 1, ResetMs: 0, EndMs: 20000, AttackerStartTeam: "attacker"}}
-		hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset())
+		hp, _, _, _ := fuseSideHUDEvents(analysis, rounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 		revived := false
 		reviveHp := 0
 		for _, snap := range hp {
@@ -512,7 +512,7 @@ func fusePlantedRound(t *testing.T, plantStartMs, elapsedMs int64, winner string
 		Index: 0, RoundNumber: 0, ResetMs: 0, EndMs: roundEndMs,
 		AttackerStartTeam: "attacker", WinningSide: &win,
 	}}
-	_, _, planted, _ := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, sideHUDTestMapAsset())
+	_, _, planted, _ := fuseSideHUDEvents(analysis, bundleRounds, players, tracks, sideHUDTestMapAsset(), 0, nil, nil)
 	if len(planted) != 1 {
 		t.Fatalf("got %d planted events, want 1", len(planted))
 	}

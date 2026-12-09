@@ -180,6 +180,7 @@ type Analysis struct {
 
 	DetectorBackend        string  `json:"detectorBackend,omitempty"`
 	MeanDetectionsPerFrame float64 `json:"meanDetectionsPerFrame,omitempty"`
+	FixedSlots             bool    `json:"-"`
 	// Profiles is the per-template score evidence the label repair needs when
 	// a caller merges analyses. It is not part of the document.
 	Profiles AgentProfiles `json:"-"`
@@ -389,7 +390,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		roi = transform.ROI(cfg.pad)
 	}
 	tracker := newTracker(cfg.tracking, cfg.fps, cfg.mapAsset)
-	fixedTracker := newFixedSlotTracker(cfg.attack, cfg.defense, cfg.fps, cfg.mapAsset, cfg.mapName)
+	fixedTracker := newFixedSlotTracker(cfg.slotAttack, cfg.slotDefense, cfg.fps, cfg.mapAsset, cfg.mapName)
 	var updater frameUpdater = tracker
 	profiles := agentProfiles(tracker.profiles)
 	if fixedTracker != nil {
@@ -409,10 +410,11 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	bestSeen := math.Inf(-1)
 
 	analysis := &Analysis{
-		MapName:  cfg.mapName,
-		FPS:      roundFPS(cfg.fps),
-		Frames:   []Frame{},
-		MapAsset: cfg.mapAsset,
+		MapName:    cfg.mapName,
+		FPS:        roundFPS(cfg.fps),
+		Frames:     []Frame{},
+		MapAsset:   cfg.mapAsset,
+		FixedSlots: fixedTracker != nil,
 	}
 	if detector != nil {
 		analysis.Transform = transformRecord(transform)
@@ -598,7 +600,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	}
 	backfillAgentLabels(analysis.Frames)
 	analysis.Profiles = AgentProfiles(profiles)
-	if !cfg.deferRosterTrim {
+	if !cfg.deferRosterTrim && !analysis.FixedSlots {
 		var rosterStats RosterStats
 		analysis.Frames, rosterStats = trimRosterOn(analysis.Frames, cfg.maxRoster, cfg.fps,
 			newRosterSpace(cfg.mapAsset, cfg.mapName))
@@ -681,6 +683,8 @@ type config struct {
 	background      image.Image
 	attack          []string
 	defense         []string
+	slotAttack      []string
+	slotDefense     []string
 	minAlign        float64
 	alignSkip       int
 	acceptAlign     float64
@@ -742,6 +746,7 @@ func prepare(opts Options) (*config, error) {
 	cfg.uvPerCm = uvPerCmForMap(cfg.mapAsset)
 	cfg.attack = uniqueAgents(opts.AttackAgents)
 	cfg.defense = uniqueAgents(opts.DefenseAgents)
+	cfg.slotAttack, cfg.slotDefense = fixedSlotRosters(cfg.attack, cfg.defense, opts.TeamAAgents, opts.TeamBAgents, opts.TeamAFirstHalfSide)
 	if cfg.detector != nil {
 		transform := opts.Transform.Normalized()
 		if transform.Size <= 0 {
@@ -861,13 +866,17 @@ func onnxRuntimePath(ctx context.Context, dataDir string) (string, bool) {
 func (c *config) newDetector(ctx context.Context, transform minimap.Transform) (minimap.Detector, *minimap.ONNXDetector, error) {
 	if c.onnxReady {
 		if runtimePath, ok := onnxRuntimePath(ctx, c.dataDir); ok {
+			onnxAttack, onnxDefense := c.attack, c.defense
+			if len(c.slotAttack) > 0 && len(c.slotDefense) > 0 {
+				onnxAttack, onnxDefense = c.slotAttack, c.slotDefense
+			}
 			detector, err := minimap.NewONNXDetector(minimap.ONNXConfig{
 				ModelPath:     c.onnxModel,
 				ClassesPath:   c.onnxClasses,
 				RuntimePath:   runtimePath,
 				Transform:     transform,
-				AttackAgents:  c.attack,
-				DefenseAgents: c.defense,
+				AttackAgents:  onnxAttack,
+				DefenseAgents: onnxDefense,
 				Map:           c.mapImage,
 				Background:    c.background,
 			})
@@ -935,6 +944,21 @@ func uvPerCmForMap(mapAsset *assets.MapAsset) float64 {
 		}
 	}
 	return fallbackUVPerCm
+}
+
+func fixedSlotRosters(attack, defense, teamA, teamB []string, firstHalfSide string) ([]string, []string) {
+	teamA = uniqueAgents(teamA)
+	teamB = uniqueAgents(teamB)
+	if len(teamA) == replay.TeamSize && len(teamB) == replay.TeamSize {
+		if normalizeRosterSide(firstHalfSide) == "def" {
+			return teamB, teamA
+		}
+		return teamA, teamB
+	}
+	if len(attack) == replay.TeamSize && len(defense) == replay.TeamSize {
+		return attack, defense
+	}
+	return nil, nil
 }
 
 // defaultMaxAgeFrames is the time-based track lifetime in frames.

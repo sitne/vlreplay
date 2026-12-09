@@ -3,6 +3,7 @@ package vod
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,29 +62,36 @@ func PreviewFrameMs(sec float64) int64 {
 	return int64(math.Round(sec/PreviewQuantumSec)) * int64(PreviewQuantumSec*1000)
 }
 
-type PreviewDecoder struct {
-	Source        string
-	FFmpeg        string
-	ResolveStream func(ctx context.Context, rawURL string) (string, error)
-	DecodeFrame   func(ctx context.Context, source string, sec float64) (*image.RGBA, error)
+type ResolvedStream struct {
+	URL     string
+	Headers map[string]string
+}
 
-	mu          sync.Mutex
-	cache       map[int64]*image.RGBA
-	order       []int64
-	pendingKey  int64
-	pending     bool
-	inflightKey int64
-	inflight    bool
-	closed      bool
-	started     bool
-	err         error
-	wake        chan struct{}
-	done        chan struct{}
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	streamRaw   string
-	streamURL   string
-	streamAt    time.Time
+type PreviewDecoder struct {
+	Source            string
+	FFmpeg            string
+	ResolveStream     func(ctx context.Context, rawURL string) (string, error)
+	ResolveStreamSpec func(ctx context.Context, rawURL string) (ResolvedStream, error)
+	DecodeFrame       func(ctx context.Context, source string, sec float64) (*image.RGBA, error)
+
+	mu            sync.Mutex
+	cache         map[int64]*image.RGBA
+	order         []int64
+	pendingKey    int64
+	pending       bool
+	inflightKey   int64
+	inflight      bool
+	closed        bool
+	started       bool
+	err           error
+	wake          chan struct{}
+	done          chan struct{}
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
+	streamRaw     string
+	streamURL     string
+	streamHeaders map[string]string
+	streamAt      time.Time
 }
 
 func NewPreviewDecoder(source string) *PreviewDecoder {
@@ -202,17 +211,20 @@ func (d *PreviewDecoder) loop(ctx context.Context) {
 			decode := d.DecodeFrame
 			ffmpeg := d.FFmpeg
 			resolve := d.ResolveStream
+			resolveSpec := d.ResolveStreamSpec
 			d.mu.Unlock()
 
 			var (
-				img *image.RGBA
-				err error
+				img     *image.RGBA
+				headers map[string]string
+				err     error
 			)
-			if needsPreviewStreamResolve(source) && (resolve != nil || decode == nil) {
-				var resolved string
-				resolved, err = d.resolveSource(ctx, source, resolve)
+			if needsPreviewStreamResolve(source) && (resolveSpec != nil || resolve != nil || decode == nil) {
+				var resolved ResolvedStream
+				resolved, err = d.resolveSource(ctx, source, resolve, resolveSpec)
 				if err == nil {
-					source = resolved
+					source = resolved.URL
+					headers = resolved.Headers
 				}
 			}
 			if err == nil {
@@ -222,7 +234,7 @@ func (d *PreviewDecoder) loop(ctx context.Context) {
 					if ffmpeg == "" {
 						ffmpeg = "ffmpeg"
 					}
-					img, err = decodePreviewFrame(ctx, ffmpeg, source, sec)
+					img, err = decodePreviewFrame(ctx, ffmpeg, source, headers, sec)
 				}
 			}
 
@@ -266,20 +278,25 @@ func (d *PreviewDecoder) touchLocked(key int64) {
 	d.order = append(d.order, key)
 }
 
-func decodePreviewFrame(ctx context.Context, ffmpeg, source string, sec float64) (*image.RGBA, error) {
+func decodePreviewFrame(ctx context.Context, ffmpeg, source string, headers map[string]string, sec float64) (*image.RGBA, error) {
 	if sec < 0 {
 		sec = 0
 	}
 	args := []string{
 		"-loglevel", "error",
 		"-ss", strconv.FormatFloat(sec, 'f', 3, 64),
-		"-i", source,
+	}
+	if block := previewHeaderBlock(headers); block != "" {
+		args = append(args, "-headers", block)
+	}
+	args = append(args, "-i", source)
+	args = append(args,
 		"-frames:v", "1",
 		"-vf", fmt.Sprintf("scale=%d:-2", PreviewWidth),
 		"-f", "rawvideo",
 		"-pix_fmt", "rgba",
 		"pipe:1",
-	}
+	)
 	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	procutil.HideWindow(cmd)
 	var stderr bytes.Buffer
@@ -322,79 +339,233 @@ func needsPreviewStreamResolve(source string) bool {
 	return true
 }
 
-func (d *PreviewDecoder) resolveSource(ctx context.Context, raw string, resolve func(context.Context, string) (string, error)) (string, error) {
+func (d *PreviewDecoder) resolveSource(ctx context.Context, raw string, resolve func(context.Context, string) (string, error), resolveSpec func(context.Context, string) (ResolvedStream, error)) (ResolvedStream, error) {
 	d.mu.Lock()
 	if d.streamRaw == raw && d.streamURL != "" && !d.streamAt.IsZero() &&
 		time.Since(d.streamAt) < previewStreamTTL {
-		stream := d.streamURL
+		stream := ResolvedStream{URL: d.streamURL, Headers: clonePreviewHeaders(d.streamHeaders)}
 		d.mu.Unlock()
 		return stream, nil
 	}
 	d.mu.Unlock()
 
-	if resolve == nil {
-		resolve = defaultPreviewResolve
+	var (
+		resolved ResolvedStream
+		err      error
+	)
+	switch {
+	case resolveSpec != nil:
+		resolved, err = resolveSpec(ctx, raw)
+	case resolve != nil:
+		var url string
+		url, err = resolve(ctx, raw)
+		resolved = ResolvedStream{URL: url}
+	default:
+		resolved, err = resolveStreamSpec(ctx, "", raw)
 	}
-	resolved, err := resolve(ctx, raw)
 	if err != nil {
-		return "", fmt.Errorf("vod preview: resolve stream URL for %s: %w", raw, err)
+		return ResolvedStream{}, fmt.Errorf("vod preview: resolve stream URL for %s: %w", raw, err)
 	}
-	resolved = firstLine(resolved)
-	if resolved == "" {
-		return "", fmt.Errorf("vod preview: yt-dlp returned no stream URL for %s", raw)
+	resolved.URL = firstLine(resolved.URL)
+	resolved.Headers = cleanPreviewHeaders(resolved.Headers)
+	if resolved.URL == "" {
+		return ResolvedStream{}, fmt.Errorf("vod preview: yt-dlp returned no stream URL for %s", raw)
 	}
 
 	d.mu.Lock()
-	d.streamRaw, d.streamURL, d.streamAt = raw, resolved, time.Now()
+	d.streamRaw, d.streamURL = raw, resolved.URL
+	d.streamHeaders = clonePreviewHeaders(resolved.Headers)
+	d.streamAt = time.Now()
 	d.mu.Unlock()
 	return resolved, nil
 }
 
-func defaultPreviewResolve(ctx context.Context, rawURL string) (string, error) {
-	return ResolveStreamURL(ctx, "", rawURL)
+func ResolveStreamURL(ctx context.Context, ytdlp, rawURL string) (string, error) {
+	spec, err := resolveStreamSpec(ctx, ytdlp, rawURL)
+	if err != nil {
+		return "", err
+	}
+	return spec.URL, nil
 }
 
-func ResolveStreamURL(ctx context.Context, ytdlp, rawURL string) (string, error) {
+func ResolveStreamSpec(ctx context.Context, ytdlp, rawURL string) (ResolvedStream, error) {
+	return resolveStreamSpec(ctx, ytdlp, rawURL)
+}
+
+func resolveStreamSpec(ctx context.Context, ytdlp, rawURL string) (ResolvedStream, error) {
 	exe := strings.TrimSpace(ytdlp)
 	if exe == "" {
 		found, err := lookPreviewYTDLP()
 		if err != nil {
-			return "", fmt.Errorf("%w: %s is required to resolve a VOD page URL", ErrToolNotFound, toolYTDLP)
+			return ResolvedStream{}, fmt.Errorf("%w: %s is required to resolve a VOD page URL", ErrToolNotFound, toolYTDLP)
 		}
 		exe = found
 	}
 	cctx, cancel := context.WithTimeout(ctx, previewResolveTimeout)
 	defer cancel()
 	out, stderr, err := runPreviewYTDLP(cctx, exe, []string{
-		"-f", previewResolveFormat,
+		"--dump-single-json",
 		"--no-playlist",
-		"-g",
+		"-f", previewResolveFormat,
 		"--",
 		strings.TrimSpace(rawURL),
 	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
+			return ResolvedStream{}, ctxErr
 		}
 		msg := strings.TrimSpace(stderr)
 		if len(msg) > 300 {
 			msg = msg[len(msg)-300:]
 		}
 		if msg != "" {
-			return "", fmt.Errorf("%w: %s", err, msg)
+			return ResolvedStream{}, fmt.Errorf("%w: %s", err, msg)
 		}
-		return "", err
+		return ResolvedStream{}, err
 	}
-	return out, nil
+	return parsePreviewStreamSpec(out)
+}
+
+func parsePreviewStreamSpec(raw string) (ResolvedStream, error) {
+	var doc struct {
+		URL                string            `json:"url"`
+		HTTPHeaders        map[string]string `json:"http_headers"`
+		RequestedDownloads []struct {
+			URL         string            `json:"url"`
+			HTTPHeaders map[string]string `json:"http_headers"`
+		} `json:"requested_downloads"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &doc); err != nil {
+		return ResolvedStream{}, fmt.Errorf("vod preview: decode yt-dlp metadata: %w", err)
+	}
+	spec := ResolvedStream{URL: strings.TrimSpace(doc.URL), Headers: doc.HTTPHeaders}
+	if spec.URL == "" && len(doc.RequestedDownloads) > 0 {
+		spec.URL = strings.TrimSpace(doc.RequestedDownloads[0].URL)
+		if len(spec.Headers) == 0 {
+			spec.Headers = doc.RequestedDownloads[0].HTTPHeaders
+		}
+	}
+	if firstLine(spec.URL) == "" {
+		return ResolvedStream{}, errors.New("vod preview: yt-dlp returned no stream URL")
+	}
+	spec.URL = firstLine(spec.URL)
+	spec.Headers = cleanPreviewHeaders(spec.Headers)
+	return spec, nil
+}
+
+func previewHeaderBlock(headers map[string]string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(headers))
+	for key := range headers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, key := range keys {
+		name := sanitizePreviewHeader(key, true)
+		if name == "" {
+			continue
+		}
+		value := sanitizePreviewHeader(headers[key], false)
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(value)
+		b.WriteString("\r\n")
+	}
+	return b.String()
+}
+
+func sanitizePreviewHeader(value string, name bool) string {
+	if name {
+		value = strings.TrimSpace(value)
+		for _, r := range value {
+			if r == ':' || r < 0x20 || r == 0x7f {
+				return ""
+			}
+		}
+		return value
+	}
+	value = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\r', r == '\n', r < 0x20, r == 0x7f:
+			return -1
+		default:
+			return r
+		}
+	}, value)
+	return strings.TrimSpace(value)
+}
+
+func cleanPreviewHeaders(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for key, value := range headers {
+		name := sanitizePreviewHeader(key, true)
+		if name == "" {
+			continue
+		}
+		out[name] = sanitizePreviewHeader(value, false)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func clonePreviewHeaders(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for key, value := range headers {
+		out[key] = value
+	}
+	return out
 }
 
 func BuildPreviewProxy(ctx context.Context, ffmpeg, inputPath, outputPath string, startSec, durationSec float64) error {
 	if strings.TrimSpace(inputPath) == "" || strings.TrimSpace(outputPath) == "" {
 		return errors.New("vod: preview proxy needs an input and an output path")
 	}
-	if info, err := os.Stat(outputPath); err == nil && !info.IsDir() && info.Size() > 0 {
+	if previewProxyExists(outputPath) {
 		return nil
 	}
+	var headers map[string]string
+	if isPreviewPageURL(inputPath) {
+		spec, err := resolveStreamSpec(ctx, "", inputPath)
+		if err != nil {
+			return fmt.Errorf("vod: resolve preview input: %w", err)
+		}
+		inputPath = spec.URL
+		headers = spec.Headers
+	}
+	return buildPreviewProxy(ctx, ffmpeg, inputPath, headers, outputPath, startSec, durationSec)
+}
+
+func BuildPreviewProxyFromURL(ctx context.Context, ytdlp, ffmpeg, rawURL, outputPath string, startSec, durationSec float64) error {
+	if strings.TrimSpace(rawURL) == "" || strings.TrimSpace(outputPath) == "" {
+		return errors.New("vod: preview proxy needs an input and an output path")
+	}
+	if previewProxyExists(outputPath) {
+		return nil
+	}
+	spec, err := resolveStreamSpec(ctx, ytdlp, rawURL)
+	if err != nil {
+		return fmt.Errorf("vod: resolve preview input: %w", err)
+	}
+	return buildPreviewProxy(ctx, ffmpeg, spec.URL, spec.Headers, outputPath, startSec, durationSec)
+}
+
+func previewProxyExists(outputPath string) bool {
+	info, err := os.Stat(outputPath)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func buildPreviewProxy(ctx context.Context, ffmpeg, inputPath string, headers map[string]string, outputPath string, startSec, durationSec float64) error {
 	if strings.TrimSpace(ffmpeg) == "" {
 		ffmpeg = toolFFmpeg
 	}
@@ -406,6 +577,9 @@ func BuildPreviewProxy(ctx context.Context, ffmpeg, inputPath, outputPath string
 	args := []string{"-loglevel", "error", "-y"}
 	if finitePreviewSec(startSec) && startSec > 0 {
 		args = append(args, "-ss", formatSeconds(startSec))
+	}
+	if block := previewHeaderBlock(headers); block != "" {
+		args = append(args, "-headers", block)
 	}
 	args = append(args, "-i", inputPath)
 	if finitePreviewSec(durationSec) && durationSec > 0 {
@@ -443,6 +617,22 @@ func BuildPreviewProxy(ctx context.Context, ffmpeg, inputPath, outputPath string
 		return fmt.Errorf("vod: publish preview proxy: %w", err)
 	}
 	return nil
+}
+
+func isPreviewPageURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "youtu.be", host == "youtube.com", strings.HasSuffix(host, ".youtube.com"):
+		return true
+	case host == "twitch.tv", strings.HasSuffix(host, ".twitch.tv"):
+		return true
+	default:
+		return false
+	}
 }
 
 func finitePreviewSec(sec float64) bool {

@@ -34,6 +34,7 @@ const (
 	onnxRingBand        = 2
 	onnxMinRingPixels   = 3
 	onnxSpikeSlug       = "spike"
+	onnxCenterMergeRate = 0.65
 )
 
 var errONNXClosed = errors.New("minimap: ONNX detector is closed")
@@ -83,6 +84,20 @@ type ONNXDetector struct {
 	spikePY   float64
 	spikeConf float64
 	spikeOK   bool
+
+	maskROI    image.Rectangle
+	maskFloor  []bool
+	maskPlayab []bool
+	maskReady  bool
+}
+
+type onnxRingStats struct {
+	red        int
+	teal       int
+	white      int
+	atkScore   float64
+	defScore   float64
+	whiteScore float64
 }
 
 var _ Detector = (*ONNXDetector)(nil)
@@ -441,7 +456,7 @@ func decodeYOLOOutput(output []float32, dims []int64, classes []onnxClass, confT
 		det.scores, det.slug, det.agentScore = classifyProbabilities(probs, classes, universe)
 		dets = append(dets, det)
 	}
-	dets = nmsYOLO(dets, iouThreshold)
+	dets = suppressCloseDetections(nmsYOLO(dets, iouThreshold))
 	spikes = nmsYOLO(spikes, iouThreshold)
 	var spike *yoloDetection
 	if len(spikes) > 0 {
@@ -459,17 +474,17 @@ func classifyProbabilities(probs []float64, classes []onnxClass, universe map[st
 		if i >= len(probs) || class.Slug == onnxSpikeSlug {
 			continue
 		}
-		p := probs[i]
-		if p < 0 {
-			p = 0
-		}
 		if len(universe) > 0 {
 			if _, ok := universe[class.Slug]; !ok {
 				continue
 			}
-			if p > 0 {
-				p = math.Min(1, p*onnxUniverseBoost)
-			}
+		}
+		p := probs[i]
+		if p < 0 {
+			p = 0
+		}
+		if len(universe) > 0 && p > 0 {
+			p = math.Min(1, p*onnxUniverseBoost)
 		}
 		if p >= onnxScoreFloor {
 			scores[class.Slug] = p
@@ -479,16 +494,39 @@ func classifyProbabilities(probs []float64, classes []onnxClass, universe map[st
 			bestSlug = class.Slug
 		}
 	}
-	if bestSlug == "" {
-		return nil, "", 0
-	}
-	if best < 0 {
-		best = 0
+	if bestSlug == "" || best < onnxScoreFloor {
+		return scores, "", 0
 	}
 	if _, ok := scores[bestSlug]; !ok {
 		scores[bestSlug] = best
 	}
 	return scores, bestSlug, best
+}
+
+func suppressCloseDetections(dets []yoloDetection) []yoloDetection {
+	if len(dets) < 2 {
+		return dets
+	}
+	kept := make([]yoloDetection, 0, len(dets))
+	for _, det := range dets {
+		duplicate := false
+		for _, other := range kept {
+			diameter := math.Max(math.Min(det.w, det.h), math.Min(other.w, other.h))
+			if diameter <= 0 {
+				continue
+			}
+			limit := diameter * onnxCenterMergeRate
+			dx, dy := det.cx-other.cx, det.cy-other.cy
+			if dx*dx+dy*dy < limit*limit {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			kept = append(kept, det)
+		}
+	}
+	return kept
 }
 
 func nmsYOLO(dets []yoloDetection, iouThreshold float64) []yoloDetection {
@@ -578,9 +616,8 @@ func (d *ONNXDetector) Detect(frame image.Image, roi image.Rectangle) ([]Candida
 	crop := rgbFromImageRegion(frame, clamped)
 	w, h := crop.w, crop.h
 	hue, sat, val := crop.hsv()
-	floor, playable := d.playableMasks(clamped, w, h)
-	rings := computeRingField(crop, hue, sat, val, playable, d.ringRIn, d.ringROut, d.centerR)
-	coneEnergy, err := d.coneEnergyForCrop(frame, clamped, crop, floor, sat, val)
+	floor, playable := d.playableMasksCached(clamped, w, h)
+	bg, bgX0, bgY0, err := d.backgroundForROI(frame, clamped, w, h)
 	if err != nil {
 		return nil, err
 	}
@@ -593,22 +630,25 @@ func (d *ONNXDetector) Detect(frame image.Image, roi image.Rectangle) ([]Candida
 		cx := clampInt(int(math.Round((det.cx-padX)/scale)), 0, w-1)
 		cy := clampInt(int(math.Round((det.cy-padY)/scale)), 0, h-1)
 		box := onnxLocalBox(det, scale, padX, padY, w, h)
+		stats := sampleONNXRing(hue, sat, val, w, h, cx, cy, d.ringRIn, d.ringROut, d.centerR)
 		red, teal, white := ringBandCounts(hue, sat, val, w, h, box, onnxRingBand)
-		role := d.roleFor(det.slug, red, teal, white, hue, sat, val, w, h, cx, cy)
-		ringScore := max3x3(rings.atk, cx, cy, w, h)
-		teamMask := rings.atkMask
-		if role == RoleDefense {
-			ringScore = max3x3(rings.def, cx, cy, w, h)
-			teamMask = rings.defMask
+		stats.red += red
+		stats.teal += teal
+		stats.white += white
+		role := d.roleFor(det.slug, stats, hue, sat, val, w, h, cx, cy)
+		ringScore := math.Max(stats.atkScore, stats.defScore)
+		if role == RoleAttack {
+			ringScore = stats.atkScore
+		} else if role == RoleDefense {
+			ringScore = stats.defScore
 		}
-		whiteScore := max3x3(rings.white, cx, cy, w, h)
-		dx, dy, conf := d.view.estimate(cx, cy, coneEnergy, teamMask, w, h)
+		dx, dy, conf := d.estimateView(cx, cy, hue, sat, val, floor, playable, bg, bgX0, bgY0, w, h, onnxTeamKind(role))
 		out = append(out, Candidate{
 			PX:             px,
 			PY:             py,
 			Role:           role,
 			RingScore:      ringScore,
-			WhiteRingScore: whiteScore,
+			WhiteRingScore: stats.whiteScore,
 			AgentScore:     det.agentScore,
 			Agent:          det.slug,
 			AgentScores:    det.scores,
@@ -618,6 +658,181 @@ func (d *ONNXDetector) Detect(frame image.Image, roi image.Rectangle) ([]Candida
 		})
 	}
 	return out, nil
+}
+
+func sampleONNXRing(hue, sat, val []uint8, w, h, cx, cy int, rIn, rOut, centerR float64) onnxRingStats {
+	var stats onnxRingStats
+	if w <= 0 || h <= 0 || cx < 0 || cx >= w || cy < 0 || cy >= h || rOut <= 0 {
+		return stats
+	}
+	outer := int(math.Ceil(rOut))
+	inner2, outer2, center2 := rIn*rIn, rOut*rOut, centerR*centerR
+	var redRing, tealRing, whiteRing int
+	var redCenter, tealCenter, whiteCenter int
+	var ringPixels, centerPixels int
+	for y := maxInt(0, cy-outer); y <= minInt(h-1, cy+outer); y++ {
+		dy := float64(y - cy)
+		for x := maxInt(0, cx-outer); x <= minInt(w-1, cx+outer); x++ {
+			dx := float64(x - cx)
+			d2 := dx*dx + dy*dy
+			if d2 > outer2 {
+				continue
+			}
+			kind := onnxHueKind(hue[y*w+x], sat[y*w+x], val[y*w+x])
+			if d2 >= inner2 {
+				ringPixels++
+				switch kind {
+				case 1:
+					redRing++
+				case 2:
+					tealRing++
+				case 3:
+					whiteRing++
+				}
+			} else if d2 <= center2 {
+				centerPixels++
+				switch kind {
+				case 1:
+					redCenter++
+				case 2:
+					tealCenter++
+				case 3:
+					whiteCenter++
+				}
+			}
+		}
+	}
+	stats.red, stats.teal, stats.white = redRing, tealRing, whiteRing
+	if ringPixels > 0 {
+		ringInv := 1.0 / float64(ringPixels)
+		centerInv := 0.0
+		if centerPixels > 0 {
+			centerInv = 1.0 / float64(centerPixels)
+		}
+		stats.atkScore = clamp01(float64(redRing)*ringInv - 0.6*float64(redCenter)*centerInv)
+		stats.defScore = clamp01(float64(tealRing)*ringInv - 0.6*float64(tealCenter)*centerInv)
+		stats.whiteScore = clamp01(float64(whiteRing)*ringInv - 0.6*float64(whiteCenter)*centerInv)
+	}
+	return stats
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func onnxTeamKind(role string) int {
+	switch role {
+	case RoleAttack:
+		return 1
+	case RoleDefense:
+		return 2
+	}
+	return 0
+}
+
+func (d *ONNXDetector) playableMasksCached(roi image.Rectangle, w, h int) ([]bool, []bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.maskReady && d.maskROI == roi && len(d.maskFloor) == w*h && len(d.maskPlayab) == w*h {
+		return d.maskFloor, d.maskPlayab
+	}
+	floor, playable := d.playableMasks(roi, w, h)
+	d.maskROI, d.maskFloor, d.maskPlayab, d.maskReady = roi, floor, playable, true
+	return floor, playable
+}
+
+func (d *ONNXDetector) backgroundForROI(frame image.Image, roi image.Rectangle, w, h int) (*rgbImage, int, int, error) {
+	if !d.backgroundOK {
+		return nil, 0, 0, nil
+	}
+	bx := roi.Min.X - frame.Bounds().Min.X
+	by := roi.Min.Y - frame.Bounds().Min.Y
+	if bx < 0 || by < 0 || bx+w > d.background.w || by+h > d.background.h {
+		return nil, 0, 0, ErrBackgroundMismatch
+	}
+	return d.background, bx, by, nil
+}
+
+func (d *ONNXDetector) estimateView(cx, cy int, hue, sat, val []uint8, floor, playable []bool, bg *rgbImage, bgX0, bgY0, w, h, teamKind int) (float64, float64, float64) {
+	v := d.view
+	if v == nil {
+		return 1, 0, 0
+	}
+	vr := v.viewRad
+	if cx-vr < 0 || cy-vr < 0 || cx+vr >= w || cy+vr >= h {
+		return 1, 0, 0
+	}
+	grid := 2*vr + 1
+	var coneHist, tipHist [72]float64
+	for gy := 0; gy < grid; gy++ {
+		y := cy - vr + gy
+		for gx := 0; gx < grid; gx++ {
+			i := gy*grid + gx
+			if !v.coneMask[i] && !v.tipMask[i] {
+				continue
+			}
+			x := cx - vr + gx
+			idx := y*w + x
+			if v.coneMask[i] && floor[idx] {
+				dv := float64(val[idx])
+				if bg != nil {
+					bi := (bgY0+y)*bg.w + bgX0 + x
+					dv -= float64(max3(int(bg.r[bi]), int(bg.g[bi]), int(bg.b[bi])))
+				}
+				if dv > 0 {
+					s := float64(sat[idx]) / 85
+					coneHist[v.coneBins[i]] += dv * math.Exp(-s*s)
+				}
+			}
+			if v.tipMask[i] && teamKind != 0 && playable[idx] && onnxHueKind(hue[idx], sat[idx], val[idx]) == teamKind {
+				tipHist[v.tipBins[i]]++
+			}
+		}
+	}
+	coneSm := circularSmooth(coneHist[:], 5)
+	tipSm := circularSmooth(tipHist[:], 2)
+	cMax := maxSlice(coneSm)
+	tMax := maxSlice(tipSm)
+	var comb [72]float64
+	for i := 0; i < 72; i++ {
+		cNorm := 0.0
+		if cMax > 1e-5 {
+			cNorm = coneSm[i] / cMax
+		}
+		tNorm := 0.0
+		if tMax > 1e-5 {
+			tNorm = tipSm[i] / tMax
+		}
+		comb[i] = 0.5*cNorm + tNorm
+	}
+	peak := 0
+	for i := 1; i < 72; i++ {
+		if comb[i] > comb[peak] {
+			peak = i
+		}
+	}
+	conf := cMax/30.0 + 0.5*float64(b2i(tMax > 1))
+	if conf > 1 {
+		conf = 1
+	}
+	var vx, vy float64
+	for delta := -3; delta <= 3; delta++ {
+		idx := (peak + delta + 72) % 72
+		weight := math.Max(0, comb[idx])
+		vx += weight * math.Cos(v.binAngles[idx])
+		vy += weight * math.Sin(v.binAngles[idx])
+	}
+	norm := math.Hypot(vx, vy)
+	if norm == 0 {
+		norm = 1
+	}
+	return vx / norm, vy / norm, conf
 }
 
 func onnxFramePoint(cx, cy float64, roi image.Rectangle, scale, padX, padY float64) (float64, float64, bool) {
@@ -674,54 +889,30 @@ func (d *ONNXDetector) playableMasks(roi image.Rectangle, w, h int) (floor, play
 	return floor, playable
 }
 
-func (d *ONNXDetector) coneEnergyForCrop(frame image.Image, roi image.Rectangle, crop *rgbImage, floor []bool, sat, val []uint8) ([]float32, error) {
-	n := crop.w * crop.h
-	out := make([]float32, n)
-	var bg *rgbImage
-	if d.backgroundOK {
-		bx := roi.Min.X - frame.Bounds().Min.X
-		by := roi.Min.Y - frame.Bounds().Min.Y
-		if bx < 0 || by < 0 || bx+crop.w > d.background.w || by+crop.h > d.background.h {
-			return nil, ErrBackgroundMismatch
-		}
-		bg = d.background.crop(bx, by, crop.w, crop.h)
-	}
-	for i := 0; i < n; i++ {
-		if !floor[i] {
-			continue
-		}
-		bgV := 0.0
-		if bg != nil {
-			bgV = float64(max3(int(bg.r[i]), int(bg.g[i]), int(bg.b[i])))
-		}
-		dv := float64(val[i]) - bgV
-		if dv <= 0 {
-			continue
-		}
-		s := float64(sat[i]) / 85
-		out[i] = float32(dv * math.Exp(-s*s))
-	}
-	return out, nil
-}
-
-func (d *ONNXDetector) roleFor(slug string, red, teal, white int, hue, sat, val []uint8, w, h, cx, cy int) string {
+func (d *ONNXDetector) roleFor(slug string, stats onnxRingStats, hue, sat, val []uint8, w, h, cx, cy int) string {
 	switch {
-	case red >= onnxMinRingPixels && red > teal:
+	case stats.red >= onnxMinRingPixels && stats.red > stats.teal:
 		return RoleAttack
-	case teal >= onnxMinRingPixels && teal > red:
+	case stats.teal >= onnxMinRingPixels && stats.teal > stats.red:
 		return RoleDefense
-	case white >= onnxMinRingPixels:
+	}
+	_, attack := d.attackSet[slug]
+	_, defense := d.defenseSet[slug]
+	switch {
+	case attack && !defense:
+		return RoleAttack
+	case defense && !attack:
+		return RoleDefense
+	}
+	if stats.white >= onnxMinRingPixels {
 		if role, ok := d.nearestRingRole(hue, sat, val, w, h, cx, cy); ok {
 			return role
 		}
 	}
-	if _, ok := d.attackSet[slug]; ok {
+	if len(d.attackSet) == 0 && len(d.defenseSet) == 0 {
 		return RoleAttack
 	}
-	if _, ok := d.defenseSet[slug]; ok {
-		return RoleDefense
-	}
-	return RoleAttack
+	return ""
 }
 
 func (d *ONNXDetector) nearestRingRole(hue, sat, val []uint8, w, h, cx, cy int) (string, bool) {

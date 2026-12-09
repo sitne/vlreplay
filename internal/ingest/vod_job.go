@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sitne/vlreplay/internal/assets"
@@ -302,22 +303,85 @@ func (m *Manager) runVODJob(ctx context.Context, cancel context.CancelFunc, j *v
 		m.failVODJob(j.id, errors.New("vodpipeline returned no result"))
 		return
 	}
-	if proxyPath, ok := m.ensureVODPreviewProxy(ctx, j); ok {
-		if err := recordVODPreviewProxy(filepath.Join(j.stageDir, "bundle"), proxyPath); err != nil {
-			log.Printf("vod job %s: record preview proxy: %v", j.id, err)
-		}
-	}
-	if ctx.Err() != nil {
-		_ = os.RemoveAll(j.stageDir)
-		m.cancelVODJob(j.id)
-		return
-	}
 	if err := commitVODDir(j.stageDir, j.targetDir); err != nil {
 		_ = os.RemoveAll(j.stageDir)
 		m.failVODJob(j.id, fmt.Errorf("解析結果をライブラリに登録できませんでした: %w", err))
 		return
 	}
+	m.beginVODPreviewTask()
 	m.completeVODJob(j.id, result)
+	go m.runVODPreviewProxy(context.WithoutCancel(ctx), j)
+}
+
+type vodPreviewTasks struct {
+	mu     sync.Mutex
+	active int
+	idle   chan struct{}
+}
+
+func newVODPreviewTasks() *vodPreviewTasks {
+	return &vodPreviewTasks{idle: make(chan struct{})}
+}
+
+func (t *vodPreviewTasks) begin() {
+	t.mu.Lock()
+	if t.active == 0 {
+		t.idle = make(chan struct{})
+	}
+	t.active++
+	t.mu.Unlock()
+}
+
+func (t *vodPreviewTasks) end() {
+	t.mu.Lock()
+	t.active--
+	if t.active == 0 {
+		close(t.idle)
+	}
+	t.mu.Unlock()
+}
+
+func (t *vodPreviewTasks) wait() {
+	t.mu.Lock()
+	idle, active := t.idle, t.active
+	t.mu.Unlock()
+	if active > 0 {
+		<-idle
+	}
+}
+
+var vodPreviewTaskRegistry = struct {
+	mu sync.Mutex
+	m  map[*Manager]*vodPreviewTasks
+}{m: map[*Manager]*vodPreviewTasks{}}
+
+func (m *Manager) vodPreviewTracker() *vodPreviewTasks {
+	vodPreviewTaskRegistry.mu.Lock()
+	defer vodPreviewTaskRegistry.mu.Unlock()
+	if tracker := vodPreviewTaskRegistry.m[m]; tracker != nil {
+		return tracker
+	}
+	tracker := newVODPreviewTasks()
+	vodPreviewTaskRegistry.m[m] = tracker
+	return tracker
+}
+
+func (m *Manager) beginVODPreviewTask() {
+	m.vodPreviewTracker().begin()
+}
+
+func (m *Manager) waitVODPreviewTasks() {
+	m.vodPreviewTracker().wait()
+}
+
+func (m *Manager) runVODPreviewProxy(ctx context.Context, j *vodJob) {
+	defer m.vodPreviewTracker().end()
+	if proxyPath, ok := m.ensureVODPreviewProxy(ctx, j); ok {
+		bundleDir := filepath.Join(j.targetDir, "bundle")
+		if err := recordVODPreviewProxy(bundleDir, proxyPath); err != nil {
+			log.Printf("vod job %s: record preview proxy: %v", j.id, err)
+		}
+	}
 }
 
 // applyVODProgress maps one pipeline progress event onto the job's progress.
@@ -663,11 +727,7 @@ func buildVODPreviewProxy(ctx context.Context, dataDir, rawURL, outputPath strin
 	if err != nil {
 		return "", err
 	}
-	stream, err := vod.ResolveStreamURL(ctx, tools.YTDLP, rawURL)
-	if err != nil {
-		return "", err
-	}
-	if err := vod.BuildPreviewProxy(ctx, tools.FFmpeg, stream, outputPath, startSec, endSec-startSec); err != nil {
+	if err := vod.BuildPreviewProxyFromURL(ctx, tools.YTDLP, tools.FFmpeg, rawURL, outputPath, startSec, endSec-startSec); err != nil {
 		return "", err
 	}
 	return outputPath, nil

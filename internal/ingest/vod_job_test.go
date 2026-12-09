@@ -749,6 +749,7 @@ func TestVODJobBuildsPreviewProxyAndRecordsIt(t *testing.T) {
 		t.Fatalf("StartVODJob: %v", err)
 	}
 	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	mgr.waitVODPreviewTasks()
 	wantProxy := filepath.Join(dataDir, "vod_previews", job.ReplayID+".mp4")
 	if got.out != wantProxy {
 		t.Errorf("proxy output = %q, want %q", got.out, wantProxy)
@@ -796,6 +797,7 @@ func TestVODJobReusesExistingPreviewProxy(t *testing.T) {
 		t.Fatalf("StartVODJob: %v", err)
 	}
 	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	mgr.waitVODPreviewTasks()
 	field, ok := readVODProxyField(t, filepath.Join(dataDir, "replays", done.ReplayID, "bundle"))
 	if !ok || field != proxyPath {
 		t.Errorf("sourceVodProxyFile = %q (present=%v), want the existing %q", field, ok, proxyPath)
@@ -825,11 +827,61 @@ func TestVODJobPreviewProxyFailureKeepsTheJobCompleted(t *testing.T) {
 		t.Fatalf("StartVODJob: %v", err)
 	}
 	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	mgr.waitVODPreviewTasks()
 	if done.Error != "" {
 		t.Errorf("job error = %q, want an empty error after a proxy failure", done.Error)
 	}
 	if field, ok := readVODProxyField(t, filepath.Join(dataDir, "replays", done.ReplayID, "bundle")); ok {
 		t.Errorf("replay records an unusable proxy: %q", field)
+	}
+}
+
+// TestVODJobCompletesBeforeThePreviewProxyFinished checks the point of the
+// async move: the replay is published and the job reports completed while the
+// slow yt-dlp/ffmpeg proxy is still building, and the proxy records itself into
+// the committed replay.json afterwards.
+func TestVODJobCompletesBeforeThePreviewProxyFinished(t *testing.T) {
+	dataDir := t.TempDir()
+	mgr := NewManager(config.Paths{DataDir: dataDir})
+	old := vodPreviewProxyBuilder
+	t.Cleanup(func() { vodPreviewProxyBuilder = old })
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	vodPreviewProxyBuilder = func(_ context.Context, _, _, outputPath string, _, _ float64) (string, error) {
+		close(started)
+		<-release
+		if err := os.WriteFile(outputPath, []byte("proxy"), 0o644); err != nil {
+			return "", err
+		}
+		return outputPath, nil
+	}
+	mgr.vodRunner = func(_ context.Context, opts vodpipeline.Options) (*vodpipeline.Result, error) {
+		if err := writeVODTestBundle(opts.BundleDir); err != nil {
+			return nil, err
+		}
+		return &vodpipeline.Result{BundleDir: opts.BundleDir, Rounds: make([]rounds.Round, 1)}, nil
+	}
+
+	job, err := mgr.StartVODJob(testVODRequest())
+	if err != nil {
+		t.Fatalf("StartVODJob: %v", err)
+	}
+	done := waitVODStatus(t, mgr, job.JobID, "completed")
+	<-started
+	bundleDir := filepath.Join(dataDir, "replays", done.ReplayID, "bundle")
+	if field, ok := readVODProxyField(t, bundleDir); ok {
+		t.Fatalf("sourceVodProxyFile = %q before the proxy finished", field)
+	}
+
+	close(release)
+	mgr.waitVODPreviewTasks()
+	wantProxy := filepath.Join(dataDir, "vod_previews", job.ReplayID+".mp4")
+	if field, ok := readVODProxyField(t, bundleDir); !ok || field != wantProxy {
+		t.Errorf("sourceVodProxyFile = %q (present=%v), want %q after the async build", field, ok, wantProxy)
+	}
+	if current, err := mgr.GetJob(job.JobID); err != nil || current.Status != "completed" {
+		t.Errorf("job status after the async build = %+v, err = %v; want completed", current, err)
 	}
 }
 

@@ -416,6 +416,190 @@ func TestONNXDetectorWhiteRingFallsBackToUniverse(t *testing.T) {
 	}
 }
 
+func TestDecodeYOLOOutputSuppressesCloseCenterDuplicates(t *testing.T) {
+	classes := onnxTestClasses()
+	const n = 3
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 300, 300, 22, 22, 0, 0.90)
+	onnxSetDetection(data, n, channels, 1, 310, 300, 22, 22, 1, 0.80)
+	onnxSetDetection(data, n, channels, 2, 350, 300, 22, 22, 2, 0.70)
+
+	dets, spike, err := decodeYOLOOutput(data, []int64{1, int64(channels), n}, classes, 0.25, 0.45, nil)
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput: %v", err)
+	}
+	if spike != nil {
+		t.Fatalf("unexpected spike %+v", spike)
+	}
+	if len(dets) != 2 {
+		t.Fatalf("detections = %d (%+v), want 2 after close-centre suppression", len(dets), dets)
+	}
+	if dets[0].slug != "jett" || math.Abs(dets[0].conf-0.90) > 1e-6 {
+		t.Errorf("first detection = %s/%v, want jett/0.9", dets[0].slug, dets[0].conf)
+	}
+	if dets[1].slug != "raze" || math.Abs(dets[1].conf-0.70) > 1e-6 {
+		t.Errorf("second detection = %s/%v, want raze/0.7", dets[1].slug, dets[1].conf)
+	}
+}
+
+func onnxRosterClasses() []onnxClass {
+	slugs := []string{"jett", "omen", "tejo", "breach", "spike"}
+	classes := make([]onnxClass, len(slugs))
+	for i, slug := range slugs {
+		classes[i] = onnxClass{ID: i, DisplayName: strings.ToUpper(slug), DeveloperName: slug, Slug: slug}
+	}
+	return classes
+}
+
+func TestDecodeYOLOOutputConstrainsClassesToTheRoster(t *testing.T) {
+	classes := onnxRosterClasses()
+	const n = 2
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 200, 200, 22, 22, 2, 0.95)
+	data[(4+0)*n+0] = 0.20
+	onnxSetDetection(data, n, channels, 1, 480, 480, 22, 22, 1, 0.35)
+
+	universe := map[string]struct{}{"jett": {}, "omen": {}}
+	dets, _, err := decodeYOLOOutput(data, []int64{1, int64(channels), n}, classes, 0.25, 0.45, universe)
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput: %v", err)
+	}
+	if len(dets) != 2 {
+		t.Fatalf("detections = %d (%+v), want 2", len(dets), dets)
+	}
+	if dets[0].slug != "jett" {
+		t.Errorf("off-roster tejo won the class decision: %s", dets[0].slug)
+	}
+	if _, ok := dets[0].scores["tejo"]; ok {
+		t.Errorf("off-roster tejo leaked into AgentScores: %+v", dets[0].scores)
+	}
+	if got := dets[0].scores["jett"]; math.Abs(got-0.20*onnxUniverseBoost) > 1e-6 {
+		t.Errorf("AgentScores[jett] = %v, want %v", got, 0.20*onnxUniverseBoost)
+	}
+}
+
+func TestDecodeYOLOOutputLeavesAnAgentUnknownBelowTheFloor(t *testing.T) {
+	classes := onnxRosterClasses()
+	const n = 1
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 300, 300, 22, 22, 2, 0.90)
+	data[(4+0)*n+0] = 0.01
+
+	universe := map[string]struct{}{"jett": {}, "omen": {}}
+	dets, _, err := decodeYOLOOutput(data, []int64{1, int64(channels), n}, classes, 0.25, 0.45, universe)
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput: %v", err)
+	}
+	if len(dets) != 1 {
+		t.Fatalf("detections = %d, want the marker kept", len(dets))
+	}
+	if dets[0].slug != "" || dets[0].agentScore != 0 {
+		t.Errorf("below-floor roster class = %q/%v, want unknown", dets[0].slug, dets[0].agentScore)
+	}
+	if len(dets[0].scores) != 0 {
+		t.Errorf("below-floor scores leaked: %+v", dets[0].scores)
+	}
+}
+
+func TestDecodeYOLOOutputKeepsSpikeOutsideTheRoster(t *testing.T) {
+	classes := onnxRosterClasses()
+	const n = 1
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 320, 320, 18, 18, 4, 0.90)
+
+	universe := map[string]struct{}{"jett": {}, "omen": {}}
+	dets, spike, err := decodeYOLOOutput(data, []int64{1, int64(channels), n}, classes, 0.25, 0.45, universe)
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput: %v", err)
+	}
+	if len(dets) != 0 {
+		t.Fatalf("spike leaked into player detections: %+v", dets)
+	}
+	if spike == nil || spike.slug != onnxSpikeSlug || math.Abs(spike.conf-0.90) > 1e-6 {
+		t.Fatalf("spike = %+v, want the roster-independent spike at 0.9", spike)
+	}
+}
+
+func TestONNXDetectorMirroredWhiteRingLeavesRoleUnknown(t *testing.T) {
+	classes := onnxTestClasses()
+	const n = 2
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 120, 120, 22, 22, 0, 0.90)
+	onnxSetDetection(data, n, channels, 1, 300, 300, 22, 22, 1, 0.85)
+
+	frame := onnxTestFrame(640, 640)
+	for _, p := range [][2]int{{120, 120}, {300, 300}} {
+		onnxDrawRing(frame, p[0], p[1], 7, 11, color.NRGBA{R: 250, G: 250, B: 250, A: 255})
+		onnxDrawDisk(frame, p[0], p[1], 4, color.NRGBA{R: 90, G: 90, B: 90, A: 255})
+	}
+
+	runner := &fakeONNXRunner{output: data, dims: []int64{1, int64(channels), n}}
+	detector, err := newONNXDetector(ONNXConfig{
+		Transform:     Transform{Size: 415},
+		AttackAgents:  []string{"jett", "omen"},
+		DefenseAgents: []string{"jett", "omen"},
+	}, runner, classes)
+	if err != nil {
+		t.Fatalf("newONNXDetector: %v", err)
+	}
+	cands, err := detector.Detect(frame, image.Rect(0, 0, 640, 640))
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if len(cands) != 2 {
+		t.Fatalf("candidates = %d, want 2", len(cands))
+	}
+	for _, c := range cands {
+		if c.Role != "" {
+			t.Errorf("mirrored %s with an ambiguous white ring got role %q, want unknown", c.Agent, c.Role)
+		}
+		if c.WhiteRingScore <= 0.2 {
+			t.Errorf("%s WhiteRingScore = %v, want the white ring", c.Agent, c.WhiteRingScore)
+		}
+	}
+}
+
+func TestONNXDetectorReadsTeamColourInsideTheWhiteRing(t *testing.T) {
+	classes := onnxTestClasses()
+	const n = 1
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 120, 300, 22, 22, 0, 0.90)
+
+	frame := onnxTestFrame(640, 640)
+	onnxDrawRing(frame, 120, 300, 5, 7, color.NRGBA{R: 235, G: 20, B: 20, A: 255})
+	onnxDrawRing(frame, 120, 300, 9, 12, color.NRGBA{R: 250, G: 250, B: 250, A: 255})
+	onnxDrawDisk(frame, 120, 300, 4, color.NRGBA{R: 90, G: 90, B: 90, A: 255})
+
+	runner := &fakeONNXRunner{output: data, dims: []int64{1, int64(channels), n}}
+	detector, err := newONNXDetector(ONNXConfig{
+		Transform:     Transform{Size: 415},
+		AttackAgents:  []string{"jett", "omen"},
+		DefenseAgents: []string{"jett", "omen"},
+	}, runner, classes)
+	if err != nil {
+		t.Fatalf("newONNXDetector: %v", err)
+	}
+	cands, err := detector.Detect(frame, image.Rect(0, 0, 640, 640))
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(cands))
+	}
+	if cands[0].Role != RoleAttack {
+		t.Errorf("role = %q, want attack from the inner red ring", cands[0].Role)
+	}
+	if cands[0].RingScore <= 0.2 {
+		t.Errorf("RingScore = %v, want the inner red ring", cands[0].RingScore)
+	}
+}
+
 func TestResolveONNXModelDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(onnxModelEnv, "")

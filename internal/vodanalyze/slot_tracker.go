@@ -19,6 +19,7 @@ const (
 	fixedSlotAgentWeight          = 900.0
 	fixedSlotDistanceWeight       = 700.0
 	fixedSlotWhiteFallbackPenalty = 120.0
+	fixedSlotRoleMismatchPenalty  = 350.0
 	fixedSlotLabelMismatchPenalty = 200.0
 )
 
@@ -47,8 +48,8 @@ type frameUpdater interface {
 }
 
 func newFixedSlotTracker(attack, defense []string, fps float64, mapAsset *assets.MapAsset, mapSlug string) *fixedSlotTracker {
-	attack = uniqueAgents(attack)
-	defense = uniqueAgents(defense)
+	attack = fixedSlotAgents(attack)
+	defense = fixedSlotAgents(defense)
 	if len(attack) != replay.TeamSize || len(defense) != replay.TeamSize {
 		return nil
 	}
@@ -76,6 +77,20 @@ func newFixedSlotTracker(attack, defense []string, fps float64, mapAsset *assets
 		})
 	}
 	return t
+}
+
+func fixedSlotAgents(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, agent := range in {
+		agent = strings.ToLower(strings.TrimSpace(agent))
+		if agent == "" || seen[agent] {
+			continue
+		}
+		seen[agent] = true
+		out = append(out, agent)
+	}
+	return out
 }
 
 func (t *fixedSlotTracker) updateAt(frame int, tMs int64, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
@@ -137,10 +152,16 @@ func (t *fixedSlotTracker) updateAt(frame int, tMs int64, candidates []minimap.C
 			score = affinity
 		}
 		vdx, vdy := frameDirToNormDir(candidate.ViewDX, candidate.ViewDY, transform.RotK)
+		role, roleKnown := fixedSlotRole(candidate.Role)
+		spectated := candidate.WhiteRingScore >= fixedSlotMinWhiteRing &&
+			candidate.WhiteRingScore >= candidate.RingScore
+		if !roleKnown || spectated {
+			role = slot.role
+		}
 		out = append(out, TrackedAgent{
 			ID:       slot.id,
 			Agent:    slot.agent,
-			Role:     slot.role,
+			Role:     role,
 			X:        roundCoord(u),
 			Y:        roundCoord(v),
 			Score:    roundScore(score),
@@ -156,15 +177,12 @@ func (t *fixedSlotTracker) pairCost(slot *fixedSlot, candidate minimap.Candidate
 	candidateRole, roleKnown := fixedSlotRole(candidate.Role)
 	spectated := candidate.WhiteRingScore >= fixedSlotMinWhiteRing &&
 		candidate.WhiteRingScore >= candidate.RingScore
-	if roleKnown && !spectated && candidateRole != slot.role {
-		return 0, false
-	}
 	cost := fixedSlotAgentWeight * (1 - t.affinity(slot, candidate))
 	switch {
 	case !roleKnown:
 		cost += fixedSlotWhiteFallbackPenalty
-	case candidateRole != slot.role:
-		cost += fixedSlotWhiteFallbackPenalty
+	case !spectated && candidateRole != slot.role:
+		cost += fixedSlotRoleMismatchPenalty
 	}
 	if candidate.Agent != "" && candidate.Agent != slot.agent {
 		cost += fixedSlotLabelMismatchPenalty

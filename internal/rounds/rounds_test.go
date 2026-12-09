@@ -114,9 +114,9 @@ func TestSegmentsFromTimerAndScore(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
-		{Number: 3, StartMs: 18000, EndMs: 26500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1},
+		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy},
+		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
+		{Number: 3, StartMs: 18000, EndMs: 26500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 }
@@ -167,8 +167,8 @@ func TestVoteAbsorbsSingleFrameNoise(t *testing.T) {
 			t.Fatalf("Estimate: %v", err)
 		}
 		want := []Round{
-			{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-			{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
+			{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy},
+			{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
 		}
 		requireRounds(t, got, want)
 	})
@@ -189,7 +189,7 @@ func TestTimerResetAndZeroPause(t *testing.T) {
 	}
 	want := []Round{
 		{Number: 1, StartMs: 0, EndMs: 23000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
-		{Number: 2, StartMs: 23000, EndMs: 32500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
+		{Number: 2, StartMs: 23000, EndMs: 32500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartLive},
 	}
 	requireRounds(t, got, want)
 }
@@ -212,9 +212,9 @@ func TestBuyPhaseOnly(t *testing.T) {
 			t.Fatalf("Estimate: %v", err)
 		}
 		want := []Round{
-			{Number: 1, StartMs: 0, EndMs: 5000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
-			{Number: 2, StartMs: 5000, EndMs: 10000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
-			{Number: 3, StartMs: 10000, EndMs: 14500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
+			{Number: 1, StartMs: 0, EndMs: 5000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
+			{Number: 2, StartMs: 5000, EndMs: 10000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
+			{Number: 3, StartMs: 10000, EndMs: 14500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
 		}
 		requireRounds(t, got, want)
 	})
@@ -237,9 +237,9 @@ func TestBuyPhaseOnly(t *testing.T) {
 			t.Fatalf("Estimate: %v", err)
 		}
 		want := []Round{
-			{Number: 1, StartMs: 2000, EndMs: 7000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
-			{Number: 2, StartMs: 7000, EndMs: 12000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
-			{Number: 3, StartMs: 12000, EndMs: 16500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
+			{Number: 1, StartMs: 2000, EndMs: 7000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
+			{Number: 2, StartMs: 7000, EndMs: 12000, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
+			{Number: 3, StartMs: 12000, EndMs: 16500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
 		}
 		requireRounds(t, got, want)
 	})
@@ -258,7 +258,7 @@ func TestBuyPhaseOnly(t *testing.T) {
 			t.Fatalf("Estimate: %v", err)
 		}
 		want := []Round{
-			{Number: 1, StartMs: 0, EndMs: 5500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3},
+			{Number: 1, StartMs: 0, EndMs: 5500, Winner: "", ScoreAtk: 0, ScoreDef: 0, Confidence: 0.3, StartKind: StartBuy},
 		}
 		requireRounds(t, got, want)
 	})
@@ -300,9 +300,9 @@ func TestMissingObservations(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
-		{Number: 3, StartMs: 18000, EndMs: 27000, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1},
+		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy},
+		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
+		{Number: 3, StartMs: 18000, EndMs: 27000, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 }
@@ -352,13 +352,13 @@ func TestOvertime(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 21, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 11, ScoreDef: 10, Confidence: 1},
-		{Number: 22, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 11, ScoreDef: 11, Confidence: 1},
-		{Number: 23, StartMs: 18000, EndMs: 27000, Winner: WinnerAtk, ScoreAtk: 12, ScoreDef: 11, Confidence: 1},
-		{Number: 24, StartMs: 27000, EndMs: 36000, Winner: WinnerDef, ScoreAtk: 12, ScoreDef: 12, Confidence: 1},
-		{Number: 25, StartMs: 36000, EndMs: 45000, Winner: WinnerAtk, ScoreAtk: 13, ScoreDef: 12, Confidence: 1},
-		{Number: 26, StartMs: 45000, EndMs: 54000, Winner: WinnerDef, ScoreAtk: 13, ScoreDef: 13, Confidence: 1},
-		{Number: 27, StartMs: 54000, EndMs: 62500, Winner: WinnerAtk, ScoreAtk: 14, ScoreDef: 13, Confidence: 1},
+		{Number: 21, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 11, ScoreDef: 10, Confidence: 1, StartKind: StartBuy},
+		{Number: 22, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 11, ScoreDef: 11, Confidence: 1, StartKind: StartBuy},
+		{Number: 23, StartMs: 18000, EndMs: 27000, Winner: WinnerAtk, ScoreAtk: 12, ScoreDef: 11, Confidence: 1, StartKind: StartBuy},
+		{Number: 24, StartMs: 27000, EndMs: 36000, Winner: WinnerDef, ScoreAtk: 12, ScoreDef: 12, Confidence: 1, StartKind: StartBuy},
+		{Number: 25, StartMs: 36000, EndMs: 45000, Winner: WinnerAtk, ScoreAtk: 13, ScoreDef: 12, Confidence: 1, StartKind: StartBuy},
+		{Number: 26, StartMs: 45000, EndMs: 54000, Winner: WinnerDef, ScoreAtk: 13, ScoreDef: 13, Confidence: 1, StartKind: StartBuy},
+		{Number: 27, StartMs: 54000, EndMs: 62500, Winner: WinnerAtk, ScoreAtk: 14, ScoreDef: 13, Confidence: 1, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 	if got[4].Number != 25 {
@@ -546,7 +546,7 @@ func TestScoreJumpDoesNotFabricateRounds(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 2, StartMs: 0, EndMs: 6500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 0, Confidence: 0.7},
+		{Number: 2, StartMs: 0, EndMs: 6500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 0, Confidence: 0.7, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 }
@@ -577,8 +577,8 @@ func TestScoreOnlyUsesScoreBoundaries(t *testing.T) {
 	}
 	want := []Round{
 		{Number: 1, StartMs: 0, EndMs: 2000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 0.4},
-		{Number: 2, StartMs: 2000, EndMs: 4000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 0.5},
-		{Number: 3, StartMs: 4000, EndMs: 7500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 0.5},
+		{Number: 2, StartMs: 2000, EndMs: 4000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 0.5, StartKind: StartScore},
+		{Number: 3, StartMs: 4000, EndMs: 7500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 0.5, StartKind: StartScore},
 	}
 	requireRounds(t, got, want)
 }
@@ -661,8 +661,8 @@ func TestBuyCountdownTimerDoesNotSplit(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-		{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
+		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy, BuyEndMs: 2000},
+		{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy, BuyEndMs: 11000},
 	}
 	requireRounds(t, got, want)
 }
@@ -690,9 +690,9 @@ func TestTimerResetInsideRoundDoesNotSplitWhenBuyPhaseIsPresent(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
-		{Number: 3, StartMs: 18000, EndMs: 26500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1},
+		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy},
+		{Number: 2, StartMs: 9000, EndMs: 18000, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
+		{Number: 3, StartMs: 18000, EndMs: 26500, Winner: WinnerAtk, ScoreAtk: 2, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 }
@@ -710,8 +710,8 @@ func TestVoteWindow(t *testing.T) {
 		t.Fatalf("Estimate: %v", err)
 	}
 	want := []Round{
-		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1},
-		{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1},
+		{Number: 1, StartMs: 0, EndMs: 9000, Winner: WinnerAtk, ScoreAtk: 1, ScoreDef: 0, Confidence: 1, StartKind: StartBuy},
+		{Number: 2, StartMs: 9000, EndMs: 17500, Winner: WinnerDef, ScoreAtk: 1, ScoreDef: 1, Confidence: 1, StartKind: StartBuy},
 	}
 	requireRounds(t, got, want)
 }
@@ -808,6 +808,117 @@ func TestEstimateSplitsLongGluedSpanOnTimerReset(t *testing.T) {
 	}
 	if len(got) < 2 {
 		t.Fatalf("expected long 220s span to split on timer reset, got %d round(s): %+v", len(got), got)
+	}
+}
+
+func TestEstimateClassifiesLiveTimerResetAsStartLive(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	observations = addTimerCountdown(observations, &tMs, 100, 25)
+	// The 1:40 countdown restarts at the barrier drop. Its 100 s reading is a
+	// live clock, not a buy clock, so the boundary must be StartLive.
+	observations = addTimerCountdown(observations, &tMs, 100, 5)
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rounds, want 2: %+v", len(got), got)
+	}
+	if got[0].StartKind != StartStream {
+		t.Errorf("R1 StartKind = %v, want StartStream", got[0].StartKind)
+	}
+	if got[1].StartKind != StartLive {
+		t.Fatalf("R2 StartKind = %v, want StartLive", got[1].StartKind)
+	}
+	if got[1].StartKind == StartBuy {
+		t.Fatal("a 100 s reset was classified as a buy-phase start")
+	}
+	if got[1].BuyEndMs != 0 {
+		t.Errorf("R2 BuyEndMs = %d, want 0 for a live start", got[1].BuyEndMs)
+	}
+}
+
+func TestEstimateRecordsObservedBuyEndMs(t *testing.T) {
+	const liveResetMs = int64(30_000)
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	// A buy clock counts down from 0:30, then the live clock restarts at 1:40
+	// exactly 30 s later: that reset is the measured end of the buy phase.
+	observations = addCountdown(observations, &tMs, 30, 30, 0, 0, true)
+	observations = addCountdown(observations, &tMs, 100, 10, 0, 0, false)
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rounds, want 2: %+v", len(got), got)
+	}
+	if got[0].StartKind != StartBuy {
+		t.Fatalf("R1 StartKind = %v, want StartBuy", got[0].StartKind)
+	}
+	if got[0].BuyEndMs != liveResetMs {
+		t.Fatalf("R1 BuyEndMs = %d, want the live reset at %d", got[0].BuyEndMs, liveResetMs)
+	}
+	if got[1].StartKind != StartLive {
+		t.Errorf("R2 StartKind = %v, want StartLive", got[1].StartKind)
+	}
+	if got[1].BuyEndMs != 0 {
+		t.Errorf("R2 BuyEndMs = %d, want 0 for a live start", got[1].BuyEndMs)
+	}
+}
+
+func TestEstimateSplitsOversizedSpanWithoutBuyRise(t *testing.T) {
+	const (
+		maxRoundMs = int64(175_000)
+		resetMs    = int64(125_000)
+	)
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	// A 250 s span with one score result and no buy-phase rising edge: the
+	// live clock counts down from 1:40, idles at zero, then restarts at 1:40
+	// halfway through. buyRiseSeen stays false, so the reset must split the
+	// span without the buy-edge prerequisite.
+	addLiveSecond := func(timer, atk int) {
+		observations = addSeconds(observations, &tMs, 1, timer, atk, 0, false)
+	}
+	for second := 0; second < 125; second++ {
+		atk := 0
+		if tMs >= 120_000 {
+			atk = 1
+		}
+		addLiveSecond(max(100-second, 0), atk)
+	}
+	for second := 0; second < 125; second++ {
+		addLiveSecond(max(100-second, 0), 1)
+	}
+
+	got, err := Estimate(observations, Options{})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if len(got) < 2 {
+		t.Fatalf("250 s span with one score result and a reset in the middle gave %d round(s), want at least 2: %+v", len(got), got)
+	}
+	split := false
+	for i, round := range got {
+		if span := round.EndMs - round.StartMs; span > maxRoundMs {
+			t.Errorf("round %d spans %dms, want <= %dms", i, span, maxRoundMs)
+		}
+		if round.StartMs == resetMs {
+			split = true
+		}
+	}
+	if !split {
+		t.Errorf("no round starts at the live reset %dms: %+v", resetMs, got)
 	}
 }
 

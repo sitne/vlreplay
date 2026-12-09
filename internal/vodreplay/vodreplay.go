@@ -31,8 +31,8 @@ import (
 
 // Build defaults.
 const (
-	// DefaultBuyPhaseMs is the freezetime used when the round input does not
-	// carry a buy-phase time of its own: VALORANT's buy phase runs 30 seconds,
+	// DefaultBuyPhaseMs is the freezetime used when a StartBuy round does not
+	// carry a barrier drop of its own: VALORANT's buy phase runs 30 seconds,
 	// so the live round starts that long after the round resets. It is a
 	// default, not a measurement; Build reports it as a warning.
 	DefaultBuyPhaseMs int64 = 30_000
@@ -45,6 +45,9 @@ const (
 	// samples at 2 Hz by default, so a gap of five frames is a short occlusion
 	// and a longer one means the track is not in this round at all.
 	DefaultMaxSampleGapMs int64 = 2_500
+
+	blankLeadWindowMs int64 = 5_000
+	blankLeadBufferMs int64 = 1_000
 
 	// maxRosterPlayers bounds one movement binary's player count. It mirrors
 	// the reader's own limit in internal/replay.
@@ -99,9 +102,9 @@ type Options struct {
 	// TimestampUTC is the recording time, copied verbatim.
 	TimestampUTC string
 
-	// BuyPhaseMs is the freezetime assumed when the round input carries no buy
-	// timing of its own. Zero selects DefaultBuyPhaseMs; negative selects 0
-	// (a round with no buy phase).
+	// BuyPhaseMs is the freezetime assumed for a StartBuy round that carries
+	// no observed barrier drop of its own. Zero selects DefaultBuyPhaseMs;
+	// negative selects 0. Other start kinds are already live.
 	BuyPhaseMs int64
 	// FrameStepMs is the movement binary's frame step. Zero selects
 	// DefaultFrameStepMs.
@@ -205,12 +208,7 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		// before the bundle is written: the viewer draws a partial roster.
 		warnings.add("the analysis tracked %d agents; a full round has %d", len(players), replay.RosterSize)
 	}
-	if opts.BuyPhaseMs == 0 {
-		warnings.add("buyEndMs was estimated as round start + %d ms: the round input carries no buy timing",
-			DefaultBuyPhaseMs)
-	}
-
-	bundleRounds := buildRounds(roundInput, cfg.buyPhase, warnings)
+	bundleRounds := buildRounds(roundInput, cfg.buyPhase, opts.BuyPhaseMs == 0, tracks, warnings)
 	duration := bundleDuration(analysis, bundleRounds)
 	if duration <= 0 {
 		duration = 1
@@ -489,8 +487,8 @@ func startTeamOf(role string) string {
 }
 
 // buildRounds maps the detected rounds onto the bundle shape, in start order so
-// replay's round lookup (a binary search over resetMs) stays correct.
-func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []replay.Round {
+// replay's round lookup stays correct. Only a StartBuy round gets a buy phase.
+func buildRounds(input []rounds.Round, buyPhase int64, estimateBuy bool, tracks [][]trackPoint, warnings *warningList) []replay.Round {
 	ordered := make([]rounds.Round, len(input))
 	copy(ordered, input)
 	orderedBefore := false
@@ -518,9 +516,18 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 				i, round.EndMs, resetMs)
 			endMs = resetMs + 1
 		}
-		buyEndMs := resetMs + buyPhase
-		if buyEndMs > endMs {
-			buyEndMs = endMs
+		if i == 0 && round.StartKind == rounds.StartStream {
+			if trimmed := leadingBlankResetMs(resetMs, endMs, tracks); trimmed > resetMs {
+				resetMs = trimmed
+				if endMs <= resetMs {
+					endMs = resetMs + 1
+				}
+			}
+		}
+		buyEndMs := resolveBuyEndMs(round, resetMs, endMs, buyPhase)
+		if estimateBuy && round.BuyEndMs <= resetMs && round.StartKind == rounds.StartBuy {
+			warnings.add("buyEndMs was estimated as round start + %d ms: the round input carries no buy timing",
+				buyPhase)
 		}
 		number := round.Number
 		if number <= 0 {
@@ -557,6 +564,58 @@ func buildRounds(input []rounds.Round, buyPhase int64, warnings *warningList) []
 		})
 	}
 	return out
+}
+
+func resolveBuyEndMs(round rounds.Round, resetMs, endMs, buyPhase int64) int64 {
+	switch {
+	case round.BuyEndMs > resetMs:
+		return minI64(round.BuyEndMs, endMs)
+	case round.StartKind == rounds.StartBuy:
+		return minI64(resetMs+buyPhase, endMs)
+	default:
+		return resetMs
+	}
+}
+
+func leadingBlankResetMs(resetMs, endMs int64, tracks [][]trackPoint) int64 {
+	if endMs-resetMs <= blankLeadWindowMs {
+		return resetMs
+	}
+	firstObsMs := int64(0)
+	haveObs := false
+	for _, track := range tracks {
+		for _, point := range track {
+			if !haveObs || point.tMs < firstObsMs {
+				firstObsMs = point.tMs
+				haveObs = true
+			}
+		}
+	}
+	if !haveObs {
+		return resetMs
+	}
+	for _, track := range tracks {
+		for _, point := range track {
+			if point.tMs >= resetMs && point.tMs < resetMs+blankLeadWindowMs {
+				return resetMs
+			}
+		}
+	}
+	if firstObsMs < resetMs+blankLeadWindowMs || firstObsMs >= endMs-blankLeadWindowMs {
+		return resetMs
+	}
+	trimmed := firstObsMs - blankLeadBufferMs
+	if trimmed <= resetMs {
+		return resetMs
+	}
+	return trimmed
+}
+
+func minI64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func winningSideForRound(winner, attackerStartTeam string) *string {

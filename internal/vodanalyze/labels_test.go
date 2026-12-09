@@ -199,6 +199,52 @@ func TestTrackerReacquiresUnlabelledCandidate(t *testing.T) {
 	}
 }
 
+// TestRebalanceAgentLabelsWithUniverseFillsTheMissingAgent pins the V11 Sunset
+// 1st regression: the defense VLR line-up is {sage, neon, chamber, sova, omen},
+// but a fifth track carried a second, noisy Neon label. Neon is already taken by
+// a stronger track, so the duplicate must become the only unused agent, Omen,
+// even though no Omen template ever fired on it.
+func TestRebalanceAgentLabelsWithUniverseFillsTheMissingAgent(t *testing.T) {
+	frames := []Frame{{
+		TMs: 0,
+		Agents: []TrackedAgent{
+			{ID: "a1", Role: "def", Agent: "sage", X: 0.1, Y: 0.1},
+			{ID: "a2", Role: "def", Agent: "neon", X: 0.2, Y: 0.2},
+			{ID: "a3", Role: "def", Agent: "chamber", X: 0.3, Y: 0.3},
+			{ID: "a4", Role: "def", Agent: "sova", X: 0.4, Y: 0.4},
+			{ID: "a5", Role: "def", Agent: "neon", X: 0.5, Y: 0.5},
+		},
+	}}
+	profiles := newAgentProfiles()
+	profiles.observe("a1", map[string]float64{"sage": 0.85})
+	profiles.observe("a2", map[string]float64{"neon": 0.90})
+	profiles.observe("a3", map[string]float64{"chamber": 0.88})
+	profiles.observe("a4", map[string]float64{"sova": 0.80})
+	// The second Neon is the weak, noisy track: no Omen template fired on it.
+	profiles.observe("a5", map[string]float64{"neon": 0.35, "jett": 0.31})
+
+	universe := []string{"sage", "neon", "chamber", "sova", "omen"}
+	warnings, n := rebalanceAgentLabelsWithUniverse(frames, profiles, nil, universe)
+	if n != 1 {
+		t.Fatalf("reassigned = %d, want the one duplicate reassigned: %v", n, warnings)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "reassigned") {
+		t.Fatalf("warnings = %v, want one reassignment report", warnings)
+	}
+	got := make(map[string]int, len(universe))
+	for _, agent := range frames[0].Agents {
+		got[agent.Agent]++
+	}
+	for _, want := range universe {
+		if got[want] != 1 {
+			t.Fatalf("agent %q appears %d times, want once; labels = %v", want, got[want], got)
+		}
+	}
+	if len(got) != len(universe) {
+		t.Fatalf("labels = %v, want the five unique defender agents", got)
+	}
+}
+
 func TestRebalanceAgentLabelsWithUniverseReassignsOutOfTeamAgent(t *testing.T) {
 	frames := []Frame{
 		{

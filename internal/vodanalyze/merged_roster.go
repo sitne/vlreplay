@@ -11,8 +11,7 @@ import (
 
 // ConsolidateMatchRoster merges the track fragments of one whole match onto ten
 // players across the halftime side flip and round death gaps, bounds the roster,
-// remaps stray observations, and rebalances labels per canonical team. A zero or
-// MaxInt64 halfStartMs means the range has no halftime.
+// remaps stray observations, and rebalances labels. Zero means no halftime.
 func ConsolidateMatchRoster(analysis *Analysis, halfStartMs int64, fps float64, teamA, teamB []string, teamAFirstHalfSide string) {
 	if analysis == nil || len(analysis.Frames) == 0 {
 		return
@@ -30,7 +29,19 @@ func ConsolidateMatchRoster(analysis *Analysis, halfStartMs int64, fps float64, 
 	for _, player := range players {
 		agentOf[player] = matchRosterPlayerAgent(player, trackByKey)
 	}
-	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf)
+	// Prefer the VLR line-up per side when choosing the last roster slot.
+	universeOf := make(map[string][]string, 2)
+	if side := normalizeRosterSide(teamAFirstHalfSide); side != "" {
+		for _, player := range players {
+			if _, ok := universeOf[player.role]; ok {
+				continue
+			}
+			if universe := uniqueAgents(matchRosterBucketAgents(player.role, halfStartMs, teamA, teamB, side)); len(universe) > 0 {
+				universeOf[player.role] = universe
+			}
+		}
+	}
+	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf, universeOf)
 	if len(kept) == 0 {
 		return
 	}
@@ -209,10 +220,9 @@ func collectMatchRosterTracks(frames []Frame, slotFrames int, halfStartMs int64)
 	return tracks, byKey
 }
 
-// selectMatchRosterPlayers keeps at most replay.TeamSize players per canonical
-// team and enforces one unique agent per team; unlabelled candidates only fill
-// slots after every distinct labelled agent has been taken.
-func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int, agentOf map[*rosterPlayer]string) []*rosterPlayer {
+// selectMatchRosterPlayers keeps at most replay.TeamSize players per team, one
+// unique agent each; universeOf is the known VLR line-up, unlabelled fill last.
+func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int, agentOf map[*rosterPlayer]string, universeOf map[string][]string) []*rosterPlayer {
 	if maxRoster <= 0 || len(players) == 0 {
 		return nil
 	}
@@ -237,7 +247,7 @@ func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int, agentOf ma
 	kept := make([]*rosterPlayer, 0, maxRoster)
 	for i, team := range teams {
 		limit := caps[min(i, len(caps)-1)]
-		kept = append(kept, selectTeamMatchRosterPlayers(byTeam[team], limit, agentOf)...)
+		kept = append(kept, selectTeamMatchRosterPlayers(byTeam[team], limit, agentOf, universeOf[team])...)
 	}
 	if len(kept) > maxRoster {
 		kept = kept[:maxRoster]
@@ -246,20 +256,41 @@ func selectMatchRosterPlayers(players []*rosterPlayer, maxRoster int, agentOf ma
 }
 
 // selectTeamMatchRosterPlayers takes the best candidate per agent, then fills
-// leftover slots with unlabelled candidates.
-func selectTeamMatchRosterPlayers(ranked []*rosterPlayer, limit int, agentOf map[*rosterPlayer]string) []*rosterPlayer {
+// leftover slots with unlabelled candidates. A known VLR line-up is preferred
+// over off-list labels, and all labelled tracks precede unlabelled ones.
+func selectTeamMatchRosterPlayers(ranked []*rosterPlayer, limit int, agentOf map[*rosterPlayer]string, universe []string) []*rosterPlayer {
 	if limit <= 0 {
 		return nil
+	}
+	inUniverse := make(map[string]bool, len(universe))
+	for _, slug := range uniqueAgents(universe) {
+		inUniverse[slug] = true
 	}
 	selected := make([]*rosterPlayer, 0, limit)
 	taken := make(map[string]bool, limit)
 	deferred := make([]*rosterPlayer, 0, len(ranked))
+	offList := make([]*rosterPlayer, 0, len(ranked))
 	for _, player := range ranked {
 		agent := strings.TrimSpace(agentOf[player])
 		if agent == "" {
 			deferred = append(deferred, player)
 			continue
 		}
+		if len(inUniverse) > 0 && !inUniverse[agent] {
+			offList = append(offList, player)
+			continue
+		}
+		if taken[agent] {
+			continue
+		}
+		taken[agent] = true
+		selected = append(selected, player)
+		if len(selected) == limit {
+			return selected
+		}
+	}
+	for _, player := range offList {
+		agent := strings.TrimSpace(agentOf[player])
 		if taken[agent] {
 			continue
 		}

@@ -26,6 +26,24 @@ const (
 	WinnerDef = "def"
 )
 
+// StartKind identifies the evidence a round's start boundary was placed on.
+// Only StartBuy means StartMs is a buy-phase start; the other kinds are
+// already live play, so a consumer must not add a buy-phase duration to them.
+type StartKind int
+
+// Round start evidence, ordered from weakest to strongest. When two candidates
+// share a timestamp the strongest evidence is kept.
+const (
+	// StartStream is the video-start fallback.
+	StartStream StartKind = iota
+	// StartScore is a boundary inferred from a score change.
+	StartScore
+	// StartLive is a live-clock reset, such as the 1:40 barrier drop.
+	StartLive
+	// StartBuy is a confirmed buy-phase start: a BuyPhase rising edge or a buy-clock reset.
+	StartBuy
+)
+
 // Errors callers can match with errors.Is.
 var (
 	// ErrVoteWindow reports an Options.VoteWindow outside the supported range.
@@ -36,14 +54,10 @@ var (
 )
 
 // Observation is one HUD sample. A nil pointer means the field was not read at
-// that timestamp; it never means a zero value. ScoreAtk and ScoreDef must
-// either both be set or both be nil. RoundTimer is the countdown in seconds.
-// BuyPhase is the phase flag itself: false means the sample was not in the buy
-// phase, which is also how a frame with an unknown phase has to be supplied.
-//
-// HP is not part of the input: it is a per-player field and is not needed to
-// place round boundaries. TMs is the frame time in milliseconds and must not
-// decrease between observations.
+// that timestamp, never a zero value. ScoreAtk and ScoreDef are set together;
+// RoundTimer is the countdown in seconds, and BuyPhase is the phase flag
+// itself. TMs is the frame time in milliseconds and must not decrease. HP is
+// not part of the input because it cannot place round boundaries.
 type Observation struct {
 	TMs        int64
 	RoundTimer *int
@@ -62,35 +76,32 @@ type Options struct {
 
 // Round is one estimated round segment.
 //
-// StartMs and EndMs are milliseconds on the observation timeline. The end is
-// the next round's start, so the returned rounds form a contiguous
-// segmentation; the final round ends at the last observation time. Winner and
-// ScoreAtk/ScoreDef come from the score increase inside the round, which means
-// they are the score after the round completed. For a round whose result was
-// not observed, Winner is empty and the score is the last known score.
+// StartMs and EndMs are contiguous milliseconds on the observation timeline:
+// EndMs is the next round's StartMs, or the last observation time. Winner and
+// ScoreAtk/ScoreDef are the score after the round completed; without an
+// observed result Winner is empty and the score is the last known score.
 //
-// Number is the completed round number when the result is known: the sum of
-// the two scores after the round, which also numbers overtime rounds correctly.
-// Without a result it is one past the previous round, so it always increases.
-//
-// Confidence is a heuristic in [0,1], not a calibrated probability. It is the
-// weaker of the start-boundary evidence and the result evidence.
+// Number is the completed round number (ScoreAtk+ScoreDef), or one past the
+// previous round without a result. Confidence is a heuristic in [0,1], not a
+// calibrated probability.
 type Round struct {
-	Number     int     `json:"number"`
-	StartMs    int64   `json:"startMs"`
-	EndMs      int64   `json:"endMs"`
-	Winner     string  `json:"winner"`
-	ScoreAtk   int     `json:"scoreAtk"`
-	ScoreDef   int     `json:"scoreDef"`
-	Confidence float64 `json:"confidence"`
+	Number     int       `json:"number"`
+	StartMs    int64     `json:"startMs"`
+	EndMs      int64     `json:"endMs"`
+	Winner     string    `json:"winner"`
+	ScoreAtk   int       `json:"scoreAtk"`
+	ScoreDef   int       `json:"scoreDef"`
+	Confidence float64   `json:"confidence"`
+	StartKind  StartKind `json:"startKind"`
+	// BuyEndMs is the observed barrier drop after a StartBuy start; 0 means
+	// the buy window was not measured.
+	BuyEndMs int64 `json:"buyEndMs"`
 }
 
-// Segmenter accumulates HUD observations and estimates round segments.
-//
-// A Segmenter is not safe for concurrent use. Segments may be called at any
-// time; each call recomputes the segmentation from the observations added so
-// far, so a caller that streams frames can inspect partial output and call
-// again after the stream ends.
+// Segmenter accumulates HUD observations and estimates round segments. It is
+// not safe for concurrent use. Segments may be called at any time: each call
+// recomputes from the observations added so far, so a streaming caller can
+// inspect partial output and call again after the stream ends.
 type Segmenter struct {
 	voteWindow int
 	samples    []sample
@@ -188,43 +199,33 @@ type scoreEvent struct {
 	confidence float64
 }
 
-// boundaryKind identifies why a round boundary was placed.
-type boundaryKind int
-
-// Boundary evidence, ordered from weakest to strongest. normalizeBoundaries
-// keeps the strongest evidence when two candidates share a timestamp.
-const (
-	boundaryStream boundaryKind = iota
-	boundaryScore
-	boundaryTimer
-	boundaryBuy
-)
-
+// boundary is one start candidate: when it happened and what evidence put it
+// there.
 type boundary struct {
 	tMs  int64
-	kind boundaryKind
+	kind StartKind
 }
 
-func (k boundaryKind) confidence() float64 {
+func (k StartKind) confidence() float64 {
 	switch k {
-	case boundaryBuy:
+	case StartBuy:
 		return confidenceBuyStart
-	case boundaryTimer:
+	case StartLive:
 		return confidenceTimerStart
-	case boundaryScore:
+	case StartScore:
 		return confidenceScoreStart
 	default:
 		return confidenceStreamStart
 	}
 }
 
-func (k boundaryKind) priority() int {
+func (k StartKind) priority() int {
 	switch k {
-	case boundaryBuy:
+	case StartBuy:
 		return 4
-	case boundaryTimer:
+	case StartLive:
 		return 3
-	case boundaryScore:
+	case StartScore:
 		return 2
 	default:
 		return 1
@@ -245,6 +246,18 @@ const (
 
 	// phantomPrefixMs bounds a no-result run before the first score.
 	phantomPrefixMs = 30_000
+
+	// liveClockMinValue separates a live-clock reset from a buy-clock reset.
+	liveClockMinValue = 35
+
+	// maxRoundSpanMs bounds one round: 30 s buy + 100 s live + 45 s spike.
+	maxRoundSpanMs = 165_000
+
+	// minSplitOffsetMs keeps a split candidate away from the span edges.
+	minSplitOffsetMs = 30_000
+
+	// buyWindowMs bounds the barrier drop that can end a buy phase.
+	buyWindowMs = 45_000
 )
 
 func (s *Segmenter) segment() []Round {
@@ -275,9 +288,13 @@ func (s *Segmenter) segment() []Round {
 			update := timerVoter.add(current.tMs, current.timer)
 			if update.Confirmed {
 				// A timer reset is an increase. A decrease is the normal
-				// countdown and must never become a boundary.
+				// countdown; the reset value says which clock restarted.
 				if haveTimer && update.Value-lastTimer >= 12 && update.Value >= 20 {
-					timerStarts = append(timerStarts, boundary{tMs: update.AtMs, kind: boundaryTimer})
+					kind := StartLive
+					if update.Value <= liveClockMinValue {
+						kind = StartBuy
+					}
+					timerStarts = append(timerStarts, boundary{tMs: update.AtMs, kind: kind})
 				}
 				lastTimer = update.Value
 				haveTimer = true
@@ -313,7 +330,7 @@ func (s *Segmenter) segment() []Round {
 			if update.Changed || (update.Initial && update.AtMs > firstMs) {
 				buyRiseSeen = true
 			}
-			buyStarts = append(buyStarts, boundary{tMs: update.AtMs, kind: boundaryBuy})
+			buyStarts = append(buyStarts, boundary{tMs: update.AtMs, kind: StartBuy})
 		}
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].tMs < events[j].tMs })
@@ -322,12 +339,17 @@ func (s *Segmenter) segment() []Round {
 	if len(boundaries) == 0 {
 		return nil
 	}
-	return buildRounds(boundaries, events, s.samples, lastMs, initialAccepted, haveInitial)
+	liveStarts := make([]boundary, 0, len(timerStarts))
+	for _, start := range timerStarts {
+		if start.kind == StartLive {
+			liveStarts = append(liveStarts, start)
+		}
+	}
+	return buildRounds(boundaries, events, liveStarts, s.samples, lastMs, initialAccepted, haveInitial)
 }
 
-// hasSignal reports whether any observation carried a usable HUD value. A row
-// with only a timestamp (or BuyPhase=false) carries no state and cannot start
-// or split a round.
+// hasSignal reports whether any observation carried a usable HUD value; a
+// timestamp alone cannot start or split a round.
 func hasSignal(samples []sample) bool {
 	for _, current := range samples {
 		if current.hasTimer || current.hasScore || current.buy {
@@ -338,8 +360,7 @@ func hasSignal(samples []sample) bool {
 }
 
 // scoreEventFrom turns one confirmed score change into an event. A decrease is
-// rejected: within one map the cumulative score never goes down, so a lower
-// pair is an OCR or ordering error and must not move the baseline backwards.
+// rejected: a lower pair is an OCR or ordering error, not a round result.
 func scoreEventFrom(update voteUpdate[scorePair], accepted scorePair) (scoreEvent, bool) {
 	deltaAtk := update.Value.atk - accepted.atk
 	deltaDef := update.Value.def - accepted.def
@@ -372,13 +393,11 @@ func scoreEventFrom(update voteUpdate[scorePair], accepted scorePair) (scoreEven
 	return event, true
 }
 
-// chooseBoundaries combines the start signals with the score events.
-//
-// Buy rising edges, when any were observed, are the primary start signal; the
-// timer also restarts inside a round at the barrier drop, so a reset is not
-// used as a boundary in that case. Otherwise timer resets are used. A span
-// that contains more than one score event must contain more than one round, so
-// the extra score events become fallback boundaries with lower confidence.
+// chooseBoundaries combines the start signals with the score events. Buy
+// rising edges, when observed, are the primary start signal and timer resets
+// are ignored because the timer also restarts at the barrier drop. Otherwise
+// timer resets are used. Extra score events inside a span become fallback
+// boundaries with lower confidence.
 func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, events []scoreEvent, firstMs, lastMs int64) []boundary {
 	var primary []boundary
 	if buyRiseSeen {
@@ -403,7 +422,7 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 			}
 		}
 	}
-	primary = append(primary, boundary{tMs: firstMs, kind: boundaryStream})
+	primary = append(primary, boundary{tMs: firstMs, kind: StartStream})
 	primary = normalizeBoundaries(primary)
 
 	result := make([]boundary, 0, len(primary))
@@ -425,20 +444,35 @@ func chooseBoundaries(timerStarts, buyStarts []boundary, buyRiseSeen bool, event
 		if len(span) > 1 {
 			for _, event := range span[:len(span)-1] {
 				if event.tMs > start.tMs && event.tMs < end {
-					result = append(result, boundary{tMs: event.tMs, kind: boundaryScore})
+					result = append(result, boundary{tMs: event.tMs, kind: StartScore})
 				}
 			}
-		} else if buyRiseSeen && end-start.tMs > 165_000 {
+		} else if end-start.tMs > maxRoundSpanMs {
+			// A span longer than one round still splits on an interior start
+			// candidate, even when no buy edge was observed.
 			lastSplit := start.tMs
-			for _, ts := range timerStarts {
-				if ts.tMs-lastSplit >= 45_000 && end-ts.tMs >= 30_000 {
-					result = append(result, ts)
-					lastSplit = ts.tMs
+			for _, candidate := range splitCandidates(timerStarts, buyStarts) {
+				if candidate.tMs-lastSplit < minSplitOffsetMs {
+					continue
 				}
+				if end-candidate.tMs < minSplitOffsetMs {
+					continue
+				}
+				result = append(result, candidate)
+				lastSplit = candidate.tMs
 			}
 		}
 	}
 	return normalizeBoundaries(result)
+}
+
+// splitCandidates returns the timer and buy starts in time order.
+func splitCandidates(timerStarts, buyStarts []boundary) []boundary {
+	candidates := make([]boundary, 0, len(timerStarts)+len(buyStarts))
+	candidates = append(candidates, timerStarts...)
+	candidates = append(candidates, buyStarts...)
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].tMs < candidates[j].tMs })
+	return candidates
 }
 
 func hasScoreEventBetween(events []scoreEvent, startMs, endMs int64) bool {
@@ -450,8 +484,7 @@ func hasScoreEventBetween(events []scoreEvent, startMs, endMs int64) bool {
 	return false
 }
 
-// normalizeBoundaries sorts candidates and merges equal timestamps, keeping
-// the strongest evidence.
+// normalizeBoundaries keeps the strongest evidence at each timestamp.
 func normalizeBoundaries(boundaries []boundary) []boundary {
 	sort.SliceStable(boundaries, func(i, j int) bool {
 		if boundaries[i].tMs != boundaries[j].tMs {
@@ -472,6 +505,7 @@ func normalizeBoundaries(boundaries []boundary) []boundary {
 type roundSpan struct {
 	startMs    int64
 	endMs      int64
+	startKind  StartKind
 	winner     string
 	scoreAtk   int
 	scoreDef   int
@@ -479,9 +513,8 @@ type roundSpan struct {
 	hasResult  bool
 }
 
-func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, lastMs int64, accepted scorePair, haveAccepted bool) []Round {
-	// Drop a leading span with no countdown, buy phase or score result: the
-	// pre-match prefix a scan sees when it starts before round one.
+func buildRounds(boundaries []boundary, events []scoreEvent, liveStarts []boundary, samples []sample, lastMs int64, accepted scorePair, haveAccepted bool) []Round {
+	// Drop a leading span with no round evidence: the pre-match prefix.
 	if len(boundaries) > 1 {
 		firstEnd := boundaries[1].tMs
 		if !spanHasRoundEvidence(samples, events, boundaries[0].tMs, firstEnd) {
@@ -521,6 +554,7 @@ func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, l
 		span := roundSpan{
 			startMs:    start.tMs,
 			endMs:      end,
+			startKind:  start.kind,
 			scoreAtk:   carryAtk,
 			scoreDef:   carryDef,
 			confidence: confidenceNoScore,
@@ -562,13 +596,33 @@ func buildRounds(boundaries []boundary, events []scoreEvent, samples []sample, l
 			ScoreAtk:   span.scoreAtk,
 			ScoreDef:   span.scoreDef,
 			Confidence: span.confidence,
+			StartKind:  span.startKind,
+			BuyEndMs:   buyEndWithin(liveStarts, span.startKind, span.startMs, span.endMs),
 		})
 	}
 	return rounds
 }
 
-// collapseUnscored folds no-result spans the score proves are not separate
-// rounds into the scored round beside them; a trailing run stays.
+// buyEndWithin returns the live reset that ended a StartBuy round's buy phase,
+// or 0 when it was not measured.
+func buyEndWithin(liveStarts []boundary, kind StartKind, startMs, endMs int64) int64 {
+	if kind != StartBuy {
+		return 0
+	}
+	limit := startMs + buyWindowMs
+	for _, start := range liveStarts {
+		if start.tMs < startMs {
+			continue
+		}
+		if start.tMs > endMs || start.tMs > limit {
+			return 0
+		}
+		return start.tMs
+	}
+	return 0
+}
+
+// collapseUnscored folds no-result spans into the scored round beside them.
 func collapseUnscored(spans []roundSpan) []roundSpan {
 	merged := make([]roundSpan, 0, len(spans))
 	for i := 0; i < len(spans); {
@@ -611,8 +665,7 @@ func collapseUnscored(spans []roundSpan) []roundSpan {
 	return merged
 }
 
-// spanHasRoundEvidence reports whether [startMs, endMs) contains a positive
-// timer reading, a buy phase or a score result.
+// spanHasRoundEvidence reports a positive timer, buy flag or score result in [startMs, endMs).
 func spanHasRoundEvidence(samples []sample, events []scoreEvent, startMs, endMs int64) bool {
 	for _, current := range samples {
 		if current.tMs < startMs {

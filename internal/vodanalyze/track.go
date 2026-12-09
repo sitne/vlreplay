@@ -33,6 +33,8 @@ const (
 	velocityAlpha     = 0.45
 	velocityResetSec  = 2.5
 	velocityResetGate = 2.0
+	// maxVelocityLookaheadSec caps extrapolation so a 4-5 s occlusion cannot fling the prediction off the map.
+	maxVelocityLookaheadSec = 1.0
 	// mobilityReacquireFactor is the wider radius of an agent that can cross
 	// ground between samples with a movement ability.
 	mobilityReacquireFactor = 4.0
@@ -83,10 +85,8 @@ type retiredTrack struct {
 
 // tracker associates minimap candidates across frames.
 //
-// IDs are a finite resource: a noisy detector emits weak peaks on wall edges, so
-// the tracker reuses a retired ID (with its own agent once the retirement is old),
-// stops creating IDs at maxIDs, recycles the longest-retired ID of the role once
-// the budget is spent, and finally drops and counts what it cannot place.
+// IDs are a finite resource: a noisy detector emits weak peaks on wall edges,
+// so the tracker reuses retired IDs, recycles at the budget, and counts what it cannot place.
 type tracker struct {
 	maxAge      int
 	maxDistance float64
@@ -125,16 +125,27 @@ func newTracker(opts TrackingOptions, fps float64, mapAsset *assets.MapAsset) *t
 	}
 }
 
-// gate returns the association radius in frame pixels for transform. The
-// default gate is the ground a knife-running player covers in one sample plus
-// the tracker margin, converted to minimap units; an explicit MaxDistanceFraction
-// override keeps its 2 fps reference calibration instead.
+// gate returns the association radius in frame pixels for transform: the ground
+// a knife-running player covers in one sample plus the tracker margin. An
+// explicit MaxDistanceFraction override keeps its 2 fps reference calibration.
 func (t *tracker) gate(transform minimap.Transform) float64 {
 	fps := normalizeFPS(t.fps)
 	if t.maxDistance > 0 {
 		return t.maxDistance * float64(transform.Size) * (gateReferenceFPS / fps)
 	}
 	return (t.knifeRunCm/fps + t.marginCm) * t.uvPerCm * float64(transform.Size)
+}
+
+// envelope is the ground a knife-running player can legally cover in dtSec
+// plus the tracker margin, in frame pixels: the physical bound reacquire may widen to.
+func (t *tracker) envelope(dtSec float64, size int) float64 {
+	if t.maxDistance > 0 || size <= 0 {
+		return 0
+	}
+	if dtSec < 0 {
+		dtSec = 0
+	}
+	return (t.knifeRunCm*dtSec + t.marginCm) * t.uvPerCm * float64(size)
 }
 
 // move assigns the candidate position to the track at index ti and records the
@@ -152,16 +163,21 @@ func (t *tracker) move(ti int, c minimap.Candidate, frame int, tMs int64, gate f
 	tr.vote(c)
 }
 
+// silentSeconds is the time since the track's last observation; media timestamps win over the frame clock.
+func (tr *track) silentSeconds(frame int, fps float64, tMs int64) float64 {
+	switch {
+	case tMs > 0 && tr.lastTMs > 0:
+		return math.Max(0, float64(tMs-tr.lastTMs)/1000)
+	case frame > tr.last:
+		return float64(frame-tr.last) / normalizeFPS(fps)
+	}
+	return 0
+}
+
 // observeMotion updates the speed estimate from the step to c. A gap or jump
 // too large to be walking clears it, so a teleport cannot skew prediction.
 func (tr *track) observeMotion(c minimap.Candidate, frame int, tMs int64, gate, fps float64) {
-	dt := 0.0
-	switch {
-	case tMs > 0 && tr.lastTMs > 0:
-		dt = float64(tMs-tr.lastTMs) / 1000
-	case frame > tr.last:
-		dt = float64(frame-tr.last) / fps
-	}
+	dt := tr.silentSeconds(frame, fps, tMs)
 	dx, dy := c.PX-tr.px, c.PY-tr.py
 	if dt > velocityResetSec || math.Hypot(dx, dy) > velocityResetGate*gate {
 		tr.vx, tr.vy = 0, 0
@@ -179,16 +195,9 @@ func (tr *track) observeMotion(c minimap.Candidate, frame int, tMs int64, gate, 
 	tr.vy += velocityAlpha * (vy - tr.vy)
 }
 
-// predict extrapolates the track to frame or tMs, at most one second ahead.
+// predict extrapolates the track to frame or tMs, at most maxVelocityLookaheadSec ahead.
 func (tr *track) predict(frame int, fps float64, tMs int64) (float64, float64) {
-	dt := 0.0
-	switch {
-	case tMs > 0 && tr.lastTMs > 0:
-		dt = float64(tMs-tr.lastTMs) / 1000
-	case frame > tr.last:
-		dt = float64(frame-tr.last) / fps
-	}
-	dt = math.Max(0, math.Min(dt, 1))
+	dt := math.Max(0, math.Min(tr.silentSeconds(frame, fps, tMs), maxVelocityLookaheadSec))
 	return tr.px + tr.vx*dt, tr.py + tr.vy*dt
 }
 
@@ -246,8 +255,7 @@ func majorityLabel(votes map[string]int, current string) string {
 // alive for maxAge missed frames so a short occlusion keeps the same ID.
 //
 // Association is a global minimum-cost assignment: the distance gate is the
-// only hard condition, and label, appearance, heading and predicted-position
-// evidence only rank the in-gate pairs.
+// only hard condition, and label, appearance, heading and prediction only rank.
 func (t *tracker) updateAt(frame int, tMs int64, candidates []minimap.Candidate, transform minimap.Transform) []TrackedAgent {
 	transform = transform.Normalized()
 	gate := t.gate(transform)
@@ -306,7 +314,7 @@ func (t *tracker) updateAt(frame int, tMs int64, candidates []minimap.Candidate,
 			continue
 		}
 		usedCandidate[ci] = true
-		if ti, ok := t.reacquire(frame, c, emitted, gate); ok {
+		if ti, ok := t.reacquire(frame, tMs, c, emitted, gate, transform.Size); ok {
 			t.move(ti, c, frame, tMs, gate)
 			emitted[ti] = true
 			continue
@@ -581,10 +589,10 @@ func (t *tracker) takeExpired(frame int, c minimap.Candidate, gate float64) (int
 
 // reacquire returns the live track of the same role that most plausibly owns
 // the candidate within radius, or -1. Only tracks that have not emitted a
-// position this frame are eligible. A mobility or teleport agent may reacquire
-// up to mobilityReacquireFactor times the gate when the agent matches by label
-// or by template score; every other track stays at reacquireGateFactor.
-func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool, gate float64) (int, bool) {
+// position this frame are eligible; the radius widens to the physical envelope
+// after a long silence. A mobility or teleport agent may reacquire up to
+// mobilityReacquireFactor times the gate, and others stay at reacquireGateFactor.
+func (t *tracker) reacquire(frame int, tMs int64, c minimap.Candidate, emitted map[int]bool, gate float64, size int) (int, bool) {
 	spec := replay.DefaultMobilitySpec()
 	best := -1
 	bestDist := math.Inf(1)
@@ -598,9 +606,14 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 			score = c.AgentScores[tr.agent]
 		}
 		radius := gate * reacquireGateFactor
+		if env := t.envelope(tr.silentSeconds(frame, t.fps, tMs), size); env > radius {
+			radius = env
+		}
 		if replay.AgentHasMobility(spec, tr.agent) {
 			if same || score >= minimap.StrongFaceScore {
-				radius = gate * mobilityReacquireFactor
+				if mobility := gate * mobilityReacquireFactor; mobility > radius {
+					radius = mobility
+				}
 			} else if c.Agent != "" && tr.agent != "" {
 				continue
 			}
@@ -608,8 +621,13 @@ func (t *tracker) reacquire(frame int, c minimap.Candidate, emitted map[int]bool
 			continue
 		}
 		dist := math.Hypot(c.PX-tr.px, c.PY-tr.py)
-		if dist <= radius && dist < bestDist {
-			best, bestDist = ti, dist
+		if dist > radius {
+			continue
+		}
+		predX, predY := tr.predict(frame, t.fps, tMs)
+		rank := math.Min(dist, math.Hypot(c.PX-predX, c.PY-predY))
+		if rank < bestDist {
+			best, bestDist = ti, rank
 		}
 	}
 	return best, best >= 0

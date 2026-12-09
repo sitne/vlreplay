@@ -42,6 +42,20 @@ func TestNewFixedSlotTrackerAllocatesExactlyTenSlots(t *testing.T) {
 	}
 }
 
+func TestNewFixedSlotTrackerNormalizesAgentCase(t *testing.T) {
+	attack := []string{"Jett", "Omen", "Sova", "Viper", "Raze"}
+	defense := []string{"Jett", "Omen", "Sova", "Viper", "Cypher"}
+	tracker := newFixedSlotTracker(attack, defense, 2, nil, "ascent")
+	if tracker == nil {
+		t.Fatal("newFixedSlotTracker rejected a roster that only differs in case")
+	}
+	for i, want := range []string{"jett", "omen", "sova", "viper", "raze", "jett", "omen", "sova", "viper", "cypher"} {
+		if got := tracker.slots[i].agent; got != want {
+			t.Fatalf("slot %d agent = %q, want %q", i, got, want)
+		}
+	}
+}
+
 func fixedSlotID(prefix string, index int) string {
 	return fmt.Sprintf("%s_%d", prefix, index)
 }
@@ -169,6 +183,48 @@ func fixedSlotExpectation(id string, attack, defense []string) (string, string) 
 		}
 	}
 	return "", ""
+}
+
+func TestFixedSlotTrackerKeepsSlotsWhenRingRolesFlipAtHalftime(t *testing.T) {
+	attack, defense := fixedSlotTestRosters()
+	tracker := newFixedSlotTracker(attack, defense, 2, nil, "ascent")
+	if tracker == nil {
+		t.Fatal("newFixedSlotTracker returned nil")
+	}
+	transform := minimap.Transform{Size: 400}
+	agentOf := make(map[string]string, 10)
+	roles := make(map[string]string, 10)
+	for frame := 0; frame < 7; frame++ {
+		candidates := fixedSlotCandidates(frame, attack, defense, nil)
+		if frame >= 4 {
+			for i := range candidates {
+				if candidates[i].Role == minimap.RoleAttack {
+					candidates[i].Role = minimap.RoleDefense
+				} else {
+					candidates[i].Role = minimap.RoleAttack
+				}
+			}
+		}
+		got := tracker.updateAt(frame, testTMs(frame, 2), candidates, transform)
+		if len(got) != 10 {
+			t.Fatalf("frame %d agents = %d, want all 10 slots kept across the side flip", frame, len(got))
+		}
+		for _, agent := range got {
+			if prior, ok := agentOf[agent.ID]; ok && prior != agent.Agent {
+				t.Fatalf("frame %d slot %q agent = %q, want stable %q", frame, agent.ID, agent.Agent, prior)
+			}
+			agentOf[agent.ID] = agent.Agent
+			if frame == 0 {
+				roles[agent.ID] = agent.Role
+			}
+			if frame >= 4 && agent.Role == roles[agent.ID] {
+				t.Fatalf("frame %d slot %q role = %q, want the flipped side", frame, agent.ID, agent.Role)
+			}
+		}
+	}
+	if len(agentOf) != 10 {
+		t.Fatalf("unique slot IDs = %d, want 10", len(agentOf))
+	}
 }
 
 func TestAnalyzeUsesFixedSlotsForCompleteRoster(t *testing.T) {

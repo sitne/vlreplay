@@ -231,7 +231,29 @@ func TestRunStopsOnAStalledScore(t *testing.T) {
 	for i := 0; i < rounds.DefaultStalledRounds; i++ {
 		scores = append(scores, [2]int{5, 0})
 	}
-	hud := scoreHUD(scores)
+	var hud []ocrFrame
+	add := func(count int, frame ocrFrame) {
+		for i := 0; i < count; i++ {
+			hud = append(hud, frame)
+		}
+	}
+	add(3, good("0:00", "0", "0"))
+	atk, def := 0, 0
+	for i, score := range scores {
+		atkText, defText := strconv.Itoa(atk), strconv.Itoa(def)
+		add(4, good("0:30", atkText, defText))
+		live := 3
+		if i >= len(scores)-rounds.DefaultStalledRounds {
+			live += 2 * (int(rounds.DefaultStalledMinSeconds) + 10)
+		}
+		add(live, good("1:40", atkText, defText))
+		add(1, good("0:03", atkText, defText))
+		add(1, good("0:02", atkText, defText))
+		add(1, good("0:01", atkText, defText))
+		add(1, good("0:00", atkText, defText))
+		atk, def = score[0], score[1]
+		add(3, good("0:00", strconv.Itoa(atk), strconv.Itoa(def)))
+	}
 	opts := testOptions(t, hud, &scriptedDetector{fixed: testCandidates()})
 
 	result, err := Run(context.Background(), opts)

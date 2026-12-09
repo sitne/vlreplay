@@ -1,18 +1,16 @@
 package rounds
 
 // End-of-game detection.
-//
 // A VLR clip range can run into the analyst desk that follows the map, whose
 // timer and buy edges become rounds that never happened. Three broadcast
 // signals find where the match really ended:
-//
 //   - A confirmed score increase that reaches the win target (13, or a win by
 //     two in unbounded overtime) ends the match at that round.
 //   - An unreadable HUD ends it at the last readable frame, but only after a run
 //     a timeout cannot explain: 90 seconds, or a short run once the score decided.
 //   - A score that stops moving while buy edges keep arriving is the desk; the
-//     Guard and EndOfGame cut at the first of StalledRounds trailing rounds.
-//
+//     Guard and EndOfGame cut at the first trailing round once enough score
+//     changes and wall time passed.
 // None of these is calibrated: they are broadcast heuristics, each reporting
 // its reason so a caller can tell the user where and why the range was cut.
 
@@ -27,8 +25,7 @@ const (
 	StopReasonScore = "score"
 	// StopReasonHUDMissing means a run of unreadable HUD frames ended it.
 	StopReasonHUDMissing = "hud-missing"
-	// StopReasonStalled means the score stopped moving while rounds kept
-	// arriving.
+	// StopReasonStalled means the score stopped moving while rounds kept arriving.
 	StopReasonStalled = "stalled"
 )
 
@@ -51,8 +48,14 @@ const (
 	// its win target; no timeout can follow.
 	DefaultDecidedHUDOutageFrames = 30
 	// DefaultStalledRounds is how many rounds may arrive without a score change
-	// after the last change before the trailing rounds are treated as the desk.
+	// before the trailing rounds are treated as the desk.
 	DefaultStalledRounds = 3
+	// DefaultStalledMinSeconds covers the longest round plus a pause and
+	// intermission; a shorter run can be ordinary play with the score unread.
+	DefaultStalledMinSeconds = 240.0
+	// DefaultStalledMinChanges keeps the opening rounds' few score changes from
+	// looking like the post-match desk.
+	DefaultStalledMinChanges = 3
 )
 
 // maxHUDOutageFrames stops an absurd rate from overflowing the product.
@@ -76,6 +79,12 @@ type StopOptions struct {
 	// carries no score change. Zero selects DefaultStalledRounds; a negative
 	// value disables the check.
 	StalledRounds int
+	// StalledMinSeconds is the minimum wall time from the last score change to
+	// the last trailing buy edge; zero selects the default and negative disables.
+	StalledMinSeconds float64
+	// StalledMinChanges is the confirmed score increases needed before a stall;
+	// zero selects the default and negative disables the guard.
+	StalledMinChanges int
 }
 
 // Stop is one end-of-game decision on the observation timeline.
@@ -94,12 +103,16 @@ type Guard struct {
 	hudOutageDecidedFrames int
 	hudOutageFloorMs       int64
 	stalledRounds          int
+	stalledMinMs           int64
+	stalledMinChanges      int
 	scoreVoter             *voter[scorePair]
 	buyVoter               *voter[bool]
 	accepted               scorePair
 	haveAccepted           bool
 	scoreDecided           bool
 	haveChange             bool
+	changes                int
+	lastChangeMs           int64
 	haveReadable           bool
 	lastReadableMs         int64
 	outage                 int
@@ -139,6 +152,8 @@ func NewGuard(options StopOptions) (*Guard, error) {
 		hudOutageDecidedFrames: decided,
 		hudOutageFloorMs:       floorMs,
 		stalledRounds:          normalizeStalledRounds(options.StalledRounds),
+		stalledMinMs:           normalizeStalledMinSeconds(options.StalledMinSeconds),
+		stalledMinChanges:      normalizeStalledMinChanges(options.StalledMinChanges),
 		scoreVoter:             newVoter[scorePair](window),
 		buyVoter:               newVoter[bool](window),
 	}, nil
@@ -226,6 +241,8 @@ func (g *Guard) observeScore(observation Observation) {
 			return
 		}
 		g.haveChange = true
+		g.changes++
+		g.lastChangeMs = update.AtMs
 		g.startsSince = 0
 		if scoreDecidesMap(event) {
 			g.stop = Stop{TMs: update.AtMs, Reason: StopReasonScore}
@@ -253,6 +270,9 @@ func (g *Guard) observeBuy(observation Observation) {
 	if !update.Confirmed || !update.Value || g.stalledRounds <= 0 || !g.haveChange {
 		return
 	}
+	if g.stalledMinChanges > 0 && g.changes < g.stalledMinChanges {
+		return
+	}
 	if !update.Changed && !(update.Initial && update.AtMs > g.firstMs) {
 		return
 	}
@@ -263,12 +283,16 @@ func (g *Guard) observeBuy(observation Observation) {
 	if g.startsSince < g.stalledRounds {
 		return
 	}
+	// The same frame count is not the desk until the clock rules out one round
+	// plus an intermission or tech pause.
+	if g.stalledMinMs > 0 && update.AtMs-g.lastChangeMs < g.stalledMinMs {
+		return
+	}
 	g.stop = Stop{TMs: g.firstStartMs, Reason: StopReasonStalled}
 	g.stopped = true
 }
 
-// scoreWinsMap reports whether score ends the map: first to 13 with a two-round
-// margin in regulation, otherwise unbounded win-by-two once 12-12 starts OT.
+// scoreWinsMap reports whether score ends the map: first to 13 by two, or win-by-two in OT.
 func scoreWinsMap(score scorePair) bool {
 	high, low := score.atk, score.def
 	if low > high {
@@ -288,9 +312,7 @@ func scoreDecidesMap(event scoreEvent) bool {
 	return scoreWinsMap(scorePair{atk: event.atk, def: event.def})
 }
 
-// EndOfGame returns the first end-of-game point the run must honor. early is the
-// Guard's decision, compared with the post-hoc score stall: the desk can keep
-// the HUD readable, so the stall can point at an earlier end.
+// EndOfGame returns the first end-of-game point the run must honor.
 func EndOfGame(early *Stop, estimated []Round, options StopOptions) (Stop, bool) {
 	var (
 		stop  Stop
@@ -299,7 +321,10 @@ func EndOfGame(early *Stop, estimated []Round, options StopOptions) (Stop, bool)
 	if early != nil {
 		stop, found = *early, true
 	}
-	if stalled, ok := stalledStop(estimated, normalizeStalledRounds(options.StalledRounds)); ok {
+	if stalled, ok := stalledStop(estimated,
+		normalizeStalledRounds(options.StalledRounds),
+		normalizeStalledMinSeconds(options.StalledMinSeconds),
+		normalizeStalledMinChanges(options.StalledMinChanges)); ok {
 		if !found || stalled.TMs < stop.TMs {
 			stop, found = stalled, true
 		}
@@ -308,13 +333,13 @@ func EndOfGame(early *Stop, estimated []Round, options StopOptions) (Stop, bool)
 }
 
 // stalledStop ends the match at the end of the last round whose score moved once
-// at least limit rounds follow it with no further change. A range with no
-// observed score movement has no reference point and is left alone.
-func stalledStop(estimated []Round, limit int) (Stop, bool) {
+// at least limit rounds follow it without a change; the guards rule out one round plus a pause.
+func stalledStop(estimated []Round, limit int, minMs int64, minChanges int) (Stop, bool) {
 	if limit <= 0 || len(estimated) == 0 {
 		return Stop{}, false
 	}
 	lastChange := -1
+	changes := 0
 	var previous scorePair
 	for i := range estimated {
 		current := scorePair{atk: estimated[i].ScoreAtk, def: estimated[i].ScoreDef}
@@ -322,10 +347,17 @@ func stalledStop(estimated []Round, limit int) (Stop, bool) {
 		// the accepted score at the start of the range, not a result.
 		if i > 0 && current != previous {
 			lastChange = i
+			changes++
 		}
 		previous = current
 	}
 	if lastChange < 0 || len(estimated)-1-lastChange < limit {
+		return Stop{}, false
+	}
+	if minChanges > 0 && changes < minChanges {
+		return Stop{}, false
+	}
+	if minMs > 0 && estimated[len(estimated)-1].EndMs-estimated[lastChange].EndMs < minMs {
 		return Stop{}, false
 	}
 	return Stop{TMs: estimated[lastChange].EndMs, Reason: StopReasonStalled}, true
@@ -347,11 +379,27 @@ func normalizeHUDOutage(frames int, fps float64) int {
 	return int(scaled)
 }
 
-// normalizeStalledRounds keeps a zero value on the default and lets a negative
-// value disable the check.
+// normalizeStalledRounds keeps a zero value on the default; a negative disables it.
 func normalizeStalledRounds(limit int) int {
 	if limit == 0 {
 		return DefaultStalledRounds
 	}
 	return limit
+}
+
+func normalizeStalledMinSeconds(seconds float64) int64 {
+	if seconds < 0 {
+		return 0
+	}
+	if seconds == 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		seconds = DefaultStalledMinSeconds
+	}
+	return int64(seconds * 1000)
+}
+
+func normalizeStalledMinChanges(changes int) int {
+	if changes == 0 {
+		return DefaultStalledMinChanges
+	}
+	return changes
 }

@@ -407,14 +407,14 @@ func TestResolveStreamURLBuildsYTDLPArgs(t *testing.T) {
 	runPreviewYTDLP = func(_ context.Context, exe string, args []string) (string, string, error) {
 		gotExe = exe
 		gotArgs = append([]string(nil), args...)
-		return "https://cdn.example/one.mp4\nhttps://cdn.example/two.mp4\n", "", nil
+		return `{"url":"https://cdn.example/one.mp4","http_headers":{"User-Agent":"test"}}`, "", nil
 	}
 
 	out, err := ResolveStreamURL(context.Background(), "", "https://www.youtube.com/watch?v=args")
 	if err != nil {
 		t.Fatalf("ResolveStreamURL: %v", err)
 	}
-	if !strings.Contains(out, "one.mp4") {
+	if out != "https://cdn.example/one.mp4" {
 		t.Errorf("output = %q, want the yt-dlp URL", out)
 	}
 	if gotExe != "fake-yt-dlp" {
@@ -424,12 +424,94 @@ func TestResolveStreamURLBuildsYTDLPArgs(t *testing.T) {
 		gotArgs[len(gotArgs)-2] != "--" {
 		t.Errorf("yt-dlp args = %v, want the URL last behind --", gotArgs)
 	}
-	if !hasPreviewArg(gotArgs, "-g") || !hasPreviewArg(gotArgs, "--no-playlist") {
-		t.Errorf("yt-dlp args = %v, want -g and --no-playlist", gotArgs)
+	if !hasPreviewArg(gotArgs, "--dump-single-json") || !hasPreviewArg(gotArgs, "--no-playlist") {
+		t.Errorf("yt-dlp args = %v, want --dump-single-json and --no-playlist", gotArgs)
 	}
 	for i := range gotArgs {
 		if gotArgs[i] == "-f" && (i+1 >= len(gotArgs) || gotArgs[i+1] != previewResolveFormat) {
 			t.Errorf("yt-dlp -f = %v, want %q", gotArgs, previewResolveFormat)
+		}
+	}
+}
+
+func TestResolveStreamSpecKeepsHTTPHeaders(t *testing.T) {
+	oldLook, oldRun := lookPreviewYTDLP, runPreviewYTDLP
+	t.Cleanup(func() {
+		lookPreviewYTDLP, runPreviewYTDLP = oldLook, oldRun
+	})
+	lookPreviewYTDLP = func() (string, error) { return "fake-yt-dlp", nil }
+	runPreviewYTDLP = func(context.Context, string, []string) (string, string, error) {
+		return `{
+			"url": "https://rr1.googlevideo.com/videoplayback?x=1",
+			"http_headers": {"User-Agent": "Mozilla/5.0", "Referer": "https://www.youtube.com/"}
+		}`, "", nil
+	}
+
+	spec, err := ResolveStreamSpec(context.Background(), "", "https://youtu.be/abc")
+	if err != nil {
+		t.Fatalf("ResolveStreamSpec: %v", err)
+	}
+	if spec.URL != "https://rr1.googlevideo.com/videoplayback?x=1" {
+		t.Errorf("URL = %q", spec.URL)
+	}
+	if spec.Headers["User-Agent"] != "Mozilla/5.0" || spec.Headers["Referer"] != "https://www.youtube.com/" {
+		t.Errorf("headers = %v, want the yt-dlp http_headers", spec.Headers)
+	}
+}
+
+func TestParsePreviewStreamSpecFallsBackToRequestedDownloads(t *testing.T) {
+	spec, err := parsePreviewStreamSpec(`{
+		"url": "",
+		"requested_downloads": [{"url": "https://cdn.example/fallback.mp4", "http_headers": {"User-Agent": "ua"}}]
+	}`)
+	if err != nil {
+		t.Fatalf("parsePreviewStreamSpec: %v", err)
+	}
+	if spec.URL != "https://cdn.example/fallback.mp4" || spec.Headers["User-Agent"] != "ua" {
+		t.Errorf("spec = %+v, want the requested_downloads entry", spec)
+	}
+	if _, err := parsePreviewStreamSpec(`{"url":""}`); err == nil {
+		t.Error("parsePreviewStreamSpec accepted empty metadata")
+	}
+	if _, err := parsePreviewStreamSpec(`not json`); err == nil {
+		t.Error("parsePreviewStreamSpec accepted invalid JSON")
+	}
+}
+
+func TestPreviewHeaderBlockIsSortedAndSanitized(t *testing.T) {
+	got := previewHeaderBlock(map[string]string{
+		"User-Agent": "Mozilla/5.0\r\nX-Injected: yes",
+		"Referer":    "https://www.youtube.com/\n",
+		"X-B":        "2",
+		"X-A":        "1",
+		"Bad\r\nKey": "dropped",
+	})
+	want := "Referer: https://www.youtube.com/\r\n" +
+		"User-Agent: Mozilla/5.0X-Injected: yes\r\n" +
+		"X-A: 1\r\n" +
+		"X-B: 2\r\n"
+	if got != want {
+		t.Errorf("previewHeaderBlock =\n%q\nwant\n%q", got, want)
+	}
+	if block := previewHeaderBlock(nil); block != "" {
+		t.Errorf("empty headers = %q, want empty", block)
+	}
+}
+
+func TestIsPreviewPageURL(t *testing.T) {
+	cases := map[string]bool{
+		"https://www.youtube.com/watch?v=abc":           true,
+		"https://youtu.be/abc":                          true,
+		"https://www.twitch.tv/videos/123":              true,
+		"https://clips.twitch.tv/abc":                   true,
+		"https://rr1.googlevideo.com/videoplayback?x=1": false,
+		"https://cdn.example/map.mp4":                   false,
+		`C:\videos\clip.mp4`:                            false,
+		"":                                              false,
+	}
+	for raw, want := range cases {
+		if got := isPreviewPageURL(raw); got != want {
+			t.Errorf("isPreviewPageURL(%q) = %v, want %v", raw, got, want)
 		}
 	}
 }
@@ -520,6 +602,81 @@ func TestBuildPreviewProxyCleansTempOnFailure(t *testing.T) {
 		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("%s was left behind: %v", file, statErr)
 		}
+	}
+}
+
+func TestBuildPreviewProxyFromURLPassesHeadersBeforeInput(t *testing.T) {
+	oldLook, oldYT, oldFF := lookPreviewYTDLP, runPreviewYTDLP, runPreviewFFmpeg
+	t.Cleanup(func() {
+		lookPreviewYTDLP, runPreviewYTDLP, runPreviewFFmpeg = oldLook, oldYT, oldFF
+	})
+	lookPreviewYTDLP = func() (string, error) { return "fake-yt-dlp", nil }
+	var ytArgs []string
+	runPreviewYTDLP = func(_ context.Context, _ string, args []string) (string, string, error) {
+		ytArgs = append([]string(nil), args...)
+		return `{
+			"url": "https://rr1.googlevideo.com/videoplayback?x=1",
+			"http_headers": {"User-Agent": "Mozilla/5.0", "Referer": "https://www.youtube.com/"}
+		}`, "", nil
+	}
+	var ffArgs []string
+	runPreviewFFmpeg = func(_ context.Context, _ string, args []string) (string, error) {
+		ffArgs = append([]string(nil), args...)
+		if err := os.WriteFile(args[len(args)-1], []byte("proxy bytes"), 0o644); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+
+	out := filepath.Join(t.TempDir(), "vod_previews", "key.mp4")
+	if err := BuildPreviewProxyFromURL(context.Background(), "fake-yt-dlp", "ffmpeg",
+		"https://www.youtube.com/watch?v=abc", out, 10, 30); err != nil {
+		t.Fatalf("BuildPreviewProxyFromURL: %v", err)
+	}
+	if !hasPreviewArg(ytArgs, "--dump-single-json") {
+		t.Errorf("yt-dlp args = %v, want --dump-single-json", ytArgs)
+	}
+	headers := indexOfPreviewArg(ffArgs, "-headers")
+	input := indexOfPreviewArg(ffArgs, "-i")
+	if headers < 0 || input != headers+2 {
+		t.Fatalf("ffmpeg args = %v, want -headers immediately before -i", ffArgs)
+	}
+	wantHeaders := "Referer: https://www.youtube.com/\r\nUser-Agent: Mozilla/5.0\r\n"
+	if ffArgs[headers+1] != wantHeaders {
+		t.Errorf("ffmpeg headers = %q, want %q", ffArgs[headers+1], wantHeaders)
+	}
+	if ffArgs[input+1] != "https://rr1.googlevideo.com/videoplayback?x=1" {
+		t.Errorf("ffmpeg input = %q, want the resolved stream", ffArgs[input+1])
+	}
+	if raw, err := os.ReadFile(out); err != nil || string(raw) != "proxy bytes" {
+		t.Errorf("output = %q, err = %v", raw, err)
+	}
+}
+
+func TestBuildPreviewProxyResolvesPageURL(t *testing.T) {
+	oldLook, oldYT, oldFF := lookPreviewYTDLP, runPreviewYTDLP, runPreviewFFmpeg
+	t.Cleanup(func() {
+		lookPreviewYTDLP, runPreviewYTDLP, runPreviewFFmpeg = oldLook, oldYT, oldFF
+	})
+	lookPreviewYTDLP = func() (string, error) { return "fake-yt-dlp", nil }
+	runPreviewYTDLP = func(context.Context, string, []string) (string, string, error) {
+		return `{"url":"https://cdn.example/stream.mp4","http_headers":{"User-Agent":"ua"}}`, "", nil
+	}
+	var ffArgs []string
+	runPreviewFFmpeg = func(_ context.Context, _ string, args []string) (string, error) {
+		ffArgs = append([]string(nil), args...)
+		return "", os.WriteFile(args[len(args)-1], []byte("proxy"), 0o644)
+	}
+
+	out := filepath.Join(t.TempDir(), "key.mp4")
+	if err := BuildPreviewProxy(context.Background(), "ffmpeg", "https://youtu.be/abc", out, 0, 10); err != nil {
+		t.Fatalf("BuildPreviewProxy: %v", err)
+	}
+	if input := indexOfPreviewArg(ffArgs, "-i"); input < 0 || ffArgs[input+1] != "https://cdn.example/stream.mp4" {
+		t.Errorf("ffmpeg args = %v, want the resolved stream as input", ffArgs)
+	}
+	if !hasPreviewArg(ffArgs, "-headers") {
+		t.Errorf("ffmpeg args = %v, want the resolved headers", ffArgs)
 	}
 }
 

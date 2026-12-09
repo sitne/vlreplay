@@ -292,6 +292,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		total:  func() int { return stream.frameTotal },
 		report: cfg.progress,
 	}
+	teamAAgents, teamBAgents := opts.TeamAAgents, opts.TeamBAgents
+	if len(teamAAgents) != replay.TeamSize || len(teamBAgents) != replay.TeamSize {
+		if a, b := rosterTeamAgents(opts.RosterPlayers); len(a) == replay.TeamSize && len(b) == replay.TeamSize {
+			teamAAgents, teamBAgents = a, b
+		}
+	}
 	analyzeOpts := vodanalyze.Options{
 		StartSec:           cfg.startSec,
 		EndSec:             cfg.endSec,
@@ -307,8 +313,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		Background:         cfg.background,
 		AttackAgents:       cfg.attackAgents,
 		DefenseAgents:      cfg.defenseAgents,
-		TeamAAgents:        opts.TeamAAgents,
-		TeamBAgents:        opts.TeamBAgents,
+		TeamAAgents:        teamAAgents,
+		TeamBAgents:        teamBAgents,
 		TeamAFirstHalfSide: opts.TeamAFirstHalfSide,
 		AlignOptions:       cfg.alignOptions,
 		MinAlignScore:      cfg.minAlignScore,
@@ -381,7 +387,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if start, ok := rounds.HalftimeStartMs(estimated); ok {
 		halfStartMs = start
 	}
-	vodanalyze.ConsolidateMatchRoster(analysis, halfStartMs, effectiveFPS, opts.TeamAAgents, opts.TeamBAgents, opts.TeamAFirstHalfSide)
+	if !analysis.FixedSlots {
+		vodanalyze.ConsolidateMatchRoster(analysis, halfStartMs, effectiveFPS, teamAAgents, teamBAgents, opts.TeamAFirstHalfSide)
+	}
 	cfg.progress.report(StageRounds, 1, 1)
 
 	cfg.progress.report(StageWrite, 0, 1)
@@ -488,6 +496,31 @@ func (p progressReporter) report(stage string, done, total int) {
 	if p != nil {
 		p(stage, done, total)
 	}
+}
+
+func rosterTeamAgents(players []vodreplay.RosterPlayer) ([]string, []string) {
+	var teamA, teamB []string
+	seenA := make(map[string]bool, replay.TeamSize)
+	seenB := make(map[string]bool, replay.TeamSize)
+	for _, player := range players {
+		slug := strings.ToLower(strings.TrimSpace(player.Agent))
+		if slug == "" {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(player.Team)) {
+		case "A":
+			if !seenA[slug] {
+				seenA[slug] = true
+				teamA = append(teamA, slug)
+			}
+		case "B":
+			if !seenB[slug] {
+				seenB[slug] = true
+				teamB = append(teamB, slug)
+			}
+		}
+	}
+	return teamA, teamB
 }
 
 // prepare validates the required options and resolves the defaults.

@@ -322,12 +322,12 @@ func TestGuardStopsIncrementallyOnAStalledScore(t *testing.T) {
 	}
 
 	observations, lastScoredEnd := build(DefaultStalledRounds - 1)
-	if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
+	if stop, ok := feedGuard(t, observations, StopOptions{StalledMinSeconds: -1}); ok {
 		t.Fatalf("guard stopped after %d phantom rounds: %+v", DefaultStalledRounds-1, stop)
 	}
 
 	observations, lastScoredEnd = build(DefaultStalledRounds)
-	stop, ok := feedGuard(t, observations, StopOptions{})
+	stop, ok := feedGuard(t, observations, StopOptions{StalledMinSeconds: -1})
 	if !ok {
 		t.Fatalf("guard did not stop after %d phantom rounds", DefaultStalledRounds)
 	}
@@ -361,7 +361,7 @@ func TestEndOfGameStalledDesk(t *testing.T) {
 		t.Fatalf("rounds = %d, want %d", len(estimated), 4+DefaultStalledRounds)
 	}
 
-	stop, ok := EndOfGame(nil, estimated, StopOptions{})
+	stop, ok := EndOfGame(nil, estimated, StopOptions{StalledMinSeconds: -1})
 	if !ok {
 		t.Fatal("EndOfGame found no stop")
 	}
@@ -372,10 +372,10 @@ func TestEndOfGameStalledDesk(t *testing.T) {
 		t.Errorf("stop TMs = %d, want the last scored round's end %d", stop.TMs, want)
 	}
 
-	if stop, ok := EndOfGame(nil, estimated, StopOptions{StalledRounds: DefaultStalledRounds + 1}); ok {
+	if stop, ok := EndOfGame(nil, estimated, StopOptions{StalledMinSeconds: -1, StalledRounds: DefaultStalledRounds + 1}); ok {
 		t.Errorf("StalledRounds=%d stopped: %+v", DefaultStalledRounds+1, stop)
 	}
-	if stop, ok := EndOfGame(nil, estimated, StopOptions{StalledRounds: -1}); ok {
+	if stop, ok := EndOfGame(nil, estimated, StopOptions{StalledMinSeconds: -1, StalledRounds: -1}); ok {
 		t.Errorf("StalledRounds=-1 stopped: %+v", stop)
 	}
 }
@@ -383,23 +383,151 @@ func TestEndOfGameStalledDesk(t *testing.T) {
 // TestEndOfGamePrefersTheEarliestStop keeps the desk from hiding an earlier
 // score stall behind a later HUD outage.
 func TestEndOfGamePrefersTheEarliestStop(t *testing.T) {
-	early := Stop{TMs: 20_000, Reason: StopReasonHUDMissing}
+	early := Stop{TMs: 400_000, Reason: StopReasonHUDMissing}
 	estimated := []Round{
-		{Number: 1, StartMs: 0, EndMs: 5000},
-		{Number: 2, StartMs: 5000, EndMs: 10_000, ScoreAtk: 1, ScoreDef: 0},
-		{Number: 3, StartMs: 10_000, EndMs: 15_000, ScoreAtk: 1, ScoreDef: 0},
-		{Number: 4, StartMs: 15_000, EndMs: 20_000, ScoreAtk: 1, ScoreDef: 0},
-		{Number: 5, StartMs: 20_000, EndMs: 25_000, ScoreAtk: 1, ScoreDef: 0},
+		{Number: 1, StartMs: 0, EndMs: 60_000},
+		{Number: 2, StartMs: 60_000, EndMs: 120_000, ScoreAtk: 1, ScoreDef: 0},
+		{Number: 3, StartMs: 120_000, EndMs: 180_000, ScoreAtk: 1, ScoreDef: 0},
+		{Number: 4, StartMs: 180_000, EndMs: 240_000, ScoreAtk: 2, ScoreDef: 0},
+		{Number: 5, StartMs: 240_000, EndMs: 300_000, ScoreAtk: 2, ScoreDef: 0},
+		{Number: 6, StartMs: 300_000, EndMs: 360_000, ScoreAtk: 3, ScoreDef: 0},
+		{Number: 7, StartMs: 360_000, EndMs: 460_000, ScoreAtk: 3, ScoreDef: 0},
+		{Number: 8, StartMs: 460_000, EndMs: 560_000, ScoreAtk: 3, ScoreDef: 0},
+		{Number: 9, StartMs: 560_000, EndMs: 660_000, ScoreAtk: 3, ScoreDef: 0},
 	}
 	stop, ok := EndOfGame(&early, estimated, StopOptions{})
-	if !ok || stop.TMs != 10_000 || stop.Reason != StopReasonStalled {
-		t.Fatalf("EndOfGame = %+v, %v; want the earlier stalled stop at 10000", stop, ok)
+	if !ok || stop.TMs != 360_000 || stop.Reason != StopReasonStalled {
+		t.Fatalf("EndOfGame = %+v, %v; want the earlier stalled stop at 360000", stop, ok)
 	}
 
 	earlier := Stop{TMs: 1000, Reason: StopReasonScore}
 	stop, ok = EndOfGame(&earlier, estimated, StopOptions{})
 	if !ok || stop != earlier {
 		t.Fatalf("EndOfGame = %+v, %v; want the earlier score stop", stop, ok)
+	}
+}
+
+// addPhantomRound appends a round-shaped block with no score change: a buy
+// phase followed by live play at the unchanged score.
+func addPhantomRound(dst []Observation, tMs *int64, atk, def, buySec, liveSec int) []Observation {
+	dst = addCountdown(dst, tMs, 30, buySec, atk, def, true)
+	return addCountdown(dst, tMs, 100, liveSec, atk, def, false)
+}
+
+// TestGuardStalledWaitsThroughOneRoundAndTechPause is the regression for the
+// 21180..21480 run cut at 5:55:06, only 125 seconds in. A buy edge every 40
+// seconds for two minutes is inside one 175-second round plus a pause, so the
+// guard must not call it the desk. Continued silence past the window still ends
+// it at the first trailing round.
+func TestGuardStalledWaitsThroughOneRoundAndTechPause(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	for round := 0; round < 4; round++ {
+		observations = addRound(observations, &tMs, round, 0, WinnerAtk)
+	}
+	firstTrailing := tMs
+	for i := 0; i < 3; i++ {
+		observations = addPhantomRound(observations, &tMs, 4, 0, 30, 10)
+	}
+
+	guard, err := NewGuard(StopOptions{})
+	if err != nil {
+		t.Fatalf("NewGuard: %v", err)
+	}
+	for _, observation := range observations {
+		guard.Observe(observation)
+	}
+	if stop, ok := guard.Stopped(); ok {
+		t.Fatalf("guard stalled after about 120 seconds without a score change: %+v", stop)
+	}
+
+	for i := 0; i < 4; i++ {
+		observations = addPhantomRound(observations, &tMs, 4, 0, 30, 10)
+	}
+	for _, observation := range observations[len(observations)-4*80:] {
+		guard.Observe(observation)
+	}
+	stop, ok := guard.Stopped()
+	if !ok || stop.Reason != StopReasonStalled {
+		t.Fatalf("guard did not stall after the full round-plus-pause window: %+v, %v", stop, ok)
+	}
+	if stop.TMs != firstTrailing {
+		t.Errorf("stop TMs = %d, want the first trailing round start %d", stop.TMs, firstTrailing)
+	}
+}
+
+// TestGuardStalledNeedsSeveralScoreChanges covers the opening rounds: one
+// confirmed 0-1 change followed by a bad HUD run must not look like the desk.
+func TestGuardStalledNeedsSeveralScoreChanges(t *testing.T) {
+	var (
+		observations []Observation
+		tMs          int64
+	)
+	observations = addRound(observations, &tMs, 0, 0, WinnerAtk)
+	for i := 0; i < 7; i++ {
+		observations = addPhantomRound(observations, &tMs, 1, 0, 30, 10)
+	}
+	if stop, ok := feedGuard(t, observations, StopOptions{}); ok {
+		t.Fatalf("guard stalled after one score change: %+v", stop)
+	}
+	// Disabling the guard must reproduce the old decision, proving the score
+	// count is what held it back.
+	if _, ok := feedGuard(t, observations, StopOptions{StalledMinChanges: -1}); !ok {
+		t.Fatal("the score-change guard is not what prevented the early stall")
+	}
+}
+
+// TestEndOfGameStalledWaitsForTheRoundPauseWindow applies the same clock guard
+// to the post-hoc path: three short trailing rounds are not enough evidence.
+func TestEndOfGameStalledWaitsForTheRoundPauseWindow(t *testing.T) {
+	build := func(trailingMs int64) []Round {
+		estimated := []Round{
+			{Number: 1, StartMs: 0, EndMs: 60_000},
+			{Number: 2, StartMs: 60_000, EndMs: 120_000, ScoreAtk: 1, ScoreDef: 0},
+			{Number: 3, StartMs: 120_000, EndMs: 180_000, ScoreAtk: 1, ScoreDef: 0},
+			{Number: 4, StartMs: 180_000, EndMs: 240_000, ScoreAtk: 2, ScoreDef: 0},
+			{Number: 5, StartMs: 240_000, EndMs: 300_000, ScoreAtk: 2, ScoreDef: 0},
+			{Number: 6, StartMs: 300_000, EndMs: 360_000, ScoreAtk: 3, ScoreDef: 0},
+		}
+		start := int64(360_000)
+		for i := 0; i < DefaultStalledRounds; i++ {
+			estimated = append(estimated, Round{
+				Number: 7 + i, StartMs: start, EndMs: start + trailingMs, ScoreAtk: 3, ScoreDef: 0,
+			})
+			start += trailingMs
+		}
+		return estimated
+	}
+
+	if stop, ok := EndOfGame(nil, build(40_000), StopOptions{}); ok {
+		t.Fatalf("EndOfGame stalled after 120 trailing seconds: %+v", stop)
+	}
+	stop, ok := EndOfGame(nil, build(100_000), StopOptions{})
+	if !ok || stop.Reason != StopReasonStalled || stop.TMs != 360_000 {
+		t.Fatalf("EndOfGame = %+v, %v; want a stalled stop at 360000 after 300 trailing seconds", stop, ok)
+	}
+}
+
+// TestEndOfGameStalledNeedsSeveralScoreChanges keeps the opening rounds from
+// looking like the desk in the post-hoc path too.
+func TestEndOfGameStalledNeedsSeveralScoreChanges(t *testing.T) {
+	var estimated []Round
+	start := int64(0)
+	scores := []scorePair{{0, 0}, {1, 0}, {1, 0}, {2, 0}, {2, 0}, {2, 0}, {2, 0}}
+	for i, score := range scores {
+		estimated = append(estimated, Round{
+			Number: i + 1, StartMs: start, EndMs: start + 120_000,
+			ScoreAtk: score.atk, ScoreDef: score.def,
+		})
+		start += 120_000
+	}
+	if stop, ok := EndOfGame(nil, estimated, StopOptions{}); ok {
+		t.Fatalf("EndOfGame stalled after two score changes: %+v", stop)
+	}
+	if _, ok := EndOfGame(nil, estimated, StopOptions{StalledMinChanges: -1}); !ok {
+		t.Fatal("the score-change guard is not what prevented the early stall")
 	}
 }
 

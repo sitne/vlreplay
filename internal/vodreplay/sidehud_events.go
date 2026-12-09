@@ -27,28 +27,119 @@ const (
 	maxSmokeGridCells  = 192
 )
 
+func normalizedAgentKey(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if idx := strings.Index(s, " ("); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+func inferTeamSides(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) map[string]string {
+	rosterAgents := map[string]map[string]bool{"A": {}, "B": {}}
+	teamOfAgent := map[string]string{}
+	agentTeams := map[string]int{}
+	for _, rp := range roster {
+		team := strings.ToUpper(strings.TrimSpace(rp.Team))
+		if team != "A" && team != "B" {
+			continue
+		}
+		slug := normalizedAgentKey(rp.Agent)
+		if slug == "" || rosterAgents[team][slug] {
+			continue
+		}
+		rosterAgents[team][slug] = true
+		agentTeams[slug]++
+		if agentTeams[slug] == 1 {
+			teamOfAgent[slug] = team
+		} else {
+			delete(teamOfAgent, slug)
+		}
+	}
+
+	tracked := map[string]map[string]bool{"attacker": {}, "defender": {}}
+	for i := range players {
+		side := startTeamOf(players[i].StartTeam)
+		if side == "" {
+			continue
+		}
+		if tracked[side] == nil {
+			tracked[side] = map[string]bool{}
+		}
+		if slug := normalizedAgentKey(players[i].AgentName); slug != "" {
+			tracked[side][slug] = true
+		}
+		if slug := normalizedAgentKey(players[i].DeveloperName); slug != "" {
+			tracked[side][slug] = true
+		}
+	}
+
+	score := func(aSide, bSide string) int {
+		total := 0
+		for slug, team := range teamOfAgent {
+			side := aSide
+			if team == "B" {
+				side = bSide
+			}
+			if tracked[side][slug] {
+				total++
+			}
+		}
+		return total
+	}
+	ab := score("attacker", "defender")
+	ba := score("defender", "attacker")
+	if ab > ba {
+		return map[string]string{"A": "attacker", "B": "defender"}
+	}
+	if ba > ab {
+		return map[string]string{"A": "defender", "B": "attacker"}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(teamAFirstHalfSide)) {
+	case "attacker", "attack", "atk":
+		return map[string]string{"A": "attacker", "B": "defender"}
+	case "defender", "defense", "defence", "def":
+		return map[string]string{"A": "defender", "B": "attacker"}
+	}
+	return nil
+}
+
 func applyVLRPlayerNames(players []replay.Player, roster []RosterPlayer, teamAFirstHalfSide string) map[string]string {
 	if len(players) == 0 || len(roster) == 0 {
 		return nil
 	}
-	teamSide := map[string]string{}
-	switch strings.ToLower(strings.TrimSpace(teamAFirstHalfSide)) {
-	case "attacker", "attack", "atk":
-		teamSide["A"] = "attacker"
-		teamSide["B"] = "defender"
-	case "defender", "defense", "def":
-		teamSide["A"] = "defender"
-		teamSide["B"] = "attacker"
+	teamSide := inferTeamSides(players, roster, teamAFirstHalfSide)
+	rosterAgentTeams := make(map[string]map[string]bool, len(roster))
+	for _, rp := range roster {
+		team := strings.ToUpper(strings.TrimSpace(rp.Team))
+		if team != "A" && team != "B" {
+			continue
+		}
+		slug := normalizedAgentKey(rp.Agent)
+		if slug == "" {
+			continue
+		}
+		if rosterAgentTeams[slug] == nil {
+			rosterAgentTeams[slug] = make(map[string]bool, 2)
+		}
+		rosterAgentTeams[slug][team] = true
 	}
 	used := make([]bool, len(roster))
 	names := make(map[string]string, len(players))
+	sideKnown := len(teamSide) != 0
 	for i := range players {
 		pl := &players[i]
 		for j, rp := range roster {
 			if used[j] || strings.TrimSpace(rp.Name) == "" {
 				continue
 			}
-			if wantSide := teamSide[strings.ToUpper(strings.TrimSpace(rp.Team))]; wantSide != "" && pl.StartTeam != "" && wantSide != pl.StartTeam {
+			team := strings.ToUpper(strings.TrimSpace(rp.Team))
+			wantSide := teamSide[team]
+			if !sideKnown && len(rosterAgentTeams[normalizedAgentKey(rp.Agent)]) > 1 {
+				continue
+			}
+			if wantSide != "" && pl.StartTeam != "" && wantSide != pl.StartTeam {
 				continue
 			}
 			if agentSlugMatches(pl, rp.Agent) {
@@ -305,8 +396,21 @@ func fuseSideHUDEvents(
 			rd.DefuseMs = ev.DefuseMs
 			rd.ExplodeMs = ev.ExplodeMs
 		}
+
+		if rd.BuyEndMs > rd.StartMs && eventBeforeBuy(*rd, acceptedDeaths, hasPlant, plantT) {
+			rd.BuyEndMs = rd.StartMs
+		}
 	}
 	return
+}
+
+func eventBeforeBuy(rd replay.Round, deaths []pendingDeath, hasPlant bool, plantT int64) bool {
+	for _, death := range deaths {
+		if death.dMs < rd.BuyEndMs {
+			return true
+		}
+	}
+	return hasPlant && plantT < rd.BuyEndMs
 }
 
 func filterMassFadeDeaths(candidates []pendingDeath, killFeedConfirmed []bool, explosionMs int64, hasExplosion bool) []pendingDeath {

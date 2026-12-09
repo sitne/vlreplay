@@ -11,6 +11,10 @@ import (
 
 const minViewConfidence = 0.15
 
+const (
+	maxInterpolatedGapMs int64 = 1200
+)
+
 type resolvedTrackPoint struct {
 	trackPoint
 	worldX    float64
@@ -57,7 +61,7 @@ func resolveRoundTrajectories(round replay.Round, tracks [][]trackPoint, cfg bui
 		if slot < len(cfg.players) {
 			allowBuff = teamSpeedBuff[cfg.players[slot].StartTeam]
 		}
-		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff, frameStep, maxGapMs)
+		pts := lintSlotTrajectory(windowed[slot], round.ResetMs, round.BuyEndMs, agentName, mapSlug, cfg.mapAsset, spec, allowBuff, frameStep, maxGapMs)
 		resolved[slot] = smoothResolvedTrack(pts)
 	}
 	return resolved
@@ -243,7 +247,7 @@ func transitionNLL(
 
 func lintSlotTrajectory(
 	points []trackPoint,
-	roundResetMs int64,
+	roundResetMs, roundBuyEndMs int64,
 	agentName, mapSlug string,
 	mapAsset *assets.MapAsset,
 	spec replay.MobilitySpec,
@@ -285,6 +289,8 @@ func lintSlotTrajectory(
 		}
 		if prev.tMs < roundResetMs && cur.tMs >= roundResetMs {
 			out = out[:0]
+			usedPerRound = make(map[string]int, 4)
+			lastAbilityAt = make(map[string]int64, 4)
 			cur.snapBreak = false
 			cur.ruleTag = "respawn"
 			out = append(out, cur)
@@ -298,8 +304,25 @@ func lintSlotTrajectory(
 			DtMs:      dtMs,
 		}, allowBuff)
 
+		maxSpeed := replay.AgentMaxNormalSpeedCmPerSec(spec, agentName, allowBuff)
+		normalReach := maxSpeed*float64(dtMs)/1000.0 + spec.TrackerMarginCm
+
 		if res.Plausible && res.Reason == "base" {
+			if res.DistanceCm > normalReach {
+				continue
+			}
 			cur.ruleTag = "base"
+			out = append(out, cur)
+			continue
+		}
+
+		if isRoundStartRelocation(cur.tMs, roundResetMs, roundBuyEndMs, res, spec) {
+			if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff, maxGapMs, frameStep) {
+				continue
+			}
+			out = out[:0]
+			cur.snapBreak = true
+			cur.ruleTag = "gap"
 			out = append(out, cur)
 			continue
 		}
@@ -349,7 +372,7 @@ func lintSlotTrajectory(
 			continue
 		}
 
-		if dtMs < 1500 {
+		if res.DistanceCm > normalReach {
 			continue
 		}
 		if isBounceBackSpike(proj, i, prev, spec, agentName, allowBuff, maxGapMs, frameStep) {
@@ -366,6 +389,47 @@ func lintSlotTrajectory(
 		return nil
 	}
 	return out
+}
+
+func roundStartRelocationEndMs(roundResetMs, roundBuyEndMs int64) int64 {
+	end := roundResetMs + 2000
+	if roundBuyEndMs > end {
+		end = roundBuyEndMs
+	}
+	return end
+}
+
+func isRoundStartRelocation(
+	tMs, roundResetMs, roundBuyEndMs int64,
+	res replay.MoveCheckResult,
+	spec replay.MobilitySpec,
+) bool {
+	if tMs < roundResetMs || tMs >= roundStartRelocationEndMs(roundResetMs, roundBuyEndMs) {
+		return false
+	}
+	if res.Reason == "base" || strings.HasPrefix(res.Reason, "map-link:") {
+		return false
+	}
+	return !res.Plausible || isGlobalTeleportAbility(spec, res.AbilityID)
+}
+
+func isGlobalTeleportAbility(spec replay.MobilitySpec, abilityID string) bool {
+	if abilityID == "" {
+		return false
+	}
+	found := false
+	for _, am := range spec.Agents {
+		for _, ab := range am.Abilities {
+			if ab.ID != abilityID {
+				continue
+			}
+			if !ab.Global || !ab.Teleport {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }
 
 func isBounceBackSpike(
@@ -487,18 +551,21 @@ func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (fl
 
 	lo, hi := points[i-1], points[i]
 	gap := hi.tMs - lo.tMs
+	interpCap := maxGapMs
+	if interpCap > maxInterpolatedGapMs {
+		interpCap = maxInterpolatedGapMs
+	}
+	if tMs == lo.tMs {
+		return lo.worldX, lo.worldY, true
+	}
+	if tMs == hi.tMs {
+		return hi.worldX, hi.worldY, true
+	}
+	if gap > maxInterpolatedGapMs {
+		return 0, 0, false
+	}
 	if hi.snapBreak {
-		if tMs == hi.tMs {
-			return hi.worldX, hi.worldY, true
-		}
 		if hi.ruleTag == "gap" {
-			edgeHold := int64(600)
-			if edgeHold > gap/4 {
-				edgeHold = gap / 4
-			}
-			if tMs-lo.tMs <= edgeHold {
-				return lo.worldX, lo.worldY, true
-			}
 			return 0, 0, false
 		}
 		if gap > maxGapMs {
@@ -519,20 +586,7 @@ func sampleResolvedTrackAt(points []resolvedTrackPoint, tMs, maxGapMs int64) (fl
 		}
 		return 0, 0, false
 	}
-	if gap > maxGapMs {
-		edgeHold := maxGapMs / 4
-		if edgeHold > 600 {
-			edgeHold = 600
-		}
-		if edgeHold > gap/4 {
-			edgeHold = gap / 4
-		}
-		if tMs-lo.tMs <= edgeHold {
-			return lo.worldX, lo.worldY, true
-		}
-		if hi.tMs-tMs <= edgeHold {
-			return hi.worldX, hi.worldY, true
-		}
+	if gap > interpCap {
 		return 0, 0, false
 	}
 	alpha := 0.0

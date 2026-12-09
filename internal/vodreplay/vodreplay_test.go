@@ -111,11 +111,12 @@ func syntheticAnalysis(t *testing.T, playerCount int, startMs, endMs, stepMs int
 }
 
 // testRounds is a two-round match: a 40 s round and a 40 s round one second
-// later, both longer than the default 30 s buy phase.
+// later, both longer than the default 30 s buy phase. Both are buy-phase starts,
+// which is the only start kind the buy phase may be estimated for.
 func testRounds() []rounds.Round {
 	return []rounds.Round{
-		{Number: 1, StartMs: 0, EndMs: 40_000, Winner: rounds.WinnerAtk, ScoreAtk: 0, ScoreDef: 0, Confidence: 0.9},
-		{Number: 2, StartMs: 41_000, EndMs: 81_000, Winner: rounds.WinnerDef, ScoreAtk: 1, ScoreDef: 0, Confidence: 0.8},
+		{Number: 1, StartMs: 0, EndMs: 40_000, Winner: rounds.WinnerAtk, ScoreAtk: 0, ScoreDef: 0, Confidence: 0.9, StartKind: rounds.StartBuy},
+		{Number: 2, StartMs: 41_000, EndMs: 81_000, Winner: rounds.WinnerDef, ScoreAtk: 1, ScoreDef: 0, Confidence: 0.8, StartKind: rounds.StartBuy},
 	}
 }
 
@@ -344,10 +345,10 @@ func TestBuildRejectsAnOverfullRoster(t *testing.T) {
 	}
 }
 
-// TestBuildHoldsLastPositionForStaleTrack checks a track that stops being
-// detected keeps its last world position with the valid bit clear, which is how
-// the reader draws a player it cannot see.
-func TestBuildHoldsLastPositionForStaleTrack(t *testing.T) {
+// TestBuildHidesStaleTrack checks a track that stops being detected disappears
+// instead of freezing: an unobserved frame is written as the zero pose with the
+// valid bit clear, which the viewer hides.
+func TestBuildHidesStaleTrack(t *testing.T) {
 	dir := t.TempDir()
 	m := testMapAsset(t)
 	// slot 0 is tracked for the whole round, slot 1 only for its first 500 ms.
@@ -375,13 +376,12 @@ func TestBuildHoldsLastPositionForStaleTrack(t *testing.T) {
 	}
 	bundle.SetDir(dir)
 
-	lastX, lastY := worldPath(500, 1)
 	pose := bundle.PoseAt(0, 9_000)[1]
 	if pose.Valid {
 		t.Fatalf("stale track is still valid at 9000 ms: %+v", pose)
 	}
-	if math.Abs(pose.X-lastX) > 0.5 || math.Abs(pose.Y-lastY) > 0.5 {
-		t.Errorf("stale pose = (%.3f, %.3f), want the last known (%.3f, %.3f)", pose.X, pose.Y, lastX, lastY)
+	if pose.X != 0 || pose.Y != 0 {
+		t.Errorf("stale pose = (%.3f, %.3f), want the hidden (0, 0)", pose.X, pose.Y)
 	}
 	if live := bundle.PoseAt(0, 9_000)[0]; !live.Valid {
 		t.Errorf("the continuously tracked slot lost its pose at 9000 ms: %+v", live)
@@ -912,7 +912,7 @@ func TestBuildRoundsSwapSidesOnTheOfficialSchedule(t *testing.T) {
 		})
 	}
 	warnings := &warningList{}
-	built := buildRounds(input, DefaultBuyPhaseMs, warnings)
+	built := buildRounds(input, DefaultBuyPhaseMs, false, nil, warnings)
 	if len(built) != len(input) {
 		t.Fatalf("buildRounds returned %d rounds, want %d", len(built), len(input))
 	}

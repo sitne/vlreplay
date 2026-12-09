@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/sitne/vlreplay/internal/minimap"
+	"github.com/sitne/vlreplay/internal/replay"
 )
 
 // agentProfiles keeps, for every track ID, the best score each agent template
@@ -160,6 +161,9 @@ func rebalanceAgentLabelsWithUniverse(frames []Frame, profiles agentProfiles, at
 				allowed[slug] = true
 			}
 		}
+		// A known five-agent universe leaves no room for a duplicate: the unused
+		// template is the only legal label left, however weak its face score.
+		strictUniverse := allowed != nil && len(universe) == replay.TeamSize
 
 		used := make(map[string]bool, len(universe))
 		byAgent := make(map[string][]*rosterIdentity, len(universe))
@@ -241,7 +245,8 @@ func rebalanceAgentLabelsWithUniverse(frames []Frame, profiles agentProfiles, at
 			alternative := bestUnused(identity)
 			current := profiles.score(identity.id, identity.agent)
 			outOfRoster := allowed != nil && !allowed[identity.agent]
-			if alternative.slug == "" || (!outOfRoster && alternative.score < minimap.MinFaceScore) {
+			// The face-score floor cannot veto the only legal label in a known universe.
+			if alternative.slug == "" || (!outOfRoster && !strictUniverse && alternative.score < minimap.MinFaceScore) {
 				continue
 			}
 			warnings = append(warnings, fmt.Sprintf(

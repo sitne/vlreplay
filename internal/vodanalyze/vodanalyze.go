@@ -52,8 +52,8 @@ const (
 	// extractor's limit.
 	MaxRangeSeconds = vod.MaxRangeSeconds
 
-	// DefaultMaxAgeMs is how long a track survives without a detection.
-	DefaultMaxAgeMs int64 = 2500
+	// DefaultMaxAgeMs is how long a track survives without a detection: five seconds, ten frames at 2 fps.
+	DefaultMaxAgeMs int64 = 5000
 	// DefaultMaxIDs bounds the number of track IDs one analysis may issue.
 	// Retired IDs are reused (by agent once the retirement is old), and once the
 	// budget is spent the oldest ID of the role is recycled instead of dropping

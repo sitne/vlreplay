@@ -250,16 +250,16 @@ func TestUVPerCmFallsBackThroughMapAssetMultipliers(t *testing.T) {
 }
 
 // TestTrackingDefaultsFollowTheClock pins the frame-count defaults: a track
-// lives 2.5 seconds and the alignment search lasts 30 seconds at any rate.
+// lives 5 seconds and the alignment search lasts 30 seconds at any rate.
 func TestTrackingDefaultsFollowTheClock(t *testing.T) {
 	for _, fps := range []float64{1, 2, 4} {
-		if got, want := defaultMaxAgeFrames(fps), int(math.Ceil(2.5*fps)); got != want {
+		if got, want := defaultMaxAgeFrames(fps), int(math.Ceil(5*fps)); got != want {
 			t.Errorf("fps %v: max age = %d frames, want %d", fps, got, want)
 		}
 		if got, want := defaultAlignSkipFrames(fps), int(math.Ceil(30*fps)); got != want {
 			t.Errorf("fps %v: align skip = %d frames, want %d", fps, got, want)
 		}
-		if got, want := newTracker(TrackingOptions{}, fps, nil).maxAge, int(math.Ceil(2.5*fps)); got != want {
+		if got, want := newTracker(TrackingOptions{}, fps, nil).maxAge, int(math.Ceil(5*fps)); got != want {
 			t.Errorf("fps %v: tracker max age = %d frames, want %d", fps, got, want)
 		}
 	}
@@ -267,8 +267,8 @@ func TestTrackingDefaultsFollowTheClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalizeTracking: %v", err)
 	}
-	if tracking.MaxAge != 10 {
-		t.Fatalf("normalized max age = %d, want 10 at 4 fps", tracking.MaxAge)
+	if tracking.MaxAge != 20 {
+		t.Fatalf("normalized max age = %d, want 20 at 4 fps", tracking.MaxAge)
 	}
 	if tracking.MaxDistanceFraction != 0 {
 		t.Fatalf("default distance fraction = %v, want the physical gate", tracking.MaxDistanceFraction)
@@ -837,6 +837,78 @@ func TestTrackerReusesRetiredIDs(t *testing.T) {
 	}
 	if tr.nextID != 2 {
 		t.Fatalf("issued IDs = %d, want 2 after the far candidate", tr.nextID)
+	}
+}
+
+// TestTrackerSurvivesFourSecondOcclusionWithoutSplitting pins the longer
+// occlusion memory: a player seen for 2 s, hidden for 4 s (eight 2 fps frame
+// intervals), and reappearing inside the ground a knife-run can cover keeps the
+// same live track instead of retiring it and spending a second ID. The track
+// must never leave the live set during the gap, which is what the 5 s default
+// buys; the reappearance is also far beyond one frame's gate, so the physical
+// reacquire envelope is what brings it home.
+func TestTrackerSurvivesFourSecondOcclusionWithoutSplitting(t *testing.T) {
+	const fps = 2.0
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{}, fps, testTrackingMap())
+	if tr.maxAge != 10 {
+		t.Fatalf("default max age = %d frames at 2 fps, want 10 (5 s)", tr.maxAge)
+	}
+
+	// Seen at t=0..2 s, walking +x at 16 px/s.
+	lastX := 100.0
+	for frame := 0; frame <= 4; frame++ {
+		lastX = 100 + 8*float64(frame)
+		tr.updateAt(frame, testTMs(frame, fps), detectOne("jett", minimap.RoleAttack, lastX, 100), transform)
+	}
+	// 4 s of occlusion: frames 5..11 carry no candidate. The track stays live
+	// for the whole gap, so its ID is never retired and the roster bound does
+	// not have to merge a split back together.
+	for frame := 5; frame <= 11; frame++ {
+		tr.updateAt(frame, testTMs(frame, fps), nil, transform)
+		if len(tr.tracks) != 1 || len(tr.retired) != 0 {
+			t.Fatalf("frame %d: %d live and %d retired tracks, want the one live a1", frame, len(tr.tracks), len(tr.retired))
+		}
+	}
+
+	// Reappear at t=6 s after walking 70 px (~2190 cm) during the gap, well
+	// inside the 2910 cm a knife-running player can cover in 4 s.
+	const gapX = 70.0
+	spec := replay.DefaultMobilitySpec()
+	legalCm := spec.BaseSpeedCmPerSec.KnifeRun*4 + spec.TrackerMarginCm
+	if gotCm := gapX / (testUVPerCm * float64(transform.Size)); gotCm >= legalCm {
+		t.Fatalf("reappearance moved %v cm, want less than the legal %v cm", gotCm, legalCm)
+	}
+	got := tr.updateAt(12, testTMs(12, fps), detectOne("jett", minimap.RoleAttack, lastX+gapX, 100), transform)
+	if len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("post-occlusion IDs = %+v, want the same live a1", got)
+	}
+	if tr.nextID != 1 {
+		t.Fatalf("issued IDs = %d after a 4 s occlusion, want 1", tr.nextID)
+	}
+}
+
+// TestTrackerReacquireRejectsCrossMapJumpAfterOcclusion pins the other half of
+// the longer memory: after the same 4 s gap, a marker that appears beyond the
+// physical movement envelope is not stapled onto the live track. Only the legal
+// ground covered by the legs (speed x dt + margin) widens reacquire.
+func TestTrackerReacquireRejectsCrossMapJumpAfterOcclusion(t *testing.T) {
+	const fps = 2.0
+	transform := minimap.Transform{Size: 400}
+	tr := newTracker(TrackingOptions{}, fps, testTrackingMap())
+
+	tr.updateAt(0, testTMs(0, fps), detectOne("jett", minimap.RoleAttack, 100, 100), transform)
+	for frame := 1; frame <= 9; frame++ {
+		tr.updateAt(frame, testTMs(frame, fps), nil, transform)
+	}
+	// Four seconds after the last sighting, the far corner is thousands of cm
+	// beyond the 2910 cm envelope, so it is a different player: a new ID.
+	got := tr.updateAt(10, testTMs(10, fps), detectOne("jett", minimap.RoleAttack, 380, 380), transform)
+	if len(got) != 1 || got[0].ID == "a1" {
+		t.Fatalf("cross-map jump IDs = %+v, want a new ID", got)
+	}
+	if tr.nextID != 2 {
+		t.Fatalf("issued IDs = %d, want 2 after the cross-map jump", tr.nextID)
 	}
 }
 
@@ -1579,7 +1651,7 @@ func TestSelectMatchRosterPlayersCapsAOneTeamMatch(t *testing.T) {
 			role: "atk", rep: fmt.Sprintf("a%d", i+1), order: i, frames: 10 + i,
 		})
 	}
-	kept := selectMatchRosterPlayers(players, replay.RosterSize, nil)
+	kept := selectMatchRosterPlayers(players, replay.RosterSize, nil, nil)
 	if len(kept) != replay.TeamSize {
 		t.Fatalf("kept %d players from one team, want %d", len(kept), replay.TeamSize)
 	}
@@ -1612,7 +1684,7 @@ func TestSelectMatchRosterPlayersEnforcesOneAgentPerTeam(t *testing.T) {
 		players[5]: "chamber",
 	}
 
-	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf)
+	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf, nil)
 	if len(kept) != replay.TeamSize {
 		t.Fatalf("kept %d players, want %d", len(kept), replay.TeamSize)
 	}
@@ -1628,6 +1700,48 @@ func TestSelectMatchRosterPlayersEnforcesOneAgentPerTeam(t *testing.T) {
 	for _, player := range kept {
 		if player.rep == "omen-medium" {
 			t.Fatalf("kept duplicate Omen fragment %q, want it dropped", player.rep)
+		}
+	}
+}
+
+// TestSelectMatchRosterPlayersPrefersTheTeamUniverse pins the V11 Sunset 1st
+// regression on the selection half: an off-list label ranked above the genuine
+// fifth agent must not take its slot, and an unlabelled track must never
+// preempt a labelled in-universe candidate.
+func TestSelectMatchRosterPlayersPrefersTheTeamUniverse(t *testing.T) {
+	players := []*rosterPlayer{
+		{role: "def", rep: "sage", order: 0, frames: 100},
+		{role: "def", rep: "neon", order: 1, frames: 90},
+		{role: "def", rep: "chamber", order: 2, frames: 80},
+		{role: "def", rep: "sova", order: 3, frames: 70},
+		{role: "def", rep: "fade-misread", order: 4, frames: 65},
+		{role: "def", rep: "a40", order: 5, frames: 60},
+		{role: "def", rep: "omen", order: 6, frames: 50},
+	}
+	agentOf := map[*rosterPlayer]string{
+		players[0]: "sage",
+		players[1]: "neon",
+		players[2]: "chamber",
+		players[3]: "sova",
+		players[4]: "fade",
+		players[6]: "omen",
+	}
+	universeOf := map[string][]string{"def": {"sage", "neon", "chamber", "sova", "omen"}}
+
+	kept := selectMatchRosterPlayers(players, replay.RosterSize, agentOf, universeOf)
+	if len(kept) != replay.TeamSize {
+		t.Fatalf("kept %d players, want %d", len(kept), replay.TeamSize)
+	}
+	got := make(map[string]bool, len(kept))
+	for _, player := range kept {
+		got[player.rep] = true
+	}
+	if !got["omen"] {
+		t.Fatalf("kept %v, want the genuine fifth agent omen", got)
+	}
+	for _, dropped := range []string{"fade-misread", "a40"} {
+		if got[dropped] {
+			t.Fatalf("kept %q, want it dropped for the in-universe line-up: %v", dropped, got)
 		}
 	}
 }

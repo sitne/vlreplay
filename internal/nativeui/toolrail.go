@@ -275,7 +275,8 @@ func (a *App) toolRailView(c *ui.Context, p *replaySession) {
 		button := ui.Button(c.Key("reset-view"), "").
 			Size(controlHitSize, controlHitSize).Padding(0).
 			Label("ズーム・パン・回転をリセット").
-			Tooltip("表示リセット — ズーム・パン・回転を戻す（現在 " + percent + "）")
+			KeyShortcuts(ui.Cmd, ui.Key0).
+			Tooltip("表示リセット — ズーム・パン・回転を戻す (Ctrl+0・現在 " + percent + ")")
 		button.Children(func() {
 			ui.Icon(c, uiIconResetView).Size(toolRailIconSize, toolRailIconSize)
 		})

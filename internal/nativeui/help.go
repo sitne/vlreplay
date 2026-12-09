@@ -7,7 +7,7 @@ package nativeui
 // shortcuts added for parity.
 //
 // Opened by the ？ buttons in the replay top bar and the library header, and by
-// the ? key; Escape, the 閉じる button and ? again close it.
+// the F1 or ? key; Escape, the 閉じる button and F1 or ? again close it.
 
 import (
 	"math"
@@ -38,25 +38,32 @@ func helpGroups() []shortcutGroup {
 				{keys: "Space", label: "再生 / 一時停止（タイムラインにフォーカスがあっても有効）"},
 				{keys: "← / →", label: "2秒戻す / 進める"},
 				{keys: "Shift + ← / →", label: "5秒戻す / 進める"},
-				{keys: "[ / ]", label: "前のラウンド / 次のラウンド"},
 				{keys: "Home / End", label: "ラウンドの先頭 / 末尾（タイムラインにフォーカス時）"},
+				{keys: "PageUp / PageDown", label: "前のラウンド / 次のラウンド"},
+				{keys: "[ / ]", label: "前のラウンド / 次のラウンド"},
 				{keys: "1 – 0", label: "選手をフォーカス（もう一度で解除）"},
 				{keys: "F / Shift + F", label: "生存選手を順に検査（前/次、フォーカスとカード表示）"},
+				{keys: "タイムラインのホイール", label: "タイムライン上でシーク"},
 			},
 		},
 		{
 			title: "ツール・描画",
 			rows: []shortcutRow{
-				{keys: "V", label: "選択・移動（クリックで選択、ドラッグで移動、空クリックで解除）"},
-				{keys: "D", label: "線引くモード（もう 1 回押すと選択モードに戻る）"},
+				{keys: "V", label: "選択・移動（描画をクリックで選択、ドラッグで移動、空クリックで解除）"},
+				{keys: "M", label: "定規（ドラッグで距離を測定）"},
+				{keys: "D", label: "フリーハンド描画（もう 1 回押すと選択モードに戻る）"},
+				{keys: "A", label: "直線（ドラッグで始点と終点を結ぶ）"},
+				{keys: "E", label: "消しゴム（もう 1 回押すと選択モードに戻る）"},
 				{keys: "S", label: "直線 ↔ フリーハンド切替"},
 				{keys: "G", label: "距離・移動時間表示 ON / OFF"},
-				{keys: "E", label: "消しゴム（もう 1 回押すと選択モードに戻る）"},
-				{keys: "X / Delete", label: "選択中の駒・線を削除"},
+				{keys: "Delete / Backspace", label: "選択中の描画を削除"},
+				{keys: "X", label: "選択中の描画を削除"},
+				{keys: "同じツールキーを 2 回", label: "移動ツールに戻る"},
 				{keys: "Q / W", label: "前のステップ / 次のステップ（戦術ボード）"},
 				{keys: "1 – 9", label: "パレット色切替（戦術ボード）"},
 				{keys: "Shift + C", label: "すべての描画と定規を消去"},
 				{keys: "Ctrl / Cmd + Z", label: "元に戻す"},
+				{keys: "Ctrl / Cmd + Y", label: "やり直す"},
 				{keys: "Ctrl / Cmd + Shift + Z", label: "やり直す"},
 				{keys: "R", label: "マップを 90° 回転（表示をリセットで戻る）"},
 			},
@@ -67,10 +74,19 @@ func helpGroups() []shortcutGroup {
 				// One row for the one action: both chords open the palette.
 				{keys: "Ctrl / Cmd + K", label: "コマンドパレットを開く（Ctrl / Cmd + Shift + P でも開く）"},
 				{keys: "Ctrl / Cmd + O", label: "リプレイ JSON を開く"},
+				{keys: "Ctrl / Cmd + F / /", label: "検索ボックスにフォーカス"},
+				{keys: "F1 / ?", label: "このヘルプを開く / 閉じる"},
+				{keys: "F11", label: "フルスクリーン切替"},
+				{keys: "Alt + ←", label: "ライブラリに戻る"},
+				{keys: "Ctrl / Cmd + =", label: "ズームイン"},
+				{keys: "Ctrl / Cmd + -", label: "ズームアウト"},
+				{keys: "Ctrl / Cmd + 0", label: "ズームをリセット"},
 				{keys: "ホイール", label: "カーソル位置を中心にズーム"},
 				{keys: "ドラッグ", label: "マップをパン"},
+				{keys: "右 / 中ドラッグ", label: "マップをパン（右ドラッグ / 中ドラッグ）"},
+				{keys: "右クリック", label: "コンテキストメニュー"},
+				{keys: "ダブルクリック", label: "表示をリセット"},
 				{keys: "Esc", label: "描画ツール → 選択 → ドロワー → リプレイ → ライブラリの順に解除"},
-				{keys: "?", label: "このヘルプを開く / 閉じる"},
 			},
 		},
 	}
@@ -128,11 +144,11 @@ func (a *App) helpModal(c *ui.Context) {
 				}
 			})
 		})
-		// ? toggles the dialog closed, as the help text says. The press that
-		// opened it is skipped once: it is read again by this same frame's build.
+		// F1 and ? toggle the dialog closed, as the help text says. The press
+		// that opened it is skipped once: it is read again by this same frame's build.
 		if a.help.skipToggle {
 			a.help.skipToggle = false
-		} else if c.Shortcut(ui.Shift, ui.KeySlash) || c.Shortcut(0, ui.KeySlash) {
+		} else if c.Shortcut(0, ui.KeyF1) || c.Shortcut(ui.Shift, ui.KeySlash) {
 			a.help.open = false
 			c.Invalidate()
 		}

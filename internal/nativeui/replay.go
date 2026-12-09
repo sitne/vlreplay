@@ -113,6 +113,16 @@ func (a *App) replayView(c *ui.Context) {
 					canvas.HandleInput(func(ev ui.InputEvent) bool { return p.mapInput(ev) })
 					a.killFeedOverlay(c, p)
 					a.mapFloatingContextOverlay(c, p)
+					if menu := p.mapMenuState(); menu.open {
+						anchor := ui.Box(c.Key("map-context-anchor")).Absolute().
+							Left(menu.x).Top(menu.y).Width(1).Height(1)
+						pop := ui.Popover(c, anchor, &menu.open, func() {
+							a.mapContextMenuPanel(c, p)
+						})
+						if pop.Dismissed() {
+							c.Invalidate()
+						}
+					}
 					if a.drawer.open && overlay {
 						// Narrow window: the drawer floats over the map, which
 						// keeps its full width.
@@ -142,6 +152,81 @@ func (a *App) replayView(c *ui.Context) {
 	})
 }
 
+type mapContextMenuState struct {
+	open bool
+	x, y float32
+}
+
+var replayMapMenus = map[*replaySession]*mapContextMenuState{}
+
+func (p *replaySession) mapMenuState() *mapContextMenuState {
+	if menu, ok := replayMapMenus[p]; ok {
+		return menu
+	}
+	menu := &mapContextMenuState{}
+	replayMapMenus[p] = menu
+	return menu
+}
+
+func (p *replaySession) openMapContextMenu(localX, localY float32) {
+	menu := p.mapMenuState()
+	menu.open = true
+	menu.x, menu.y = localX, localY
+}
+
+func (a *App) mapContextMenuPanel(c *ui.Context, p *replaySession) {
+	menu := p.mapMenuState()
+	item := func(key, label string, enabled bool, action func()) {
+		button := ui.Button(c.Key(key), label).FillWidth().
+			Padding(spaceXS, spaceS).Radius(4).Label(label)
+		if !enabled {
+			button.Disabled(true).TextColor(ui.Hex(colorTextMuted).Alpha(0.55))
+		}
+		if enabled && button.Clicked() {
+			action()
+			menu.open = false
+			c.Invalidate()
+		}
+	}
+	ui.Column(c).Width(252).Gap(2).Children(func() {
+		item("map-menu-tool", "ツール切替（移動 / 線 / 消しゴム）", true, func() {
+			switch p.tool {
+			case toolPan:
+				next := p.lastDrawTool
+				if next != toolArrow && next != toolPen && next != toolRuler {
+					next = toolPen
+				}
+				a.selectTool(p, next)
+			case toolEraser:
+				a.selectTool(p, toolPan)
+			default:
+				a.selectTool(p, toolEraser)
+			}
+		})
+		item("map-menu-zoom-in", "ズーム拡大 (Ctrl++)", true, func() {
+			p.zoomBy(mapKeyboardZoom)
+		})
+		item("map-menu-zoom-out", "ズーム縮小 (Ctrl+-)", true, func() {
+			p.zoomBy(1 / mapKeyboardZoom)
+		})
+		item("map-menu-reset", "ビューをリセット (Ctrl+0)", true, func() {
+			p.resetView()
+		})
+		item("map-menu-rotate", "マップを90°回転 (R)", true, func() {
+			p.rotateMap(1)
+		})
+		item("map-menu-undo", "元に戻す (Ctrl+Z)", p.canUndo(), func() {
+			p.undoDrawing()
+		})
+		item("map-menu-redo", "やり直し (Ctrl+Y)", p.canRedo(), func() {
+			p.redoDrawing()
+		})
+		item("map-menu-clear", "このラウンドの描画をクリア (Shift+C)", p.hasDrawings(), func() {
+			p.clearDrawings()
+		})
+	})
+}
+
 // replayKeys handles the playback, drawing and selection keyboard: Space
 // toggles, ← and → seek two seconds (five with Shift), [ and ] step rounds, 1–0
 // focus the ten player slots (a second press of the same number clears the
@@ -167,6 +252,16 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		return
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
+		if a.drawer.open && (a.drawer.textFocused || c.FocusTakesText()) {
+			a.drawer.blurOnEscape = true
+			c.Invalidate()
+			return
+		}
+		if menu := p.mapMenuState(); menu.open {
+			menu.open = false
+			c.Invalidate()
+			return
+		}
 		// Escape cancels one layer at a time, in the order the user's mental
 		// model expects (I-05): a gesture first (the in-progress stroke or a
 		// pan-tool drag), then the drawing tool itself — Esc with the pen active
@@ -216,10 +311,30 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		c.Invalidate()
 		return
 	}
+	if !c.FocusTakesText() && c.Shortcut(ui.Alt, ui.KeyLeft) && !c.ShortcutRepeated() {
+		a.pendingClose = true
+		c.Invalidate()
+		return
+	}
 	if p.bundle != nil {
 		if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
 			p.clock.toggle(now)
 			c.Invalidate()
+		}
+		if !c.FocusTakesText() {
+			g := p.barGeometry()
+			if c.Shortcut(0, ui.KeyHome) && !c.ShortcutRepeated() {
+				p.seekTo(g.startMs, now, c)
+			}
+			if c.Shortcut(0, ui.KeyEnd) && !c.ShortcutRepeated() {
+				p.seekTo(g.endMs, now, c)
+			}
+			if c.Shortcut(0, ui.KeyPageUp) && !c.ShortcutRepeated() {
+				a.jumpRound(c, p, now, -1)
+			}
+			if c.Shortcut(0, ui.KeyPageDown) && !c.ShortcutRepeated() {
+				a.jumpRound(c, p, now, 1)
+			}
 		}
 		// ← and → seek two seconds, Shift+←/→ five (the WebView's steps).
 		switch {
@@ -308,6 +423,25 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		}
 	} else {
 		return
+	}
+	if !c.FocusTakesText() {
+		switch {
+		case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual):
+			p.zoomBy(mapKeyboardZoom)
+			c.Invalidate()
+		case c.Shortcut(ui.Cmd, ui.KeyEqual):
+			p.zoomBy(mapKeyboardZoom)
+			c.Invalidate()
+		case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyMinus):
+			p.zoomBy(1 / mapKeyboardZoom)
+			c.Invalidate()
+		case c.Shortcut(ui.Cmd, ui.KeyMinus):
+			p.zoomBy(1 / mapKeyboardZoom)
+			c.Invalidate()
+		case c.Shortcut(ui.Cmd, ui.Key0):
+			p.resetView()
+			c.Invalidate()
+		}
 	}
 	if c.Shortcut(ui.Shift, ui.KeyC) && !c.ShortcutRepeated() {
 		if p.clearDrawings() {

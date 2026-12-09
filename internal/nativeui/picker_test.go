@@ -228,10 +228,10 @@ func TestPickerOpensOnLibraryTab(t *testing.T) {
 			t.Errorf("picker does not show %q; texts: %q", want, tt.Texts())
 		}
 	}
-	// The dialog must not steal the keyboard into its search field; the field
-	// takes it only when the user clicks it (TestPickerSearchFiltersRows).
-	if info, ok := tt.Access("リプレイを検索"); ok && info.Focused {
-		t.Error("the search field took the keyboard when the dialog opened")
+	// Opening the dialog puts the keyboard into its search field, not on the
+	// close button, so typing narrows the list at once.
+	if info, ok := tt.Access("リプレイを検索"); !ok || !info.Focused {
+		t.Errorf("the search field did not take the keyboard when the dialog opened; access: %+v", tt.AccessAll())
 	}
 	maybeCapturePicker(t, "picker-library-1100x780.png", tt.Image())
 }

@@ -29,6 +29,10 @@ func (a *App) pickerModal(c *ui.Context) {
 		return
 	}
 	p := &a.picker
+	if a.focusSearchRequested && p.tab != pickerTabLibrary {
+		p.tab = pickerTabLibrary
+		c.Invalidate()
+	}
 	modal := appModal(c, &p.open, func() {
 		w, h := c.Size()
 		panelW := float32(math.Min(float64(w)-88, pickerMaxWidth))
@@ -99,8 +103,13 @@ func (a *App) pickerLibraryBody(c *ui.Context) {
 	// the search matched. With no query the filter chips' counts already say how
 	// many replays there are.
 	ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c, &p.search).Label("リプレイを検索").
-			Placeholder("マップ・ID・選手名で検索").Grow(1)
+		search := ui.SearchField(c, &p.search).Label("リプレイを検索").
+			Tooltip("マップ・ID・選手名で検索 (Ctrl+F / /)").
+			Placeholder("マップ・ID・選手名で検索").AutoFocus().Grow(1)
+		if a.focusSearchRequested {
+			search.Focus()
+			a.focusSearchRequested = false
+		}
 		if strings.TrimSpace(p.search) != "" {
 			ui.Textf(c, "%d 件", len(visible)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
@@ -121,7 +130,7 @@ func (a *App) pickerLibraryBody(c *ui.Context) {
 		ui.Text(c, p.notice).FontSize(fontSizeMeta).TextColor(t.Success).FillWidth()
 	}
 
-	list := ui.Scroll(c).Grow(1)
+	list := ui.Scroll(c).Grow(1).Scrollbars(true)
 	list.TrackScroll(&p.scroll[pickerTabLibrary])
 	list.Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -236,7 +245,7 @@ func (a *App) pickerRow(c *ui.Context, item library.ReplaySummary) {
 	row := ui.Column(c).Key(pickerKey{item.ID, "row"}).FillWidth().Gap(spaceXS).
 		Padding(spaceXS, spaceS).Radius(6).Background(ui.Hex(colorBGCard)).
 		Border(1, ui.Hex(colorBorderDecorative).Alpha(0.10)).
-		Cursor(ui.CursorPointer)
+		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleRow).Label(listTitle(item))
 	hovered := row.Hovered() || row.Focused()
 	if hovered {
 		// A row that opens on click is a control when it is live: its boundary
@@ -288,11 +297,33 @@ func (a *App) pickerRow(c *ui.Context, item library.ReplaySummary) {
 			ui.Text(c, pickerMetaLine(item)).FontSize(fontSizeMeta).TextColor(t.TextMuted).FillWidth()
 		}
 	})
+	row.ContextMenu(func(m *ui.Menu) {
+		if m.Item("開く").Chosen() {
+			a.openFromPicker(c, item.ID)
+		}
+		if m.Item("名前を変更").Chosen() {
+			p.renamingID = item.ID
+			p.renameDraft = item.CustomTitle
+			c.Invalidate()
+		}
+		if m.Item("リプレイ ID をコピー").Chosen() {
+			a.copyReplayID(c, item.ID)
+		}
+		m.Separator()
+		if m.Item("削除").Chosen() {
+			p.confirmDeleteID = item.ID
+			c.Invalidate()
+		}
+	})
 	// The whole row opens the replay; the action cluster's own buttons take
 	// their clicks first, and an armed delete confirmation or an open rename
 	// field does not also open the replay.
-	if !renaming && !confirming && row.Clicked() {
-		a.openFromPicker(c, item.ID)
+	if !renaming && !confirming {
+		if row.Focused() && (row.Shortcut(0, ui.KeyEnter) || row.Shortcut(0, ui.KeySpace)) {
+			a.openFromPicker(c, item.ID)
+		} else if row.Clicked() {
+			a.openFromPicker(c, item.ID)
+		}
 	}
 }
 
@@ -324,10 +355,12 @@ func (a *App) pickerRowActions(c *ui.Context, item library.ReplaySummary, hovere
 	t := a.theme
 	if confirming {
 		ui.Text(c, "削除しますか？").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-		if ui.Button(c.Key(pickerKey{item.ID, "delete-yes"}), "削除する").Clicked() {
+		yes := ui.Button(c.Key(pickerKey{item.ID, "delete-yes"}), "削除する").AutoFocus()
+		no := ui.Button(c.Key(pickerKey{item.ID, "delete-no"}), "取消")
+		if yes.Clicked() || (c.Shortcut(0, ui.KeyEnter) && !c.FocusTakesText() && !no.Focused()) {
 			a.requestDelete(item)
 		}
-		if ui.Button(c.Key(pickerKey{item.ID, "delete-no"}), "取消").Clicked() {
+		if no.Clicked() {
 			p.confirmDeleteID = ""
 			c.Invalidate()
 		}

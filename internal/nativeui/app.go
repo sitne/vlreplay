@@ -67,6 +67,14 @@ type App struct {
 
 	exitApp func(int)
 
+	toggleFullScreen func()
+	isFullScreen     func() bool
+	requestClose     func()
+	closeConfirmOpen bool
+	forceClose       bool
+
+	focusSearchRequested bool
+
 	exportMu sync.Mutex
 	export   exportState
 
@@ -319,11 +327,26 @@ func (a *App) View(c *ui.Context) {
 			a.playerDetailModal(c)
 			a.warningsModal(c)
 			a.paletteModal(c)
+			a.closeConfirmModal(c)
 			a.openingOverlay(c)
 		})
 	})
 	a.dropHint(c)
 	a.toastViewport(c)
+}
+
+func (a *App) hasActiveWorkForClose() bool {
+	if a.stateErr != "" || a.export.phase.busy() {
+		return true
+	}
+	if a.opening.active || a.drop.importing || a.fileIO.active {
+		return true
+	}
+	if a.picker.vlrBusy || a.picker.vlrExtractBusy || a.picker.vodAnalyzeBusy ||
+		a.picker.vodCancelBusy || a.picker.vrfScanning || a.picker.vrfUploading {
+		return true
+	}
+	return activeJobCount(a.jobs) > 0
 }
 
 func (a *App) globalKeys(c *ui.Context) {
@@ -337,10 +360,24 @@ func (a *App) globalKeys(c *ui.Context) {
 		c.Invalidate()
 		return
 	}
-	if c.Shortcut(ui.Shift, ui.KeySlash) || c.Shortcut(0, ui.KeySlash) {
+	if c.Shortcut(0, ui.KeyF11) && !c.ShortcutRepeated() {
+		if a.toggleFullScreen != nil {
+			a.toggleFullScreen()
+		}
+		c.Invalidate()
+	}
+	if !c.FocusTakesText() && (c.Shortcut(0, ui.KeyF1) || c.Shortcut(ui.Shift, ui.KeySlash)) {
 		a.toggleHelp(c)
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyO) && !c.ShortcutRepeated() {
+	if !c.FocusTakesText() && c.Shortcut(0, ui.KeySlash) {
+		a.focusSearchRequested = true
+		c.Invalidate()
+	}
+	if !c.FocusTakesText() && c.Shortcut(ui.Cmd, ui.KeyF) && !c.ShortcutRepeated() {
+		a.focusSearchRequested = true
+		c.Invalidate()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyO) && !c.FocusTakesText() && !c.ShortcutRepeated() {
 		if a.importJSON != nil {
 			a.importJSON(c)
 		}
@@ -495,6 +532,9 @@ type replaySession struct {
 	dragging             bool
 	dragMoved            float32
 	dragLastX, dragLastY float32
+	rightPending         bool
+	rightPressX          float32
+	rightPressY          float32
 
 	mapBounds ui.Rect
 

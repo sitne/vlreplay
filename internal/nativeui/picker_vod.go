@@ -46,27 +46,35 @@ func (a *App) pickerVODAnalyzeSection(c *ui.Context) {
 		"VOD を解析",
 		"VOD の指定区間を HUD OCR とミニマップ追跡で解析し、リプレイとしてライブラリに追加します（初回は yt-dlp / ffmpeg / OCR モデルを導入します）。",
 		func() {
-			ui.TextInput(c, &p.vodAnalyzeURL).FillWidth().
+			urlInput := ui.TextInput(c, &p.vodAnalyzeURL).FillWidth().
 				Label("VOD URL").
 				Placeholder("https://www.youtube.com/watch?v=...")
+			submitted := urlInput.Submitted()
 			ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key(pickerKey{"vod-analyze", "start"}), &p.vodAnalyzeStart).
+				startInput := ui.TextInput(c.Key(pickerKey{"vod-analyze", "start"}), &p.vodAnalyzeStart).
 					Width(112).Label("開始").Placeholder("開始 (M:SS)").
 					Tooltip("解析する区間の開始 (M:SS または秒)")
 				ui.Text(c, "〜").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-				ui.TextInput(c.Key(pickerKey{"vod-analyze", "end"}), &p.vodAnalyzeEnd).
+				endInput := ui.TextInput(c.Key(pickerKey{"vod-analyze", "end"}), &p.vodAnalyzeEnd).
 					Width(112).Label("終了").Placeholder("終了 (M:SS)").
 					Tooltip("解析する区間の終了 (M:SS または秒)")
-				ui.TextInput(c.Key(pickerKey{"vod-analyze", "fps"}), &p.vodAnalyzeFPS).
+				fpsInput := ui.TextInput(c.Key(pickerKey{"vod-analyze", "fps"}), &p.vodAnalyzeFPS).
 					Width(72).Label("fps").Placeholder(defaultVODAnalyzeFPS).
 					Tooltip("1 秒あたりの解析フレーム数（1〜5、既定 2）")
-				ui.TextInput(c.Key(pickerKey{"vod-analyze", "title"}), &p.vodAnalyzeTitle).
+				titleInput := ui.TextInput(c.Key(pickerKey{"vod-analyze", "title"}), &p.vodAnalyzeTitle).
 					Grow(1).Label("タイトル (任意)").Placeholder("タイトル (任意)")
+				submitted = submitted || startInput.Submitted() || endInput.Submitted() ||
+					fpsInput.Submitted() || titleInput.Submitted()
 			})
 			ui.Text(c, "マップ（必須）").FontSize(fontSizeSmall).TextColor(t.TextMuted)
 			mapChoiceRow(c, "vod-analyze-map-", maps, p.vodAnalyzeMap, func(m mapChoice) {
 				p.vodAnalyzeMap = m.key
 			})
+			if submitted && !p.vodAnalyzeBusy {
+				if _, errMsg := a.vodAnalyzeRequest(); errMsg == "" {
+					a.startVODAnalyze(c)
+				}
+			}
 			if p.vodAnalyzeErr != "" {
 				ui.Text(c, p.vodAnalyzeErr).FontSize(fontSizeSmall).
 					TextColor(t.Danger).FillWidth()
@@ -77,7 +85,7 @@ func (a *App) pickerVODAnalyzeSection(c *ui.Context) {
 					label = "解析を開始中..."
 				}
 				button := ui.Button(c.Key(pickerKey{"vod-analyze", "submit"}), label).
-					Tooltip("この VOD の区間をローカルで解析してリプレイを作成する").
+					Tooltip("この VOD の区間をローカルで解析してリプレイを作成する（Enter でも開始）").
 					Disabled(p.vodAnalyzeBusy)
 				if button.Clicked() {
 					a.startVODAnalyze(c)

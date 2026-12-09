@@ -80,10 +80,9 @@ func TestLayerToggleLivesInDock(t *testing.T) {
 	}
 }
 
-// TestSettingsSheetDoesNotBlockMap pins F-15: the sheet is not a modal, so the
-// map behind it still takes the pointer and the keyboard, while Escape closes
-// the sheet first.
-func TestSettingsSheetDoesNotBlockMap(t *testing.T) {
+// TestSettingsSheetIsModal pins the sheet's modal contract: the map behind it
+// is inert, a click on the backdrop dismisses the sheet, and Escape closes it.
+func TestSettingsSheetIsModal(t *testing.T) {
 	h := newDialogHarness(t, 1280, 900)
 	h.tt.Frame()
 	if err := h.tt.Click(settingsButtonName); err != nil {
@@ -93,30 +92,41 @@ func TestSettingsSheetDoesNotBlockMap(t *testing.T) {
 	if !h.app.settingsPane.open {
 		t.Fatalf("the settings sheet did not open; texts: %q", h.tt.Texts())
 	}
-	// The sheet floats over the right edge; the map's centre is still live.
 	b := h.app.rep.mapBounds
 	h.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	h.tt.Frame()
-	if !h.tt.Focused("リプレイマップ") {
-		t.Errorf("clicking the map with the settings sheet open did not focus it; texts: %q",
+	if h.tt.Focused("リプレイマップ") {
+		t.Errorf("clicking the map with the settings sheet open focused it; texts: %q",
 			h.tt.Texts())
 	}
-	// Its own controls still work while the map is live.
+	if !h.app.settingsPane.open {
+		t.Fatal("clicking the map panel closed the settings sheet")
+	}
 	if err := h.tt.Click("HP表示"); err != nil {
 		t.Fatalf("click HP表示 in the open sheet: %v", err)
 	}
 	h.tt.Frame()
 	if h.app.settings.layers.showHPBars {
-		t.Error("the sheet's HP表示 checkbox did not toggle while the map was live")
+		t.Error("the sheet's HP表示 checkbox did not toggle")
 	}
-	// Escape closes the sheet and leaves the replay screen.
+	h.tt.ClickAt(10, 890)
+	h.tt.Frame()
+	if h.app.settingsPane.open {
+		t.Fatal("clicking the backdrop did not close the settings sheet")
+	}
+	if h.app.screen != screenReplay {
+		t.Errorf("closing the sheet left the replay screen (screen = %v)", h.app.screen)
+	}
+
+	h.tt.Click(settingsButtonName)
+	h.tt.Frame()
 	h.tt.Key(0, ui.KeyEscape)
 	h.tt.Frame()
 	if h.app.settingsPane.open {
 		t.Fatal("Escape did not close the settings sheet")
 	}
 	if h.app.screen != screenReplay {
-		t.Errorf("closing the sheet left the replay screen (screen = %v)", h.app.screen)
+		t.Errorf("closing the sheet with Escape left the replay screen (screen = %v)", h.app.screen)
 	}
 }
 

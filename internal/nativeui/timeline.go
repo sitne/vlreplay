@@ -35,6 +35,7 @@ const (
 	timelineScrubTolerance = 0.015
 	// timelineTooltipMaxWidth caps the width of the hover preview pill.
 	timelineTooltipMaxWidth = 280
+	seekStepFineMs          = 500.0
 	// timelineStartLabel labels the scrub bar's left end: the round's own
 	// zero. The right end carries the round's length, which the bundle
 	// decides, so that one is formatted rather than written down.
@@ -353,6 +354,20 @@ func (a *App) roundScrubBar(c *ui.Context, p *replaySession, now time.Time,
 		p.roundBarBounds = r
 		drawRoundScrubBar(p, pt, r, round, g, markers)
 	})
+	bar.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll {
+			return false
+		}
+		target, ok := p.timelineWheelTarget(ev, g)
+		if !ok {
+			return false
+		}
+		if target == p.tMs {
+			return true
+		}
+		p.seekTo(target, now, c)
+		return true
+	})
 
 	w := p.roundBarBounds.W
 	h := p.roundBarBounds.H
@@ -513,6 +528,26 @@ func (a *App) roundScrubBar(c *ui.Context, p *replaySession, now time.Time,
 	case bar.Shortcut(0, ui.KeyRight):
 		p.seekTo(math.Min(g.endMs, p.tMs+seekStepMs), now, c)
 	}
+}
+
+func (p *replaySession) timelineWheelTarget(ev ui.InputEvent, g roundBarGeometry) (float64, bool) {
+	amount := float64(ev.DX) - float64(ev.DY)
+	if amount == 0 {
+		return 0, false
+	}
+	step := seekStepMs
+	if ev.Mods&ui.Shift != 0 {
+		step = seekStepFineMs
+	}
+	notches := math.Abs(amount) / 120
+	if !ev.Precise && notches < 1 {
+		notches = 1
+	}
+	delta := step * notches
+	if amount < 0 {
+		delta = -delta
+	}
+	return clampF(p.tMs+delta, g.startMs, g.endMs), true
 }
 
 // finishScrub ends a drag: a press that paused playback resumes it.

@@ -492,10 +492,21 @@ func (a *App) paletteActions() []paletteAction {
 		{
 			id:       "help",
 			label:    "ヘルプを開く",
-			keys:     "?",
+			keys:     "F1 / ?",
 			keywords: "help shortcuts ヘルプ ショートカット キーボード keys",
 			run: func(a *App, _ *ui.Context) {
 				a.SetHelpOpen(true)
+			},
+		},
+		{
+			id:       "fullscreen",
+			label:    "フルスクリーン切替",
+			keys:     "F11",
+			keywords: "fullscreen full screen 全画面 フルスクリーン",
+			run: func(a *App, _ *ui.Context) {
+				if a.toggleFullScreen != nil {
+					a.toggleFullScreen()
+				}
 			},
 		},
 	}

@@ -20,7 +20,9 @@ const (
 	mapZoomMin = 0.6
 	mapZoomMax = 6
 	// mapClickSlop is how far a press may move and still count as a click.
-	mapClickSlop = 4
+	mapClickSlop     = 4
+	mapRightDragSlop = 5
+	mapKeyboardZoom  = 1.2
 )
 
 // mapInput handles the pointer and scroll input of the map canvas. It reports
@@ -73,6 +75,14 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 			p.stratArmed = nil
 			p.stratPlacing = false
 			return true
+		}
+		if ev.Button == 1 && ev.Mods&ui.Alt == 0 {
+			p.rightPending = true
+			p.rightPressX, p.rightPressY = ev.X, ev.Y
+			return true
+		}
+		if ev.Button == 0 {
+			p.rightPending = false
 		}
 		if ev.Button != 0 || ev.Mods&ui.Alt != 0 {
 			// VIEW-3: middle (2), right (1) or Alt+left press starts a pan drag,
@@ -156,6 +166,15 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 		p.startPan(ev.X, ev.Y)
 		return true
 	case ui.InputPointerMove:
+		if p.rightPending {
+			dx := float64(ev.X - p.rightPressX)
+			dy := float64(ev.Y - p.rightPressY)
+			if math.Hypot(dx, dy) < mapRightDragSlop {
+				return true
+			}
+			p.rightPending = false
+			p.startPan(p.rightPressX, p.rightPressY)
+		}
 		if p.dragging {
 			// A pan drag belongs to the press that started it, whatever button
 			// that was: only a move with a button down pans. (-1 is a move with
@@ -215,6 +234,16 @@ func (p *replaySession) mapInput(ev ui.InputEvent) bool {
 		p.hoverAt(ev.X, ev.Y)
 		return false
 	case ui.InputPointerUp:
+		if p.rightPending {
+			p.rightPending = false
+			if p.drawActive || p.moveActive || p.erasing || p.stratPlacing {
+				p.cancelGesture()
+				p.clearSelection()
+			} else {
+				p.openMapContextMenu(ev.X, ev.Y)
+			}
+			return true
+		}
 		if p.dragging {
 			p.dragging = false
 			// Only a primary click that did not travel and did not hold Alt
@@ -299,10 +328,12 @@ func (p *replaySession) mapClick(ev ui.InputEvent) {
 	}
 }
 
-// mapCursor is the pointer shape over the map canvas (VIEW-8), as MapStage.tsx
-// sets it: grabbing while a pan drag is in progress and grab otherwise with the
-// pan tool, a cell over the eraser and a crosshair for the drawing tools.
+// mapCursor is the pointer shape over the map canvas (VIEW-8). With the pan
+// tool it also names what is under the pointer.
 func mapCursor(p *replaySession) ui.Cursor {
+	if p == nil {
+		return ui.CursorDefault
+	}
 	switch {
 	case p.tool == toolEraser:
 		return ui.CursorCell
@@ -310,9 +341,32 @@ func mapCursor(p *replaySession) ui.Cursor {
 		return ui.CursorCrosshair
 	case p.dragging:
 		return ui.CursorGrabbing
-	default:
+	}
+	if p.mapBounds.W <= 1 || p.mapBounds.H <= 1 {
 		return ui.CursorGrab
 	}
+	if p.hoverSlot >= 0 {
+		return ui.CursorPointer
+	}
+	localX := p.hoverX - p.mapBounds.X
+	localY := p.hoverY - p.mapBounds.Y
+	if p.hitTestAt(localX, localY).valid() {
+		return ui.CursorMove
+	}
+	if p.stratBoard != nil && p.hitTestStratTokenAt(localX, localY) >= 0 {
+		return ui.CursorMove
+	}
+	return ui.CursorGrab
+}
+
+// zoomBy zooms the map around its centre, the keyboard form of the wheel.
+func (p *replaySession) zoomBy(factor float64) {
+	if p.mapBounds.W <= 1 || p.mapBounds.H <= 1 || factor <= 0 {
+		return
+	}
+	p.zoomAnimating = false
+	p.zoomAround(factor, p.mapBounds.W/2, p.mapBounds.H/2)
+	p.zoomTarget = p.zoom
 }
 
 // hoverAt records the pointer in window coordinates and resolves the entity

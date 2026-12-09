@@ -36,9 +36,8 @@ type displaySettings struct {
 }
 
 type settingsPaneState struct {
-	open         bool
-	scroll       ui.ScrollState
-	focusPending bool
+	open   bool
+	scroll ui.ScrollState
 }
 
 const settingsSheetWidth = 380
@@ -241,9 +240,6 @@ func (a *App) SetSettingsOpen(open bool) {
 		a.player.open = false
 		a.picker.open = false
 		a.pickerDismissed()
-		if !a.settingsPane.open {
-			a.settingsPane.focusPending = true
-		}
 	}
 	a.settingsPane.open = open
 }
@@ -261,59 +257,43 @@ func (a *App) settingsSheet(c *ui.Context) {
 	if !a.settingsPane.open {
 		return
 	}
-	if a.help.open || a.picker.open || a.player.open || a.export.open || a.palette.open || a.warningsOpen {
+	if a.help.open || a.picker.open || a.player.open || a.export.open || a.palette.open || a.warningsOpen || a.closeConfirmOpen {
 		return
 	}
 	w, h := c.Size()
-	width := float32(settingsSheetWidth)
-	if maxWidth := float32(w) - 24; maxWidth < width {
-		width = maxWidth
-	}
-	if width < 240 {
-		width = float32(w) - 12
-	}
-	const sheetTop = 56
-	height := float32(h) - sheetTop - 12
-	if height < 200 {
-		height = float32(h) - sheetTop - 4
-	}
-	panel := ui.Column(c).Absolute().Right(12).Top(sheetTop).Width(width).Height(height).
-		Padding(spaceS).Gap(spaceS).Radius(10).
-		Background(ui.Hex(colorBGPanel)).
-		Border(1, decorativeBorder(0.18)).
-		Role(ui.RoleGroup).Label("表示設定")
-	panel.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "表示設定").FontSize(fontSizeTitle).Bold().TextColor(a.theme.Text).
-				Role(ui.RoleHeading).Level(1)
-			ui.Spacer(c)
-			autoFocus := a.settingsPane.focusPending
-			a.settingsPane.focusPending = false
-			closeButton(c, "settings-close", "設定を閉じる (Esc)", autoFocus, func() {
-				a.settingsPane.open = false
-			})
-		})
-		body := ui.Scroll(c).Grow(1)
-		body.TrackScroll(&a.settingsPane.scroll)
-		body.Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				a.settingsLayersSection(c)
-				dividerLine(c)
-				a.settingsTextScaleSection(c)
-				dividerLine(c)
-				a.settingsIconScaleSection(c)
-				dividerLine(c)
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("settings-reset"), "既定に戻す").
-						Tooltip("レイヤー表示とアイコンサイズを初期値に戻す").Clicked() {
-						a.resetDisplaySettings()
-						c.Invalidate()
-					}
-					ui.Spacer(c)
+	panelW, bodyH := dialogSize(w, h, settingsSheetWidth)
+	appModal(c, &a.settingsPane.open, func() {
+		ui.Column(c).Width(panelW).Gap(spaceS).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "表示設定").FontSize(fontSizeTitle).Bold().TextColor(a.theme.Text).
+					Role(ui.RoleHeading).Level(1)
+				ui.Spacer(c)
+				closeButton(c, "settings-close", "設定を閉じる (Esc)", false, func() {
+					a.settingsPane.open = false
 				})
-				if a.stateErr != "" {
-					statusErrorLine(c, a.stateErr)
-				}
+			})
+			body := ui.Scroll(c).FillWidth().Height(bodyH).Scrollbars(true)
+			body.TrackScroll(&a.settingsPane.scroll)
+			body.Children(func() {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					a.settingsLayersSection(c)
+					dividerLine(c)
+					a.settingsTextScaleSection(c)
+					dividerLine(c)
+					a.settingsIconScaleSection(c)
+					dividerLine(c)
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						if ui.Button(c.Key("settings-reset"), "既定に戻す").
+							Tooltip("レイヤー表示とアイコンサイズを初期値に戻す").Clicked() {
+							a.resetDisplaySettings()
+							c.Invalidate()
+						}
+						ui.Spacer(c)
+					})
+					if a.stateErr != "" {
+						statusErrorLine(c, a.stateErr)
+					}
+				})
 			})
 		})
 	})

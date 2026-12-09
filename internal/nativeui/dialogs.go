@@ -80,7 +80,7 @@ func (a *App) dialogHeader(c *ui.Context, key any, title, subtitle string, close
 func dialogBody(c *ui.Context, bodyH float32, scroll *ui.ScrollState, build func()) {
 	body := ui.Column(c).FillWidth().Height(bodyH)
 	body.Children(func() {
-		area := ui.Scroll(c).Grow(1)
+		area := ui.Scroll(c).Grow(1).Scrollbars(true)
 		if scroll != nil {
 			area.TrackScroll(scroll)
 		}
@@ -106,4 +106,40 @@ func dialogHint(c *ui.Context, text string) {
 // purpose, because a divider is not a control (F-26).
 func dividerLine(c *ui.Context) {
 	ui.Box(c).FillWidth().Height(1).Background(decorativeBorder(0.16))
+}
+
+func (a *App) confirmCloseRequest() {
+	a.closeConfirmOpen = false
+	if a.requestClose != nil {
+		a.requestClose()
+		return
+	}
+	a.forceClose = true
+}
+
+func (a *App) closeConfirmModal(c *ui.Context) {
+	if !a.closeConfirmOpen {
+		return
+	}
+	t := a.theme
+	panel := appModal(c, &a.closeConfirmOpen, func() {
+		ui.Column(c).Width(380).Gap(spaceS).Children(func() {
+			ui.Text(c, "終了しますか？").FontSize(fontSizeHeading).Bold().
+				TextColor(t.Text).Role(ui.RoleHeading).Level(1)
+			ui.Text(c, "実行中の処理があります。終了すると処理は中断されます。").
+				FontSize(fontSizeSmall).TextColor(t.TextMuted)
+			ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if ui.Button(c.Key("close-cancel"), "キャンセル").Clicked() {
+					a.closeConfirmOpen = false
+					c.Invalidate()
+				}
+				if ui.PrimaryButton(c.Key("close-confirm"), "終了する").AutoFocus().Clicked() {
+					a.confirmCloseRequest()
+					c.Invalidate()
+				}
+			})
+		})
+	})
+	panel.Label("終了の確認")
 }

@@ -97,6 +97,20 @@ func Run(paths config.Paths, opts LaunchOptions) error {
 			}
 		}
 		app.SetWindow(win)
+		app.toggleFullScreen = win.ToggleFullScreen
+		app.isFullScreen = win.IsFullScreen
+		app.requestClose = func() {
+			app.forceClose = true
+			win.Close()
+		}
+		win.OnClose(func(ev *mygo.CloseEvent) {
+			if app.forceClose || !app.hasActiveWorkForClose() {
+				return
+			}
+			ev.PreventDefault()
+			app.closeConfirmOpen = true
+			win.Invalidate()
+		})
 		// A native drop the view's window-wide target did not take still imports
 		// through the same handler (drop.go).
 		app.attachFileDrop(win)

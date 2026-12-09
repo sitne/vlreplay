@@ -202,7 +202,7 @@ func (a *App) exportModal(c *ui.Context) {
 			// stays compact for the idle choices and scrolls when the window is
 			// short or the preview takes the room.
 			if !st.preview.hideUI {
-				ui.Scroll(c).FillWidth().MaxHeight(lay.bodyH).Children(func() {
+				ui.Scroll(c).FillWidth().MaxHeight(lay.bodyH).Scrollbars(true).Children(func() {
 					ui.Column(c).FillWidth().Gap(spaceS).Children(func() {
 						a.exportSettingsBody(c)
 					})
@@ -809,8 +809,10 @@ func (a *App) exportFooter(c *ui.Context) {
 				reason = "ffmpeg が見つからないため書き出せません"
 			}
 			start = disabledControl(start, busy || !st.caps.Available,
-				"選択した設定で MP4 を書き出す", reason)
-			if start.Clicked() && !busy && st.caps.Available {
+				"選択した設定で MP4 を書き出す (Ctrl+Enter)", reason)
+			ctrlEnter := start.OverlayShortcut(ui.Cmd, ui.KeyEnter)
+			enter := !c.FocusTakesText() && start.OverlayShortcut(0, ui.KeyEnter)
+			if (start.Clicked() || ctrlEnter || enter) && !busy && st.caps.Available {
 				a.startExport(c)
 			}
 		}

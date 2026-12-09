@@ -47,7 +47,7 @@ const pickerMaxJSONBytes = 64 * 1024 * 1024
 // pickerImportBody is the import tab's scrollable stack of sections.
 func (a *App) pickerImportBody(c *ui.Context) {
 	t := a.theme
-	body := ui.Scroll(c).Grow(1)
+	body := ui.Scroll(c).Grow(1).Scrollbars(true)
 	body.TrackScroll(&a.picker.scroll[pickerTabImport])
 	body.Children(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -87,16 +87,16 @@ func (a *App) pickerVLRSection(c *ui.Context) {
 		"VLR.gg の試合 URL からマップ・選手ロスター・VOD を自動取得して抽出します。",
 		func() {
 			ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &p.vlrURL).Grow(1).Label("VLR.gg の試合 URL").
+				urlInput := ui.TextInput(c, &p.vlrURL).Grow(1).Label("VLR.gg の試合 URL").
 					Placeholder("https://www.vlr.gg/511535/...")
 				inspectLabel := "検査"
 				if p.vlrBusy {
 					inspectLabel = "検査中..."
 				}
 				button := ui.Button(c.Key(pickerKey{"vlr", "inspect"}), inspectLabel).
-					Tooltip("VLR.gg の試合情報を取得する").
+					Tooltip("VLR.gg の試合情報を取得する（Enter でも検査）").
 					Disabled(p.vlrBusy || strings.TrimSpace(p.vlrURL) == "")
-				if button.Clicked() {
+				if button.Clicked() || (urlInput.Submitted() && !p.vlrBusy && strings.TrimSpace(p.vlrURL) != "") {
 					a.startVLRInspect(c)
 				}
 			})

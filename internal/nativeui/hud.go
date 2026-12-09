@@ -66,7 +66,7 @@ func (a *App) teamPanel(c *ui.Context, p *replaySession) {
 			}
 			return
 		}
-		ui.Scroll(c).Grow(1).Children(func() {
+		ui.Scroll(c).Grow(1).Scrollbars(true).Children(func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				a.teamSection(c, p, teamDefender, "DEF", defenderColor, ladder)
 				a.teamSection(c, p, teamAttacker, "ATK", attackerColor, ladder)
@@ -84,7 +84,7 @@ func (a *App) hudPanelHeader(c *ui.Context) {
 		ui.Spacer(c)
 		collapse := ui.Button(c.Key("hud-collapse"), "").Size(hitSize, hitSize).Padding(0).
 			Label("プレイヤー詳細を折りたたむ").
-			Tooltip("プレイヤー詳細を 28px のレールに折りたたむ")
+			Tooltip("プレイヤー詳細を 28px のレールに折りたたむ（レールをクリックすると再表示）")
 		collapse.Children(func() {
 			ui.Icon(c, uiIconChevronLeft).Size(16, 16).TextColor(ui.Hex(colorTextMuted))
 		})
@@ -118,7 +118,7 @@ func (a *App) hudRail(c *ui.Context) {
 	rail.Background(background).Radius(8).
 		Role(ui.RoleButton).
 		Label("プレイヤー詳細を開く").
-		Tooltip("プレイヤー詳細を開く").Children(func() {
+		Tooltip("プレイヤー詳細を開く（折りたたみを解除）").Children(func() {
 		ui.Spacer(c)
 		ui.Icon(c, uiIconChevronRight).Size(14, 14).TextColor(ui.Hex(colorGold))
 		ui.Text(c, "詳").FontSize(fontSizeMeta).Bold().TextColor(t.TextMuted)
@@ -228,6 +228,26 @@ func (a *App) playerRow(c *ui.Context, p *replaySession, slot int, ladder labelL
 			a.hudRowEffects(c, pv)
 			a.hudRowCharges(c, pv)
 		})
+	})
+
+	row.ContextMenu(func(m *ui.Menu) {
+		if m.Item("プレイヤー詳細を開く").Chosen() {
+			a.openPlayerDetail(slot)
+			c.Invalidate()
+		}
+		if m.Item("フォーカス切替").Chosen() {
+			if p.focusedSlot == slot {
+				p.pendingFocus = focusNone
+			} else {
+				p.pendingFocus = slot
+			}
+			a.armInspection(p, p.pendingFocus)
+			c.Invalidate()
+		}
+		if m.Item("名前を変更").Chosen() {
+			a.openPlayerDetail(slot)
+			c.Invalidate()
+		}
 	})
 
 	if row.DoubleClicked() {

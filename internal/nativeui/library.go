@@ -17,7 +17,7 @@ func (a *App) libraryView(c *ui.Context) {
 			ui.Text(c, "vlreplay").FontSize(fontSizeDisplay).Bold().TextColor(t.Accent)
 			ui.Textf(c, "%d 件", len(a.items)).FontSize(fontSizeSmall).TextColor(t.TextMuted)
 			if ui.Button(c.Key("picker-import"), "取り込み").
-				Tooltip("VLR.gg / VOD・.vrf・JSON を取り込む").Clicked() {
+				Tooltip("VLR.gg / VOD・.vrf・JSON を取り込む（Ctrl+O で JSON を直接取り込み）").Clicked() {
 				a.openPicker(c, pickerTabImport)
 			}
 			if ui.Button(c.Key("strat-board-open"), "戦術ボード").
@@ -71,7 +71,8 @@ func (a *App) libraryView(c *ui.Context) {
 			if a.reloading {
 				reloadLabel = "読込中..."
 			}
-			if ui.Button(c.Key("reload"), reloadLabel).Disabled(a.reloading).Clicked() {
+			if ui.Button(c.Key("reload"), reloadLabel).Disabled(a.reloading).
+				Tooltip("ライブラリを読み直す").Clicked() {
 				a.pendingReload = true
 				c.Invalidate()
 			}
@@ -87,7 +88,7 @@ func (a *App) libraryView(c *ui.Context) {
 
 		visible := a.pickerVisibleItems()
 		if len(a.items) > 0 {
-			a.libraryFilterBar(c, len(visible))
+			a.libraryFilterBar(c, len(visible), a.focusSearchRequested && !p.open)
 		}
 
 		if len(a.items) == 0 {
@@ -108,7 +109,7 @@ func (a *App) libraryView(c *ui.Context) {
 			a.list.Label = func(i int) string { return listTitle(visible[i]) }
 			a.list.Selected = &a.selected
 			list := ui.List(c, &a.list, len(visible)).Grow(1).
-				Label("リプレイ一覧")
+				Label("リプレイ一覧").Scrollbars(true)
 			list.Rows(func(row ui.ListRow) {
 				a.libraryRow(row, visible[row.Index])
 			})
@@ -119,7 +120,7 @@ func (a *App) libraryView(c *ui.Context) {
 	})
 }
 
-func (a *App) libraryFilterBar(c *ui.Context, matchCount int) {
+func (a *App) libraryFilterBar(c *ui.Context, matchCount int, focusSearch bool) {
 	p := &a.picker
 	t := a.theme
 	if !p.sortInit {
@@ -130,8 +131,13 @@ func (a *App) libraryFilterBar(c *ui.Context, matchCount int) {
 	all, v2t, vlrr, imported := pickerSourceCounts(a.items)
 
 	ui.Row(c).FillWidth().Gap(spaceS).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c.Key("lib-search"), &p.search).Label("リプレイを検索").
+		search := ui.SearchField(c.Key("lib-search"), &p.search).Label("リプレイを検索").
+			Tooltip("マップ・ID・選手名で検索 (Ctrl+F / /)").
 			Placeholder("マップ・ID・選手名で検索").MinWidth(180).Grow(1)
+		if focusSearch {
+			search.Focus()
+			a.focusSearchRequested = false
+		}
 		if strings.TrimSpace(p.search) != "" {
 			ui.Textf(c, "%d 件", matchCount).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
@@ -252,6 +258,26 @@ func (a *App) libraryRow(row ui.ListRow, item library.ReplaySummary) {
 			ui.Icon(rc, uiIconChevron).Size(14, 14).TextColor(chevronColor)
 		}
 	})
+	content.ContextMenu(func(m *ui.Menu) {
+		if m.Item("開く").Chosen() {
+			a.selected = row.Index
+			a.pendingOpen = item.ID
+			rc.Invalidate()
+		}
+		if m.Item("名前を変更").Chosen() {
+			p.renamingID = item.ID
+			p.renameDraft = item.CustomTitle
+			rc.Invalidate()
+		}
+		if m.Item("リプレイ ID をコピー").Chosen() {
+			a.copyReplayID(rc, item.ID)
+		}
+		m.Separator()
+		if m.Item("削除").Chosen() {
+			p.confirmDeleteID = item.ID
+			rc.Invalidate()
+		}
+	})
 	if !renaming && !confirming && !actionClicked && content.RowClicked() {
 		a.selected = row.Index
 		a.pendingOpen = item.ID
@@ -264,11 +290,13 @@ func (a *App) libraryRowActions(c *ui.Context, item library.ReplaySummary, activ
 	t := a.theme
 	if confirming {
 		ui.Text(c, "削除しますか？").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-		if ui.Button(c.Key(pickerKey{item.ID, "lib-delete-yes"}), "削除する").Clicked() {
+		yes := ui.Button(c.Key(pickerKey{item.ID, "lib-delete-yes"}), "削除する").AutoFocus()
+		no := ui.Button(c.Key(pickerKey{item.ID, "lib-delete-no"}), "取消")
+		if yes.Clicked() || (c.Shortcut(0, ui.KeyEnter) && !c.FocusTakesText() && !no.Focused()) {
 			a.requestDelete(item)
 			return true
 		}
-		if ui.Button(c.Key(pickerKey{item.ID, "lib-delete-no"}), "取消").Clicked() {
+		if no.Clicked() {
 			p.confirmDeleteID = ""
 			c.Invalidate()
 			return true

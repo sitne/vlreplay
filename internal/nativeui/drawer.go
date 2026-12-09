@@ -54,6 +54,9 @@ type drawerState struct {
 	// A scroll position per tab, so switching tabs does not move the others.
 	scroll [drawerTabCount]ui.ScrollState
 
+	textFocused  bool
+	blurOnEscape bool
+
 	// confirmHypothesisDelete and confirmNoteDelete hold the entry whose delete
 	// button was pressed once: the drawer asks 削除しますか？ like the picker's
 	// rows before it removes anything (F-19, one delete rule for both surfaces).
@@ -145,6 +148,8 @@ func (a *App) resetDrawerForReplay() {
 	a.drawer.scroll = [drawerTabCount]ui.ScrollState{}
 	a.drawer.confirmHypothesisDelete = ""
 	a.drawer.confirmNoteDelete = ""
+	a.drawer.textFocused = false
+	a.drawer.blurOnEscape = false
 }
 
 // drawerOverlay reports whether the drawer should float over the map. The
@@ -187,12 +192,17 @@ func (a *App) drawerPanel(c *ui.Context, p *replaySession, overlay bool) {
 			ui.Spacer(c)
 			// One close affordance for every dialog and the drawer: the ✕ icon
 			// with Label("閉じる") and the Esc shortcut (F-35).
-			closeButton(c, "drawer-close", "分析ドロワーを閉じる (Esc)", false, func() {
+			close := closeButton(c, "drawer-close", "分析ドロワーを閉じる (Esc)", false, func() {
 				a.drawer.open = false
 				a.saveNativeState()
 			})
+			if a.drawer.blurOnEscape {
+				close.Focus()
+				a.drawer.blurOnEscape = false
+			}
 		})
-		body := ui.Scroll(c).Grow(1)
+		a.drawer.textFocused = false
+		body := ui.Scroll(c).Grow(1).Scrollbars(true)
 		body.TrackScroll(&a.drawer.scroll[a.drawer.tab])
 		body.Children(func() {
 			ui.Column(c).FillWidth().Gap(spaceS).Children(func() {
@@ -395,6 +405,7 @@ func (a *App) drawerNotes(c *ui.Context, p *replaySession) {
 		})
 	}
 	notes := p.sess.Annotations
+	a.drawer.textFocused = hypothesisInputFocused || noteInputFocused
 	if len(notes) == 0 {
 		if !noteInputFocused {
 			ui.Text(c, "メモはまだありません。").FontSize(fontSizeSmall).TextColor(t.TextMuted)

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,9 +35,10 @@ const (
 )
 
 var (
-	previewStreamTTL = 30 * time.Minute
-	lookPreviewYTDLP = func() (string, error) { return exec.LookPath(toolYTDLP) }
-	runPreviewYTDLP  = func(ctx context.Context, exe string, args []string) (string, string, error) {
+	previewStreamTTL         = 30 * time.Minute
+	previewStreamSettleDelay = 5500 * time.Millisecond
+	lookPreviewYTDLP         = defaultLookPreviewYTDLP
+	runPreviewYTDLP          = func(ctx context.Context, exe string, args []string) (string, string, error) {
 		cmd := exec.CommandContext(ctx, exe, args...)
 		procutil.HideWindow(cmd)
 		cmd.Env = sanitizedChildEnv(os.Environ())
@@ -70,6 +72,7 @@ type ResolvedStream struct {
 type PreviewDecoder struct {
 	Source            string
 	FFmpeg            string
+	YTDLP             string
 	ResolveStream     func(ctx context.Context, rawURL string) (string, error)
 	ResolveStreamSpec func(ctx context.Context, rawURL string) (ResolvedStream, error)
 	DecodeFrame       func(ctx context.Context, source string, sec float64) (*image.RGBA, error)
@@ -361,7 +364,10 @@ func (d *PreviewDecoder) resolveSource(ctx context.Context, raw string, resolve 
 		url, err = resolve(ctx, raw)
 		resolved = ResolvedStream{URL: url}
 	default:
-		resolved, err = resolveStreamSpec(ctx, "", raw)
+		d.mu.Lock()
+		ytdlp := d.YTDLP
+		d.mu.Unlock()
+		resolved, err = resolveStreamSpec(ctx, ytdlp, raw)
 	}
 	if err != nil {
 		return ResolvedStream{}, fmt.Errorf("vod preview: resolve stream URL for %s: %w", raw, err)
@@ -423,7 +429,14 @@ func resolveStreamSpec(ctx context.Context, ytdlp, rawURL string) (ResolvedStrea
 		}
 		return ResolvedStream{}, err
 	}
-	return parsePreviewStreamSpec(out)
+	spec, err := parsePreviewStreamSpec(out)
+	if err != nil {
+		return ResolvedStream{}, err
+	}
+	if err := waitPreviewStreamSettle(ctx, rawURL, spec.URL); err != nil {
+		return ResolvedStream{}, err
+	}
+	return spec, nil
 }
 
 func parsePreviewStreamSpec(raw string) (ResolvedStream, error) {
@@ -633,6 +646,53 @@ func isPreviewPageURL(raw string) bool {
 	default:
 		return false
 	}
+}
+
+func waitPreviewStreamSettle(ctx context.Context, rawURL, streamURL string) error {
+	if previewStreamSettleDelay <= 0 || !isYouTubeHost(rawURL) || !strings.Contains(strings.ToLower(streamURL), "googlevideo.com") {
+		return nil
+	}
+	timer := time.NewTimer(previewStreamSettleDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func isYouTubeHost(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "youtu.be" || h == "youtube.com" || strings.HasSuffix(h, ".youtube.com")
+}
+
+func defaultLookPreviewYTDLP() (string, error) {
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		managed := ManagedYTDLPPath(filepath.Join(cfgDir, "vlreplay"))
+		if managed != "" {
+			if info, err := os.Stat(managed); err == nil && !info.IsDir() {
+				return managed, nil
+			}
+		}
+	}
+	return exec.LookPath(toolYTDLP)
+}
+
+func ManagedYTDLPPath(dataDir string) string {
+	dir := strings.TrimSpace(dataDir)
+	if dir == "" {
+		return ""
+	}
+	name := toolYTDLP
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, "bin", name)
 }
 
 func finitePreviewSec(sec float64) bool {

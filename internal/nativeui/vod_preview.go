@@ -129,7 +129,13 @@ func (a *App) refreshVODPreviewSource(p *replaySession) {
 	if source == "" {
 		return
 	}
-	a.vodPreview.decoder = vod.NewPreviewDecoder(source)
+	dec := vod.NewPreviewDecoder(source)
+	if managed := vod.ManagedYTDLPPath(a.paths.DataDir); managed != "" {
+		if info, err := os.Stat(managed); err == nil && !info.IsDir() {
+			dec.YTDLP = managed
+		}
+	}
+	a.vodPreview.decoder = dec
 }
 
 func (a *App) syncVODPreview(p *replaySession) {

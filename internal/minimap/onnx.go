@@ -601,22 +601,26 @@ func (d *ONNXDetector) Detect(frame image.Image, roi image.Rectangle) ([]Candida
 	if err != nil {
 		return nil, err
 	}
+	w, h := clamped.Dx(), clamped.Dy()
+	floor, playable := d.playableMasksCached(clamped, w, h)
 	if spike != nil {
 		if px, py, ok := onnxFramePoint(spike.cx, spike.cy, clamped, scale, padX, padY); ok {
-			d.mu.Lock()
-			if !d.spikeOK || spike.conf >= d.spikeConf {
-				d.spikePX, d.spikePY, d.spikeConf, d.spikeOK = px, py, spike.conf, true
+			scx := clampInt(int(math.Round((spike.cx-padX)/scale)), 0, w-1)
+			scy := clampInt(int(math.Round((spike.cy-padY)/scale)), 0, h-1)
+			if playable[scy*w+scx] {
+				d.mu.Lock()
+				if !d.spikeOK || spike.conf >= d.spikeConf {
+					d.spikePX, d.spikePY, d.spikeConf, d.spikeOK = px, py, spike.conf, true
+				}
+				d.mu.Unlock()
 			}
-			d.mu.Unlock()
 		}
 	}
 	if len(dets) == 0 {
 		return nil, nil
 	}
 	crop := rgbFromImageRegion(frame, clamped)
-	w, h := crop.w, crop.h
 	hue, sat, val := crop.hsv()
-	floor, playable := d.playableMasksCached(clamped, w, h)
 	bg, bgX0, bgY0, err := d.backgroundForROI(frame, clamped, w, h)
 	if err != nil {
 		return nil, err
@@ -629,6 +633,9 @@ func (d *ONNXDetector) Detect(frame image.Image, roi image.Rectangle) ([]Candida
 		}
 		cx := clampInt(int(math.Round((det.cx-padX)/scale)), 0, w-1)
 		cy := clampInt(int(math.Round((det.cy-padY)/scale)), 0, h-1)
+		if !playable[cy*w+cx] {
+			continue
+		}
 		box := onnxLocalBox(det, scale, padX, padY, w, h)
 		stats := sampleONNXRing(hue, sat, val, w, h, cx, cy, d.ringRIn, d.ringROut, d.centerR)
 		red, teal, white := ringBandCounts(hue, sat, val, w, h, box, onnxRingBand)

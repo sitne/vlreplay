@@ -674,3 +674,47 @@ func TestLoadONNXClasses(t *testing.T) {
 		t.Error("loadONNXClasses accepted a non-contiguous class id")
 	}
 }
+
+func TestONNXDetectorFiltersOutOfMapDetections(t *testing.T) {
+	classes := onnxTestClasses()
+	const n = 3
+	channels := 4 + len(classes)
+	data := make([]float32, channels*n)
+	onnxSetDetection(data, n, channels, 0, 320, 320, 22, 22, 0, 0.92)
+	onnxSetDetection(data, n, channels, 1, 40, 40, 22, 22, 1, 0.95)
+	onnxSetDetection(data, n, channels, 2, 45, 590, 18, 18, 3, 0.90)
+
+	mapImg := image.NewNRGBA(image.Rect(0, 0, 640, 640))
+	for y := 200; y < 440; y++ {
+		for x := 200; x < 440; x++ {
+			mapImg.SetNRGBA(x, y, color.NRGBA{R: 120, G: 120, B: 120, A: 255})
+		}
+	}
+	frame := onnxTestFrame(640, 640)
+	onnxDrawRing(frame, 320, 320, 7, 11, color.NRGBA{R: 235, G: 20, B: 20, A: 255})
+	onnxDrawRing(frame, 40, 40, 7, 11, color.NRGBA{R: 20, G: 190, B: 190, A: 255})
+
+	runner := &fakeONNXRunner{output: data, dims: []int64{1, int64(channels), n}}
+	detector, err := newONNXDetector(ONNXConfig{
+		Transform:     Transform{X0: 0, Y0: 0, Size: 640},
+		AttackAgents:  []string{"jett"},
+		DefenseAgents: []string{"omen"},
+		Map:           mapImg,
+	}, runner, classes)
+	if err != nil {
+		t.Fatalf("newONNXDetector: %v", err)
+	}
+	cands, err := detector.Detect(frame, image.Rect(0, 0, 640, 640))
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1 (out-of-map detection must be filtered)", len(cands))
+	}
+	if cands[0].Agent != "jett" {
+		t.Errorf("kept agent = %q, want jett", cands[0].Agent)
+	}
+	if _, _, _, ok := detector.LastSpike(); ok {
+		t.Error("out-of-map spike detection should be ignored")
+	}
+}

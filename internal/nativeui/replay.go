@@ -154,8 +154,9 @@ func (a *App) replayView(c *ui.Context) {
 }
 
 type mapContextMenuState struct {
-	open bool
-	x, y float32
+	open         bool
+	x, y         float32
+	agentTokenID string
 }
 
 var replayMapMenus = map[*replaySession]*mapContextMenuState{}
@@ -173,10 +174,19 @@ func (p *replaySession) openMapContextMenu(localX, localY float32) {
 	menu := p.mapMenuState()
 	menu.open = true
 	menu.x, menu.y = localX, localY
+	menu.agentTokenID = p.stratAgentTokenIDAt(localX, localY)
+	if menu.agentTokenID != "" {
+		// Right-clicking an agent also selects it, so the colour controls for
+		// its ring are already showing while its kit menu is open.
+		p.selectSingleStratToken(menu.agentTokenID)
+	}
 }
 
 func (a *App) mapContextMenuPanel(c *ui.Context, p *replaySession) {
 	menu := p.mapMenuState()
+	if menu.agentTokenID != "" && a.stratAgentTokenMenu(c, p, menu.agentTokenID) {
+		return
+	}
 	item := func(key, label string, enabled bool, action func()) {
 		button := ui.Button(c.Key(key), label).FillWidth().
 			Padding(spaceXS, spaceS).Radius(4).Label(label)
@@ -405,12 +415,8 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 				col := colors[i]
 				a.selectDrawColor(p, col)
 				if selIDs := p.selectedStratTokenIDs(); len(selIDs) > 0 {
-					if step := p.currentStratStep(); step != nil {
-						p.pushUndo()
-						for _, id := range selIDs {
-							step.SetTokenColor(id, col)
-						}
-						a.saveStratBoard(p)
+					if a.setSelectedStratTokenColor(p, col) {
+						p.tokenColorPick = ui.Hex(col)
 					}
 				}
 				c.Invalidate()

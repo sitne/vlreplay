@@ -131,3 +131,34 @@ func TestResolveAbilitySpecUsesActorCatalogRadii(t *testing.T) {
 		}
 	}
 }
+
+// An agent's whole kit shares the agent's colour, and the name lookup tolerates
+// punctuation so KAY/O finds the same entry as "KAYO".
+func TestAgentColorSharedByAgentAndKit(t *testing.T) {
+	omen := AgentColor("Omen")
+	if omen == "" || omen != AgentColor("omen") {
+		t.Fatalf("AgentColor(Omen) = %q, want a stable non-empty colour", omen)
+	}
+	for _, tc := range []struct{ slot, name string }{
+		{"Ability1", "Paranoia"},
+		{"Ability2", "Dark Cover"},
+		{"Grenade", "Shrouded Step"},
+		{"Ultimate", "From the Shadows"},
+	} {
+		if got := ResolveAbilitySpec("Omen", tc.slot, tc.name).Color; got != omen {
+			t.Errorf("ResolveAbilitySpec(Omen, %s, %s).Color = %q, want %q", tc.slot, tc.name, got, omen)
+		}
+	}
+	if AgentColor("KAY/O") != AgentColor("KAYO") {
+		t.Errorf("KAY/O and KAYO must resolve to the same agent colour")
+	}
+	if AgentColor("Unknown Agent") == "" {
+		t.Error("unknown agents must still get a fallback colour")
+	}
+}
+
+func TestTokenColorChoicesOfferMoreThanFour(t *testing.T) {
+	if got := len(TokenColorChoices()); got <= 4 {
+		t.Fatalf("TokenColorChoices() = %d colours, want a visual palette larger than four", got)
+	}
+}

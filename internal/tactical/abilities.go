@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/sitne/vlreplay/internal/replay"
+	"github.com/sitne/vlreplay/internal/theme"
 )
 
 // Tactical shapes for strat board utility/ability tokens.
@@ -25,11 +26,92 @@ type AbilitySpec struct {
 	LOSOccluded bool
 }
 
+// agentAccentColors gives every VALORANT agent one stable, distinct colour.
+// Agent tokens and everything in that agent's kit share it, so a skill never
+// reads as belonging to a different player on a crowded board. The hues follow
+// the agent's in-game identity while keeping enough contrast on the dark War
+// Room surfaces. Unknown agents fall back to the theme accent.
+var agentAccentColors = map[string]string{
+	"astra":     "#c084fc",
+	"breach":    "#e0894a",
+	"brimstone": "#ff8a3d",
+	"chamber":   "#d9b56f",
+	"clove":     "#f078d8",
+	"cypher":    "#94a3b8",
+	"deadlock":  "#b8c4cf",
+	"fade":      "#9d8ec4",
+	"gekko":     "#a3e635",
+	"harbor":    "#2ec4c9",
+	"hush":      "#f472b6",
+	"iso":       "#8b7cf6",
+	"jett":      "#7dd3fc",
+	"kayo":      "#6f8cff",
+	"killjoy":   "#facc15",
+	"miks":      "#b692f6",
+	"neon":      "#22d3ee",
+	"omen":      "#818cf8",
+	"phoenix":   "#fb923c",
+	"raze":      "#f59e0b",
+	"reyna":     "#b07df5",
+	"sage":      "#2dd4bf",
+	"skye":      "#7ad98f",
+	"sova":      "#5aa9f8",
+	"tejo":      "#fbbf24",
+	"veto":      "#5eead4",
+	"viper":     "#4ade80",
+	"vyse":      "#c9a3f5",
+	"waylay":    "#f0abfc",
+	"yoru":      "#4f7bff",
+}
+
+// normalizeAgentColorKey folds an agent display name to the lookup key:
+// lowercase ASCII letters and digits only, so "KAY/O" matches "kayo".
+func normalizeAgentColorKey(agentName string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(agentName)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// lookupAgentColor returns the agent's accent colour when the agent is known.
+func lookupAgentColor(agentName string) (string, bool) {
+	col, ok := agentAccentColors[normalizeAgentColorKey(agentName)]
+	return col, ok
+}
+
+// AgentColor is the colour an agent's tokens and abilities default to. Known
+// agents get their own accent; anything else uses the War Room accent so the
+// result is always a valid hex colour.
+func AgentColor(agentName string) string {
+	if col, ok := lookupAgentColor(agentName); ok {
+		return col
+	}
+	return theme.Accent
+}
+
 // ResolveAbilitySpec returns realistic tactical geometry (smoke radius, wall
 // vs circle vs cone shape, and colour) for an agent ability by agent name,
 // ability slot, and ability display name. Unknown abilities fall back cleanly
 // to a compact point ability badge.
 func ResolveAbilitySpec(agentName, slot, abilityName string) AbilitySpec {
+	spec := resolveAbilitySpecDetails(agentName, slot, abilityName)
+	if col, ok := lookupAgentColor(agentName); ok {
+		spec.Color = col
+	}
+	return spec
+}
+
+// LegacyAbilityColor is the per-rule colour earlier builds stored on ability
+// tokens, before an agent's whole kit shared its accent. It exists so saved
+// boards can be migrated without touching genuinely custom colours.
+func LegacyAbilityColor(agentName, slot, abilityName string) string {
+	return resolveAbilitySpecDetails(agentName, slot, abilityName).Color
+}
+
+func resolveAbilitySpecDetails(agentName, slot, abilityName string) AbilitySpec {
 	ag := strings.ToLower(strings.TrimSpace(agentName))
 	sl := strings.ToLower(strings.TrimSpace(slot))
 	ab := strings.ToLower(strings.TrimSpace(abilityName))

@@ -414,3 +414,32 @@ func TestPalettePopoverKeepsTheRailHeight(t *testing.T) {
 		})
 	}
 }
+
+// The palette's colour well opens the visual picker; choosing a colour there
+// adds it to the active palette and makes it the drawing colour without a hex
+// field.
+func TestPaletteColorWellAddsVisualColor(t *testing.T) {
+	h := newPortableDialogHarness(t, 1100, 780)
+	a, tt := h.app, h.tt
+	openDrawPresetPopover(t, tt, a)
+	if err := tt.Click("カラーピッカーで描画色を選ぶ"); err != nil {
+		t.Fatalf("click the palette colour well: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Green") {
+		t.Fatalf("the visual colour picker did not open; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Green"); err != nil {
+		t.Fatalf("choose Green in the visual picker: %v", err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.rep == nil || a.rep.drawColor != "#22c55e" {
+		t.Fatalf("draw colour after choosing Green = %v, want #22c55e", a.rep)
+	}
+	if !paletteHasColor(paletteByID(t, a, paletteTacticalID), "#22c55e") {
+		t.Errorf("the chosen colour was not added to the タクティカル palette: %v",
+			paletteByID(t, a, paletteTacticalID).Colors)
+	}
+}

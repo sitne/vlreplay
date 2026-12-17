@@ -41,3 +41,23 @@ func TestNormalizePalettesAndPresets(t *testing.T) {
 		t.Fatalf("NormalizePresets = %+v", presets)
 	}
 }
+
+func TestNormalizePalettesUpgradesLegacyTactical(t *testing.T) {
+	legacy := []Palette{{
+		ID:     PaletteTacticalID,
+		Name:   "タクティカル",
+		Colors: []string{"#facc15", "#38bdf8", "#ef4444", "#ffffff"},
+	}}
+	got := NormalizePalettes(legacy)
+	if len(got[0].Colors) <= len(legacy[0].Colors) {
+		t.Fatalf("legacy tactical palette stayed at %d colours, want the expanded default", len(got[0].Colors))
+	}
+	edited := []Palette{{
+		ID:     PaletteTacticalID,
+		Name:   "タクティカル",
+		Colors: []string{"#111111", "#222222"},
+	}}
+	if kept := NormalizePalettes(edited); len(kept[0].Colors) != 2 || kept[0].Colors[0] != "#111111" {
+		t.Fatalf("user-edited tactical palette = %v, want it kept verbatim", kept[0].Colors)
+	}
+}

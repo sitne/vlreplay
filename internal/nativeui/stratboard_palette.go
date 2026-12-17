@@ -117,27 +117,111 @@ func (a *App) stratRoleBitmap(role string) *ui.Bitmap {
 	return nil
 }
 
-func drawQuickUtilGlyph(pt *ui.Painter, r ui.Rect, kind string, col ui.Color) {
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
+// stratTokenGlyphKind resolves the symbol a token draws when it has no cached
+// ability bitmap (quick utilities, old boards, or metadata-free test runs). The
+// symbol always comes from the token's geometry, never from a tiny kanji label.
+func stratTokenGlyphKind(tok tactical.BoardToken) string {
+	switch tok.Kind {
+	case tactical.TokenSmoke, tactical.TokenMolly, tactical.TokenFlash,
+		tactical.TokenWall, tactical.TokenSpike:
+		return tok.Kind
+	case tactical.TokenCone:
+		return "cone"
+	}
+	switch tok.Label {
+	case "索":
+		return "recon"
+	case "罠":
+		return "trap"
+	}
+	return "ability"
+}
+
+// drawStratGlyph paints one symbolic tactical glyph centred at (cx, cy) inside
+// a square of extent size. It is shared by the palette buttons and the badges
+// on the map so a shape means the same thing in both places.
+func drawStratGlyph(pt *ui.Painter, cx, cy, size float32, kind string, col ui.Color) {
+	if size < 8 {
+		size = 8
+	}
+	r := size / 2
 	switch kind {
 	case tactical.TokenSmoke:
-		fillCircle(pt, cx, cy, 7.5, col.Alpha(0.28))
-		strokeCircle(pt, cx, cy, 7.5, 1.8, col)
+		// A cloud: three puffs over a flat base.
+		fillCircle(pt, cx-r*0.42, cy+r*0.14, r*0.42, col.Alpha(0.92))
+		fillCircle(pt, cx+r*0.42, cy+r*0.14, r*0.42, col.Alpha(0.92))
+		fillCircle(pt, cx, cy-r*0.14, r*0.52, col.Alpha(0.92))
+		pt.Fill(ui.Rect{X: cx - r*0.84, Y: cy + r*0.12, W: r * 1.68, H: r * 0.44}, col.Alpha(0.92), r*0.2)
 	case tactical.TokenWall:
-		pt.StrokePath((&ui.Path{}).MoveTo(cx-7, cy+6).LineTo(cx+7, cy-6), 2.8, col)
-		fillCircle(pt, cx-7, cy+6, 2.2, col)
-		fillCircle(pt, cx+7, cy-6, 2.2, col)
+		// A brick wall.
+		w, h := r*0.8, r*0.56
+		rect := ui.Rect{X: cx - w, Y: cy - h, W: w * 2, H: h * 2}
+		pt.Fill(rect, col.Alpha(0.22), 2)
+		pt.Stroke(rect, col, 2, 1.7)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-w, cy).LineTo(cx+w, cy), 1.5, col)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx-w*0.3, cy-h).LineTo(cx-w*0.3, cy), 1.3, col)
+		pt.StrokePath((&ui.Path{}).MoveTo(cx+w*0.3, cy).LineTo(cx+w*0.3, cy+h), 1.3, col)
 	case tactical.TokenMolly:
-		fillCircle(pt, cx, cy, 7, col.Alpha(0.22))
-		strokeCircle(pt, cx, cy, 7, 1.5, col)
-		fillCircle(pt, cx, cy, 2.8, col)
+		// A flame.
+		flame := (&ui.Path{}).
+			MoveTo(cx, cy+r*0.92).
+			CubeTo(cx-r*0.78, cy+r*0.72, cx-r*0.72, cy-r*0.06, cx-r*0.16, cy-r*0.8).
+			CubeTo(cx-r*0.06, cy-r*0.36, cx+r*0.15, cy-r*0.26, cx+r*0.28, cy-r*0.94).
+			CubeTo(cx+r*0.86, cy-r*0.36, cx+r*0.8, cy+r*0.46, cx, cy+r*0.92).
+			Close()
+		pt.FillPath(flame, col.Alpha(0.9))
+		fillCircle(pt, cx, cy+r*0.34, r*0.26, ui.Hex(colorBGDeep).Alpha(0.55))
 	case tactical.TokenFlash:
-		pt.StrokePath((&ui.Path{}).MoveTo(cx-7, cy).LineTo(cx+7, cy), 1.6, col)
-		pt.StrokePath((&ui.Path{}).MoveTo(cx, cy-7).LineTo(cx, cy+7), 1.6, col)
-		pt.StrokePath((&ui.Path{}).MoveTo(cx-4.5, cy-4.5).LineTo(cx+4.5, cy+4.5), 1.3, col)
-		pt.StrokePath((&ui.Path{}).MoveTo(cx-4.5, cy+4.5).LineTo(cx+4.5, cy-4.5), 1.3, col)
+		// A four-point flash star.
+		star := (&ui.Path{}).
+			MoveTo(cx, cy-r).
+			LineTo(cx+r*0.28, cy-r*0.28).
+			LineTo(cx+r, cy).
+			LineTo(cx+r*0.28, cy+r*0.28).
+			LineTo(cx, cy+r).
+			LineTo(cx-r*0.28, cy+r*0.28).
+			LineTo(cx-r, cy).
+			LineTo(cx-r*0.28, cy-r*0.28).
+			Close()
+		pt.FillPath(star, col.Alpha(0.95))
 	case tactical.TokenSpike:
-		drawSpikeGlyph(pt, cx, cy, 7, col, ui.Hex(colorBGDeep))
+		drawSpikeGlyph(pt, cx, cy, r*0.92, col, ui.Hex(colorBGDeep))
+	case "recon":
+		eye := (&ui.Path{}).
+			MoveTo(cx-r*0.95, cy).
+			QuadTo(cx, cy-r*1.15, cx+r*0.95, cy).
+			QuadTo(cx, cy+r*1.15, cx-r*0.95, cy).
+			Close()
+		pt.FillPath(eye, col.Alpha(0.2))
+		pt.StrokePath(eye, 1.7, col)
+		fillCircle(pt, cx, cy, r*0.32, col)
+	case "trap":
+		tri := (&ui.Path{}).
+			MoveTo(cx, cy-r*0.9).
+			LineTo(cx+r*0.9, cy+r*0.75).
+			LineTo(cx-r*0.9, cy+r*0.75).
+			Close()
+		pt.FillPath(tri, col.Alpha(0.18))
+		pt.StrokePath(tri, 1.7, col)
+		fillCircle(pt, cx, cy+r*0.28, r*0.18, col)
+	case "cone":
+		wedge := (&ui.Path{}).
+			MoveTo(cx-r*0.85, cy).
+			LineTo(cx+r*0.9, cy-r*0.62).
+			LineTo(cx+r*0.9, cy+r*0.62).
+			Close()
+		pt.FillPath(wedge, col.Alpha(0.35))
+		pt.StrokePath(wedge, 1.6, col)
+	default:
+		// A compact diamond sparkle for generic abilities.
+		diamond := (&ui.Path{}).
+			MoveTo(cx, cy-r).
+			LineTo(cx+r*0.72, cy).
+			LineTo(cx, cy+r).
+			LineTo(cx-r*0.72, cy).
+			Close()
+		pt.FillPath(diamond, col.Alpha(0.85))
+		fillCircle(pt, cx, cy, r*0.22, ui.Hex(colorBGDeep).Alpha(0.55))
 	}
 }
 
@@ -225,6 +309,135 @@ func stratAgentAbilities(ag assets.AgentAsset) []assets.AbilityAsset {
 	return out
 }
 
+// stratAgentColorFor returns the colour an agent's new abilities should take:
+// the colour of a token of that agent already on the board when there is one,
+// otherwise the agent's own accent colour. This is what keeps an agent and its
+// kit one colour without asking the user to repeat the choice for every skill.
+func (a *App) stratAgentColorFor(p *replaySession, ag assets.AgentAsset) string {
+	if p != nil && p.stratBoard != nil {
+		for si := range p.stratBoard.Steps {
+			for ti := range p.stratBoard.Steps[si].Tokens {
+				tok := p.stratBoard.Steps[si].Tokens[ti]
+				if tok.Kind != tactical.TokenAgent {
+					continue
+				}
+				if tok.AgentID == ag.UUID ||
+					(tok.AgentID == "" && strings.EqualFold(tok.Label, ag.DisplayName)) {
+					if tok.Color != "" {
+						return tok.Color
+					}
+				}
+			}
+		}
+	}
+	return tactical.AgentColor(ag.DisplayName)
+}
+
+// stratAbilityPlacement builds the placement for one agent ability, using the
+// supplied colour (the agent's current colour) so the token and the agent token
+// match.
+func stratAbilityPlacement(ag assets.AgentAsset, ab assets.AbilityAsset, team, color string) stratPlacement {
+	spec := tactical.ResolveAbilitySpec(ag.DisplayName, ab.Slot, ab.DisplayName)
+	iconPath := ""
+	if ab.IconPath != nil {
+		iconPath = *ab.IconPath
+	}
+	if color == "" {
+		color = tactical.AgentColor(ag.DisplayName)
+	}
+	return stratPlacement{
+		kind:        spec.Kind,
+		shape:       spec.Shape,
+		team:        team,
+		label:       spec.ShortBadge,
+		agentUUID:   ag.UUID,
+		abilitySlot: ab.Slot,
+		abilityName: ab.DisplayName,
+		iconPath:    iconPath,
+		radiusCm:    spec.RadiusCm,
+		color:       color,
+		losOccluded: spec.LOSOccluded,
+	}
+}
+
+// fitLabelText truncates s with an ellipsis until it fits maxWidth at the
+// painter's font size, so a tile label never paints outside its tile.
+func fitLabelText(s string, size, maxWidth float32) string {
+	if maxWidth <= 0 || labelWidth(s, size) <= maxWidth {
+		return s
+	}
+	runes := []rune(s)
+	for len(runes) > 0 {
+		runes = runes[:len(runes)-1]
+		candidate := string(runes) + "…"
+		if labelWidth(candidate, size) <= maxWidth {
+			return candidate
+		}
+	}
+	return "…"
+}
+
+// drawStratAbilityTile paints one large ability tile: the cached ability icon
+// (or its symbolic glyph) over the ability's name, framed by the agent colour.
+// The palette tray and the map agent menu use it so both surfaces match.
+func drawStratAbilityTile(pt *ui.Painter, r ui.Rect, name, glyphKind, agentCol string, bm *ui.Bitmap, armed bool) {
+	col := ui.Hex(agentCol)
+	bg := ui.Hex(colorBGDeep)
+	borderCol := col.Alpha(0.5)
+	if armed {
+		bg = col.Alpha(0.24)
+		borderCol = col
+	}
+	pt.Fill(r, bg, 6)
+	pt.Stroke(r, borderCol, 6, 1.4)
+	if bm != nil {
+		sz := min(r.W-12, r.H-fontSizeSmall-14)
+		if sz < 20 {
+			sz = 20
+		}
+		if sz > 40 {
+			sz = 40
+		}
+		ir := ui.Rect{X: r.X + (r.W-sz)/2, Y: r.Y + 5, W: sz, H: sz}
+		pt.Image(bm, ir, ui.Contain)
+	} else {
+		g := min(r.W-18, 30)
+		drawStratGlyph(pt, r.X+r.W/2, r.Y+5+g/2, g, glyphKind, col)
+	}
+	label := fitLabelText(name, fontSizeSmall, r.W-8)
+	pt.Text(r.X+(r.W-labelWidth(label, fontSizeSmall))/2,
+		r.Y+r.H-fontSizeSmall-4, label, fontSizeSmall, ui.Hex(colorTextMuted))
+}
+
+// drawStratAbilityIconTile is the compact single-row form of the ability tile:
+// the icon fills the tile without a name line (the accessible label and tooltip
+// still carry the name), keeping large icons readable when height is scarce.
+func drawStratAbilityIconTile(pt *ui.Painter, r ui.Rect, glyphKind, agentCol string, bm *ui.Bitmap, armed bool) {
+	col := ui.Hex(agentCol)
+	bg := ui.Hex(colorBGDeep)
+	borderCol := col.Alpha(0.5)
+	if armed {
+		bg = col.Alpha(0.24)
+		borderCol = col
+	}
+	pt.Fill(r, bg, 6)
+	pt.Stroke(r, borderCol, 6, 1.4)
+	if bm != nil {
+		sz := min(r.W-12, r.H-12)
+		if sz < 20 {
+			sz = 20
+		}
+		if sz > 36 {
+			sz = 36
+		}
+		ir := ui.Rect{X: r.X + (r.W-sz)/2, Y: r.Y + (r.H-sz)/2, W: sz, H: sz}
+		pt.Image(bm, ir, ui.Contain)
+	} else {
+		g := min(r.W-14, r.H-14)
+		drawStratGlyph(pt, r.X+r.W/2, r.Y+r.H/2, g, glyphKind, col)
+	}
+}
+
 // stratPalettePanel renders the left-side Strat Board palette (agents, abilities,
 // and quick utilities) in place of the replay Team HUD.
 func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
@@ -247,17 +460,23 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 		return
 	}
 
-	w, _ := c.Size()
+	_, h := c.Size()
+	compact := h < 720
 	panelW := float32(236)
 	cols := 4
 	tileSize := float32(48)
-	if w < 1040 {
-		panelW = 200
-		cols = 4
-		tileSize = 40
+	teamH := float32(26)
+	roleH := float32(28)
+	panelGap := float32(6)
+	panelPad := float32(8)
+	if compact {
+		teamH = 24
+		roleH = 26
+		panelGap = 4
+		panelPad = 6
 	}
 
-	panel := ui.Column(c).Width(panelW).FillHeight().Gap(6).Padding(8).
+	panel := ui.Column(c).Width(panelW).FillHeight().Gap(panelGap).Padding(panelPad).
 		Background(ui.Hex(colorBGPanel)).Radius(6).
 		Border(1, ui.Hex(colorBorderDecorative)).
 		Role(ui.RoleRegion).Label("戦術パレット")
@@ -277,7 +496,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 			} {
 				active := p.stratTeam == team.id
 				btn := ui.Button(c.Key("strat-team-"+team.id), team.label).
-					Grow(1).Height(26).Padding(0, 6).
+					Grow(1).Height(teamH).Padding(0, 6).
 					Label("配置チーム: " + team.label)
 				if active {
 					btn.Background(team.col.Alpha(0.24)).
@@ -288,13 +507,15 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 					p.stratTeam = team.id
 					if p.stratArmed != nil && p.stratArmed.kind == tactical.TokenAgent {
 						p.stratArmed.team = team.id
-						p.stratArmed.color = tactical.DefaultTokenColor(tactical.TokenAgent, team.id)
+						if p.stratArmed.agentUUID == "" {
+							p.stratArmed.color = tactical.DefaultTokenColor(tactical.TokenAgent, team.id)
+						}
 					}
 					c.Invalidate()
 				}
 			}
 			if ui.Button(c.Key("strat-pal-collapse"), "«").
-				Width(24).Height(26).Padding(0, 0).
+				Width(24).Height(teamH).Padding(0, 0).
 				Label("戦術パレットを折りたたむ").Tooltip("パレットを折りたたむ").Clicked() {
 				p.stratPaletteCollapsed = true
 				c.Invalidate()
@@ -319,7 +540,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 					textLbl = ""
 				}
 				btn := ui.Button(c.Key("strat-role-"+rf.label), textLbl).
-					Grow(1).Height(28).Padding(0, 2).
+					Grow(1).Height(roleH).Padding(0, 2).
 					Tooltip(rf.tip).Label("ロール絞り込み: " + rf.tip)
 				if active {
 					btn.Background(ui.Hex(colorAccent).Alpha(0.22)).
@@ -403,7 +624,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 							team:      p.stratTeam,
 							label:     ag.DisplayName,
 							agentUUID: ag.UUID,
-							color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+							color:     a.stratAgentColorFor(p, ag),
 						}
 						a.wireStratPaletteTile(c, btn, p, compSP, func() {
 							p.stratSelectedAgent = ag.UUID
@@ -448,10 +669,8 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 									p.stratArmed.kind == tactical.TokenAgent &&
 									p.stratArmed.agentUUID == ag.UUID
 								bm := a.agentIcon(ag.UUID)
-								ring := ui.Hex(colorBorderDecorative)
-								if ag.RoleColor != "" {
-									ring = ui.Hex(ag.RoleColor).Alpha(0.65)
-								}
+								agentCol := a.stratAgentColorFor(p, ag)
+								ring := ui.Hex(agentCol).Alpha(0.75)
 								if selected || armedThis {
 									ring = ui.Hex(colorAccentStrong)
 								}
@@ -465,7 +684,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 									team:      p.stratTeam,
 									label:     ag.DisplayName,
 									agentUUID: ag.UUID,
-									color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+									color:     agentCol,
 								}
 								a.wireStratPaletteTile(c, tile, p, agSP, func() {
 									p.stratSelectedAgent = ag.UUID
@@ -521,99 +740,113 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 			})
 		}
 
-		// 4. Selected agent's 4-ability tray (real cached ability icons!).
+		// 4. Selected agent's ability tray: two columns of large, labelled icon
+		// tiles. The agent's accent colour frames the tray and every tile, so
+		// the kit and its owner read as one thing.
 		if p.stratSelectedAgent != "" && a.meta != nil {
 			if ag, ok := a.meta.AgentsByUuid[p.stratSelectedAgent]; ok {
 				abilities := stratAgentAbilities(ag)
-				tray := ui.Column(c).FillWidth().Gap(4).Padding(6).
+				agentCol := a.stratAgentColorFor(p, ag)
+				perRow := 2
+				trayTileH := float32(64)
+				trayPad := float32(8)
+				trayRowGap := float32(4)
+				if compact {
+					// A short window keeps every section on screen by using one
+					// row of icon-only tiles instead of two labelled rows.
+					perRow = 4
+					trayTileH = 48
+					trayPad = 6
+					trayRowGap = 3
+				}
+				tray := ui.Column(c).FillWidth().Gap(trayRowGap).Padding(trayPad).
 					Background(ui.Hex(colorBGCard)).Radius(6).
-					Border(1, ui.Hex(colorBorderDecorative))
+					Border(1, ui.Hex(agentCol).Alpha(0.55))
 				tray.Children(func() {
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Width(4).Height(18).Radius(2).Background(ui.Hex(agentCol))
 						ui.Text(c, ag.DisplayName).FontSize(fontSizeSmall).Bold().
 							TextColor(ui.Hex(colorText)).Grow(1)
-						if ui.Button(c.Key("strat-arm-agent"), "配置").
-							Height(20).Padding(0, 6).
-							Tooltip(ag.DisplayName + " をマップに配置").Clicked() {
+						arm := ui.Button(c.Key("strat-arm-agent"), "配置").
+							Height(22).Padding(0, 8).
+							Label("エージェントを配置: " + ag.DisplayName).
+							Tooltip(ag.DisplayName + " をマップに配置")
+						if arm.Clicked() {
 							p.placeStratTokenAtCenter(stratPlacement{
 								kind:      tactical.TokenAgent,
 								shape:     tactical.ShapePoint,
 								team:      p.stratTeam,
 								label:     ag.DisplayName,
 								agentUUID: ag.UUID,
-								color:     tactical.DefaultTokenColor(tactical.TokenAgent, p.stratTeam),
+								color:     agentCol,
 							})
 							a.saveStratBoard(p)
 							c.Invalidate()
 						}
 					})
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-						for _, ab := range abilities {
-							ab := ab
-							spec := tactical.ResolveAbilitySpec(ag.DisplayName, ab.Slot, ab.DisplayName)
-							iconPath := ""
-							if ab.IconPath != nil {
-								iconPath = *ab.IconPath
-							}
-							bm := a.stratAbilityBitmap(ag.UUID, ab.Slot, ab.DisplayName, iconPath)
-							armedAb := p.stratArmed != nil &&
-								p.stratArmed.agentUUID == ag.UUID &&
-								p.stratArmed.abilitySlot == ab.Slot &&
-								p.stratArmed.kind != tactical.TokenAgent
-							tip := ab.DisplayName
-							if spec.Shape == tactical.ShapeWall || spec.Shape == tactical.ShapeCone {
-								tip += "（マップ上をドラッグして2点配置）"
-							} else {
-								tip += "（マップをクリックして配置）"
-							}
-							btn := ui.Button(c.Key("strat-ab-"+ag.UUID+"-"+ab.Slot), "").
-								Grow(1).Height(44).Padding(0, 0).
-								Label(ag.DisplayName + " " + ab.DisplayName).
-								Tooltip(tip)
-							abSP := stratPlacement{
-								kind:        spec.Kind,
-								shape:       spec.Shape,
-								team:        p.stratTeam,
-								label:       spec.ShortBadge,
-								agentUUID:   ag.UUID,
-								abilitySlot: ab.Slot,
-								abilityName: ab.DisplayName,
-								iconPath:    iconPath,
-								radiusCm:    spec.RadiusCm,
-								color:       spec.Color,
-								losOccluded: spec.LOSOccluded,
-							}
-							a.wireStratPaletteTile(c, btn, p, abSP, nil, func(pt *ui.Painter, r ui.Rect) {
-								bg := ui.Hex(colorBGDeep)
-								borderCol := ui.Hex(colorBorderDecorative)
-								if armedAb {
-									bg = ui.Hex(spec.Color).Alpha(0.24)
-									borderCol = ui.Hex(spec.Color)
-								}
-								pt.Fill(r, bg, 6)
-								pt.Stroke(r, borderCol, 6, 1.4)
-								if bm != nil {
-									sz := min(r.W, r.H) - 12
-									ir := ui.Rect{
-										X: r.X + (r.W-sz)/2,
-										Y: r.Y + (r.H-sz)/2,
-										W: sz, H: sz,
-									}
-									pt.Image(bm, ir, ui.Contain)
-								} else {
-									pt.Text(r.X+(r.W-12)/2, r.Y+(r.H-12)/2, spec.ShortBadge, 12, ui.Hex(spec.Color))
-								}
-							})
+					for start := 0; start < len(abilities); start += perRow {
+						end := start + perRow
+						if end > len(abilities) {
+							end = len(abilities)
 						}
-					})
+						ui.Row(c).FillWidth().Gap(4).Children(func() {
+							for _, ab := range abilities[start:end] {
+								ab := ab
+								spec := tactical.ResolveAbilitySpec(ag.DisplayName, ab.Slot, ab.DisplayName)
+								iconPath := ""
+								if ab.IconPath != nil {
+									iconPath = *ab.IconPath
+								}
+								bm := a.stratAbilityBitmap(ag.UUID, ab.Slot, ab.DisplayName, iconPath)
+								armedAb := p.stratArmed != nil &&
+									p.stratArmed.agentUUID == ag.UUID &&
+									p.stratArmed.abilitySlot == ab.Slot &&
+									p.stratArmed.kind != tactical.TokenAgent
+								tip := ab.DisplayName
+								if spec.Shape == tactical.ShapeWall || spec.Shape == tactical.ShapeCone {
+									tip += "（マップ上をドラッグして2点配置）"
+								} else {
+									tip += "（マップをクリックして配置）"
+								}
+								btn := ui.Button(c.Key("strat-ab-"+ag.UUID+"-"+ab.Slot), "").
+									Grow(1).Height(trayTileH).Padding(0, 0).
+									Label(ag.DisplayName + " " + ab.DisplayName).
+									Tooltip(tip)
+								abSP := stratAbilityPlacement(ag, ab, p.stratTeam, agentCol)
+								a.wireStratPaletteTile(c, btn, p, abSP, nil, func(pt *ui.Painter, r ui.Rect) {
+									glyph := stratTokenGlyphKind(tactical.BoardToken{
+										Kind: spec.Kind, Shape: spec.Shape, Label: spec.ShortBadge,
+									})
+									if compact {
+										drawStratAbilityIconTile(pt, r, glyph, agentCol, bm, armedAb)
+									} else {
+										drawStratAbilityTile(pt, r, ab.DisplayName, glyph, agentCol, bm, armedAb)
+									}
+								})
+							}
+							for i := end - start; i < perRow; i++ {
+								ui.Box(c).Grow(1)
+							}
+						})
+					}
 				})
 			}
 		}
 
-		// 5. Quick universal utility row (Smoke / Wall / Molly / Flash / Spike).
-		ui.Column(c).FillWidth().Gap(3).Children(func() {
+		// 5. Quick universal utilities: a glyph plus its readable name, never
+		// an unlabeled symbol or a tiny kanji badge.
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, "クイックユーティリティ").FontSize(fontSizeMeta).Bold().TextColor(ui.Hex(colorTextMuted))
-			ui.Row(c).FillWidth().Gap(3).AlignItems(ui.Center).Children(func() {
+			utilW := float32(68)
+			utilH := float32(52)
+			utilIcon := float32(22)
+			utilIconY := float32(17)
+			if compact {
+				utilH = 46
+				utilIcon = 18
+				utilIconY = 15
+			}
+			ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
 				for _, util := range []struct {
 					key, label, name, kind, shape, col, tip string
 					radiusCm                                float64
@@ -627,7 +860,7 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 					util := util
 					armed := p.stratArmed != nil && p.stratArmed.agentUUID == "" && p.stratArmed.kind == util.kind
 					btn := ui.Button(c.Key("strat-"+util.key), "").
-						Grow(1).Height(32).Padding(0, 0).
+						Width(utilW).Height(utilH).Padding(0, 0).
 						Label("ユーティリティを配置: " + util.name).
 						Tooltip(util.tip)
 					uSP := stratPlacement{
@@ -647,7 +880,10 @@ func (a *App) stratPalettePanel(c *ui.Context, p *replaySession) {
 						}
 						pt.Fill(r, bg, 6)
 						pt.Stroke(r, borderCol, 6, 1.2)
-						drawQuickUtilGlyph(pt, r, util.kind, ui.Hex(util.col))
+						drawStratGlyph(pt, r.X+r.W/2, r.Y+utilIconY, utilIcon, util.kind, ui.Hex(util.col))
+						name := fitLabelText(util.name, fontSizeSmall, r.W-4)
+						pt.Text(r.X+(r.W-labelWidth(name, fontSizeSmall))/2,
+							r.Y+r.H-fontSizeSmall-4, name, fontSizeSmall, ui.Hex(colorText))
 					})
 				}
 			})
@@ -756,6 +992,61 @@ func (a *App) armStratPlacement(p *replaySession, sp *stratPlacement) {
 		p.tool = toolPan
 		p.cancelGesture()
 	}
+}
+
+// setSelectedStratTokenColor recolours the selected tokens. When an agent token
+// is recoloured, that agent's abilities on every step follow it, so the agent
+// and its kit stay one colour without the user repeating the pick.
+func (a *App) setSelectedStratTokenColor(p *replaySession, color string) bool {
+	if p == nil || p.stratBoard == nil {
+		return false
+	}
+	color, ok := tactical.NormalizeHexColor(color)
+	if !ok {
+		return false
+	}
+	step := p.currentStratStep()
+	if step == nil {
+		return false
+	}
+	ids := p.selectedStratTokenIDs()
+	if len(ids) == 0 {
+		return false
+	}
+	snap := p.snapshot()
+	changed := false
+	for _, id := range ids {
+		tok := step.FindToken(id)
+		if tok == nil {
+			continue
+		}
+		if tok.Kind == tactical.TokenAgent && tok.AgentID != "" {
+			for si := range p.stratBoard.Steps {
+				stepTokens := p.stratBoard.Steps[si].Tokens
+				for ti := range stepTokens {
+					if stepTokens[ti].AgentID != tok.AgentID {
+						continue
+					}
+					if stepTokens[ti].Color != color {
+						stepTokens[ti].Color = color
+						changed = true
+					}
+				}
+			}
+			continue
+		}
+		if tok.Color != color {
+			tok.Color = color
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	p.pushUndoWith(snap)
+	p.pendingSave = true
+	a.saveStratBoard(p)
+	return true
 }
 
 // stratBoardTopBar renders the dedicated Strat Board header without replay-only

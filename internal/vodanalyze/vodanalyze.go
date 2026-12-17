@@ -77,9 +77,14 @@ const (
 	// DefaultAlignSkipMs is how long Analyze may spend skipping leading frames
 	// while the minimap alignment keeps failing or scoring below MinAlignScore.
 	// A VLR.gg ?t= timestamp typically starts 20–30 s before the round and the
-	// broadcast is still flying over the map, so at Options.FPS this covers 30
-	// seconds worth of frames.
-	DefaultAlignSkipMs int64 = 30_000
+	// broadcast is still flying over the map; a match's first map can also open
+	// with a longer pre-game segment, so the window is five minutes. After the
+	// first 30 s frames are probed only every couple of seconds so a
+	// non-gameplay VOD does not stall the analysis.
+	DefaultAlignSkipMs int64 = 300_000
+	// alignDenseWindowMs is the opening part of the alignment window that
+	// probes every sampled frame; after it the search drops to a sparse cadence.
+	alignDenseWindowMs int64 = 30_000
 	// DefaultAcceptAlignScore is the alignment score that ends the leading-frame
 	// search immediately: a transform this good is unlikely to be improved on by
 	// a later frame. It matches v2t's minimap accept_score.
@@ -450,20 +455,34 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 
 		if searching {
 			attempts++
-			aligned, alignErr := cfg.locate(frame.Image)
-			if alignErr != nil {
-				lastAlignErr = alignErr
-			} else {
-				aligned = aligned.Normalized()
-				if aligned.Size <= 0 || math.IsNaN(aligned.Score) || math.IsInf(aligned.Score, 0) {
-					lastAlignErr = fmt.Errorf("invalid transform %+v", aligned)
+			// Probe every sampled frame during the dense opening window; past
+			// it, probe every couple of seconds so a long pre-game segment (or
+			// a VOD without a minimap) does not make the alignment search
+			// dominate the run.
+			probe := true
+			if dense := denseAlignFrames(cfg.fps); attempts > dense {
+				stride := int(math.Round(2 * normalizeFPS(cfg.fps)))
+				if stride < 1 {
+					stride = 1
+				}
+				probe = (attempts-dense-1)%stride == 0
+			}
+			if probe {
+				aligned, alignErr := cfg.locate(frame.Image)
+				if alignErr != nil {
+					lastAlignErr = alignErr
 				} else {
-					lastAlignErr = nil
-					if aligned.Score > bestSeen {
-						bestSeen = aligned.Score
-					}
-					if aligned.Score >= cfg.minAlign && (!bestOK || aligned.Score > best.Score) {
-						best, bestOK = aligned, true
+					aligned = aligned.Normalized()
+					if aligned.Size <= 0 || math.IsNaN(aligned.Score) || math.IsInf(aligned.Score, 0) {
+						lastAlignErr = fmt.Errorf("invalid transform %+v", aligned)
+					} else {
+						lastAlignErr = nil
+						if aligned.Score > bestSeen {
+							bestSeen = aligned.Score
+						}
+						if aligned.Score >= cfg.minAlign && (!bestOK || aligned.Score > best.Score) {
+							best, bestOK = aligned, true
+						}
 					}
 				}
 			}
@@ -654,14 +673,15 @@ func fillDetectorTelemetry(analysis *Analysis, backend string, markers, frames i
 // description of the best score seen when every frame produced a transform that
 // was merely too weak.
 func (c *config) alignFailure(attempts int, lastErr error, bestSeen float64) error {
+	const hint = "; the clip may start before gameplay, the VOD may have no minimap (e.g. a costream), or the selected map may not match"
 	if lastErr != nil && math.IsInf(bestSeen, -1) {
-		return fmt.Errorf("%w: no frame of the first %d aligned: %w", ErrAlignment, attempts, lastErr)
+		return fmt.Errorf("%w: no frame of the first %d aligned: %w%s", ErrAlignment, attempts, lastErr, hint)
 	}
 	if math.IsInf(bestSeen, -1) {
-		return fmt.Errorf("%w: no frame of the first %d aligned", ErrAlignment, attempts)
+		return fmt.Errorf("%w: no frame of the first %d aligned%s", ErrAlignment, attempts, hint)
 	}
-	return fmt.Errorf("%w: no frame of the first %d scored at least %.4f (best %.4f)",
-		ErrAlignment, attempts, c.minAlign, bestSeen)
+	return fmt.Errorf("%w: no frame of the first %d scored at least %.4f (best %.4f)%s",
+		ErrAlignment, attempts, c.minAlign, bestSeen, hint)
 }
 
 // config is Options after validation and defaulting.
@@ -969,6 +989,12 @@ func defaultMaxAgeFrames(fps float64) int {
 // defaultAlignSkipFrames is the time-based leading-frame window in frames.
 func defaultAlignSkipFrames(fps float64) int {
 	return int(math.Ceil(float64(DefaultAlignSkipMs) / 1000 * normalizeFPS(fps)))
+}
+
+// denseAlignFrames is how many leading frames are probed at the full sampling
+// rate; past it alignment is attempted every couple of seconds.
+func denseAlignFrames(fps float64) int {
+	return int(math.Ceil(float64(alignDenseWindowMs) / 1000 * normalizeFPS(fps)))
 }
 
 // normalizeTracking applies defaults and rejects impossible values.

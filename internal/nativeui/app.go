@@ -593,6 +593,9 @@ type replaySession struct {
 	stratStepEditing      bool
 	stratStepDraft        string
 	stratLastPNGPath      string
+	tokenColorPick        ui.Color
+	tokenColorPickFor     string
+	tokenColorPickOpen    bool
 
 	roundBarBounds  ui.Rect
 	tileRowBounds   ui.Rect

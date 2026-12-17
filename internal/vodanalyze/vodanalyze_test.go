@@ -250,14 +250,17 @@ func TestUVPerCmFallsBackThroughMapAssetMultipliers(t *testing.T) {
 }
 
 // TestTrackingDefaultsFollowTheClock pins the frame-count defaults: a track
-// lives 5 seconds and the alignment search lasts 30 seconds at any rate.
+// lives 5 seconds and the alignment search lasts 5 minutes at any rate.
 func TestTrackingDefaultsFollowTheClock(t *testing.T) {
 	for _, fps := range []float64{1, 2, 4} {
 		if got, want := defaultMaxAgeFrames(fps), int(math.Ceil(5*fps)); got != want {
 			t.Errorf("fps %v: max age = %d frames, want %d", fps, got, want)
 		}
-		if got, want := defaultAlignSkipFrames(fps), int(math.Ceil(30*fps)); got != want {
+		if got, want := defaultAlignSkipFrames(fps), int(math.Ceil(300*fps)); got != want {
 			t.Errorf("fps %v: align skip = %d frames, want %d", fps, got, want)
+		}
+		if got, want := denseAlignFrames(fps), int(math.Ceil(30*fps)); got != want {
+			t.Errorf("fps %v: dense align = %d frames, want %d", fps, got, want)
 		}
 		if got, want := newTracker(TrackingOptions{}, fps, nil).maxAge, int(math.Ceil(5*fps)); got != want {
 			t.Errorf("fps %v: tracker max age = %d frames, want %d", fps, got, want)
@@ -581,6 +584,35 @@ func TestAnalyzeSkipsLeadingFramesThatFailToAlign(t *testing.T) {
 	}
 	if analysis.Transform.Size != 400 || analysis.Transform.Y0 != 20 {
 		t.Errorf("transform = %+v, want the adopted alignment", analysis.Transform)
+	}
+}
+
+// TestAnalyzeFindsMinimapAfterLongPreGame covers a match's first map that opens
+// with a pre-game segment longer than the old 30-second window. Alignment
+// probes are dense for the first 30 seconds, then every couple of seconds; the
+// analysis starts on the first frame that actually aligns.
+func TestAnalyzeFindsMinimapAfterLongPreGame(t *testing.T) {
+	const failedProbes = 70
+	probes := 0
+	align := func(image.Image) (minimap.Transform, error) {
+		probes++
+		if probes <= failedProbes {
+			return minimap.Transform{}, errors.New("no minimap yet")
+		}
+		return minimap.Transform{X0: 20, Y0: 20, Size: 400, Score: 0.8}, nil
+	}
+	opts := defaultDetectorOptions(analysisFrames(160), align)
+	analysis, err := Analyze(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	// Probes 1..60 are frames 1..60; probe 61 is frame 61 (index 60) and each
+	// later probe is 4 frames (2 s) apart. Probe 71 is frame index 100, i.e. 50 s.
+	if probes != failedProbes+1 {
+		t.Errorf("alignment probes = %d, want %d", probes, failedProbes+1)
+	}
+	if got := analysis.Frames[0].TMs; got != 50_000 {
+		t.Errorf("first analyzed frame = %d ms, want 50000 ms", got)
 	}
 }
 

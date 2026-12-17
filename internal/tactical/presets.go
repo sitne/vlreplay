@@ -30,8 +30,25 @@ const (
 	PresetEmphasisID = "preset-emphasis"
 )
 
-// DefaultTacticalColors are the four original tactical stroke hex colours.
-var DefaultTacticalColors = []string{"#facc15", "#38bdf8", "#ef4444", "#ffffff"}
+// DefaultTacticalColors are the tactical stroke colours. The first four are the
+// original rail colours; the rest give drawings a broader visual palette while
+// leaving room to add a user colour without first deleting one.
+var DefaultTacticalColors = []string{
+	"#facc15", "#38bdf8", "#ef4444", "#ffffff",
+	"#4ade80", "#fb923c", "#a78bfa", "#f472b6",
+	"#2dd4bf", "#94a3b8",
+}
+
+// TokenColorChoices are the colours offered when recolouring a board token.
+// They are a fixed visual palette, independent of the drawing palette the user
+// may have edited, so an agent's ring always has more than four choices.
+func TokenColorChoices() []string {
+	return []string{
+		"#facc15", "#38bdf8", "#ef4444", "#ffffff",
+		"#4ade80", "#fb923c", "#a78bfa", "#f472b6",
+		"#2dd4bf", "#94a3b8", "#a3e635", "#fb7185",
+	}
+}
 
 // Palette is one named set of #rrggbb stroke colours.
 type Palette struct {
@@ -154,7 +171,12 @@ func NormalizePalettes(in []Palette) []Palette {
 			if stored.ID != def.ID {
 				continue
 			}
-			if colors := NormalizeColorList(stored.Colors); len(colors) > 0 {
+			colors := NormalizeColorList(stored.Colors)
+			// The original タクティカル palette had only its four stroke colours.
+			// Upgrade that untouched legacy default to the wider built-in so
+			// existing profiles get the visual palette too; any user edit keeps
+			// its exact saved colours.
+			if len(colors) > 0 && !(def.ID == PaletteTacticalID && isLegacyTacticalPalette(colors)) {
 				pal.Colors = colors
 			}
 			break
@@ -182,6 +204,21 @@ func NormalizePalettes(in []Palette) []Palette {
 		})
 	}
 	return out
+}
+
+// isLegacyTacticalPalette reports whether colors is exactly the four-colour
+// タクティカル palette shipped before the visual palette expanded.
+func isLegacyTacticalPalette(colors []string) bool {
+	legacy := []string{"#facc15", "#38bdf8", "#ef4444", "#ffffff"}
+	if len(colors) != len(legacy) {
+		return false
+	}
+	for i := range legacy {
+		if colors[i] != legacy[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeActivePalette resolves a saved active palette ID against palettes.

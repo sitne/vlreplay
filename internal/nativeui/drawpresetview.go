@@ -28,6 +28,8 @@ type drawPresetState struct {
 	name          string
 	err           string
 	editingColors bool
+	customColor   ui.Color
+	customOpen    bool
 	scroll        ui.ScrollState
 }
 
@@ -110,18 +112,13 @@ func (a *App) drawPaletteSection(c *ui.Context, p *replaySession) {
 	})
 
 	ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
+		drawColorPickerButton(c, "palette-color", &a.annotPresets.customColor,
+			&a.annotPresets.customOpen, "カラーピッカーで描画色を選ぶ",
+			func(hex string) { a.applyCustomDrawColor(p, hex) })
 		input := ui.TextInput(c.Key("palette-hex"), &a.annotPresets.hex).
 			Grow(1).MaxLength(7).
 			Label("追加する色").Placeholder("#rrggbb").
 			Tooltip("追加する色を 6 桁の hex で入力 (# は省略可)")
-		preview := ui.Box(c).Size(28, 28).Radius(4).
-			Border(1, controlBorder()).
-			Tooltip("入力した色のプレビュー")
-		if color, ok := normalizeHexColor(a.annotPresets.hex); ok {
-			preview.Background(ui.Hex(color))
-		} else {
-			preview.Background(ui.Hex(colorBGPanel))
-		}
 		add := ui.Button(c.Key("palette-add-color"), "追加").
 			FontSize(fontSizeMeta).Padding(2, spaceS).
 			Tooltip("入力した色をパレットに追加し、描画色にする")
@@ -246,6 +243,77 @@ func (a *App) addColorFromField(p *replaySession) {
 	}
 	a.annotPresets.hex = ""
 	a.annotPresets.err = ""
+}
+
+// uiColorHex is the #rrggbb form of a native picker colour, which has no alpha
+// channel in the palette model.
+func uiColorHex(c ui.Color) string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+// drawColorPickerButton is the one visual colour-picking affordance: a
+// labelled swatch that opens the native HSV picker in its own popover. The
+// picker's drag changes only move *color; onCommit runs once when the popover
+// closes with the final #rrggbb, so live dragging never pollutes a palette or
+// the undo history.
+func drawColorPickerButton(c *ui.Context, key string, color *ui.Color, open *bool, label string, onCommit func(string)) {
+	btn := ui.Button(c.Key(key+"-open"), "").Height(hitSize).Padding(2, spaceS).
+		Label(label).Tooltip("視覚的に色を選ぶ（閉じると適用）")
+	btn.Children(func() {
+		ui.Row(c).Gap(spaceXS).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(18, 18).Radius(4).
+				Background(*color).Border(1, controlBorder())
+			ui.Text(c, "色を選ぶ").FontSize(fontSizeMeta).TextColor(ui.Hex(colorText))
+		})
+	})
+	if btn.Clicked() {
+		*open = !*open
+		c.Invalidate()
+	}
+	if !*open {
+		return
+	}
+	pop := ui.Popover(c, btn, open, func() {
+		ui.Column(c).Width(260).Gap(spaceS).Children(func() {
+			picker := ui.ColorPicker(c.Key(key+"-picker"), color)
+			if picker.Changed() {
+				c.Invalidate()
+			}
+			ui.Text(c, "閉じるとこの色を適用").FontSize(fontSizeMeta).
+				TextColor(ui.Hex(colorTextMuted))
+		})
+	})
+	if pop.Dismissed() {
+		if onCommit != nil {
+			onCommit(uiColorHex(*color))
+		}
+		c.Invalidate()
+	}
+}
+
+// closePaletteColorPicker commits a colour chosen in the palette's visual
+// picker when the parent palette popover closes directly, before the picker's
+// own dismiss handler could run. It is a no-op when the picker is closed.
+func (a *App) closePaletteColorPicker(p *replaySession) {
+	if !a.annotPresets.customOpen {
+		return
+	}
+	a.annotPresets.customOpen = false
+	a.applyCustomDrawColor(p, uiColorHex(a.annotPresets.customColor))
+}
+
+// applyCustomDrawColor makes a colour chosen in the visual picker the stroke
+// colour and adds it to the active palette when there is room. A palette that
+// is full or already holds the colour still lets the user draw with it.
+func (a *App) applyCustomDrawColor(p *replaySession, raw string) {
+	color, ok := normalizeHexColor(raw)
+	if !ok {
+		return
+	}
+	_ = a.addPaletteColor(color)
+	if p != nil {
+		a.selectDrawColor(p, color)
+	}
 }
 
 // drawPresetSection is the preset half: the save row (a name and one verb) over
@@ -697,25 +765,46 @@ func (a *App) drawFloatingTokenInspector(c *ui.Context, p *replaySession, selIDs
 			}
 		}
 	}
-	colors := a.activePalette().Colors
-	for _, hex := range colors {
+	// Colour choices are visual: a fixed twelve-colour palette plus a native
+	// colour well (visual picker), so nobody has to guess a colour from hex.
+	for _, hex := range tactical.TokenColorChoices() {
 		hex := hex
-		sw := ui.Button(c.Key("tok-col-"+hex), "").Width(18).Height(18).Padding(0, 0).Tooltip("色を変更: " + hex)
+		sw := ui.Button(c.Key("tok-col-"+hex), "").Width(22).Height(22).Padding(0, 0).
+			Label("選択駒の色: " + drawColorName(hex)).
+			Tooltip("色を変更: " + drawColorName(hex) + " (" + hex + ")")
 		sw.Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.Fill(r, ui.Hex(hex), 4)
+			pt.Fill(r, ui.Hex(hex), 5)
 			if primary != nil && strings.EqualFold(primary.Color, hex) {
-				pt.Stroke(r, ui.Hex(colorText), 4, 1.8)
+				pt.Stroke(r, ui.Hex(colorText), 5, 2)
 			}
 		})
 		if sw.Clicked() {
-			p.pushUndo()
-			for _, id := range selIDs {
-				step.SetTokenColor(id, hex)
+			if a.setSelectedStratTokenColor(p, hex) {
+				p.tokenColorPick = ui.Hex(hex)
+				c.Invalidate()
 			}
-			a.saveStratBoard(p)
-			c.Invalidate()
 		}
 	}
+	pickerFor := ""
+	if primary != nil {
+		pickerFor = primary.ID
+	}
+	if p.tokenColorPickFor != pickerFor {
+		p.tokenColorPickFor = pickerFor
+		p.tokenColorPickOpen = false
+		if primary != nil {
+			p.tokenColorPick = ui.Hex(primary.Color)
+		} else {
+			p.tokenColorPick = ui.Hex(colorAccent)
+		}
+	}
+	drawColorPickerButton(c, "tok-color", &p.tokenColorPick, &p.tokenColorPickOpen,
+		"カラーピッカーで選択駒の色を選ぶ",
+		func(hex string) {
+			if a.setSelectedStratTokenColor(p, hex) {
+				p.tokenColorPick = ui.Hex(hex)
+			}
+		})
 	if ui.Button(c.Key("tok-dup"), "複製").Height(22).Padding(0, 7).Tooltip("選択駒を複製 (Ctrl+D)").Clicked() {
 		if p.duplicateSelectedStratTokens() {
 			a.saveStratBoard(p)

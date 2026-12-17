@@ -163,6 +163,10 @@ func (h drawHit) valid() bool { return h.kind != drawHitNone }
 type drawSnapshot struct {
 	annotations []session.TacticalAnnotation
 	tokens      []tactical.BoardToken
+	// boardTokens holds every step's tokens for strat-board edits that change
+	// several steps at once (recolouring an agent syncs its abilities on all
+	// steps). nil for replay snapshots.
+	boardTokens [][]tactical.BoardToken
 }
 
 // drawingState is an open replay's tactical drawing layer: the selected tool
@@ -452,6 +456,12 @@ func (p *replaySession) snapshot() drawSnapshot {
 	if step := p.currentStratStep(); step != nil {
 		snap.tokens = tactical.CloneTokens(step.Tokens)
 	}
+	if p.stratBoard != nil {
+		snap.boardTokens = make([][]tactical.BoardToken, len(p.stratBoard.Steps))
+		for i := range p.stratBoard.Steps {
+			snap.boardTokens[i] = tactical.CloneTokens(p.stratBoard.Steps[i].Tokens)
+		}
+	}
 	return snap
 }
 
@@ -482,6 +492,11 @@ func (p *replaySession) applySnapshot(snap drawSnapshot) {
 	if step := p.currentStratStep(); step != nil {
 		step.Tokens = tactical.CloneTokens(snap.tokens)
 		p.clearStratTokenSelection()
+	}
+	if p.stratBoard != nil && len(snap.boardTokens) == len(p.stratBoard.Steps) {
+		for i := range p.stratBoard.Steps {
+			p.stratBoard.Steps[i].Tokens = tactical.CloneTokens(snap.boardTokens[i])
+		}
 	}
 	p.eraseHover = drawHit{}
 }

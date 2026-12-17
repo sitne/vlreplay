@@ -231,7 +231,14 @@ func normalizeToken(tok *BoardToken) {
 		tok.RadiusCm = DefaultMollyRadiusCm
 	}
 	if tok.Color == "" {
-		tok.Color = DefaultTokenColor(tok.Kind, tok.Team)
+		if tok.Kind == TokenAgent {
+			if col, ok := lookupAgentColor(tok.Label); ok {
+				tok.Color = col
+			}
+		}
+		if tok.Color == "" {
+			tok.Color = DefaultTokenColor(tok.Kind, tok.Team)
+		}
 	}
 }
 
@@ -516,9 +523,6 @@ func (s *StratStep) SetTokenTeam(id, team string) bool {
 		return false
 	}
 	tok.Team = team
-	if tok.Kind == TokenAgent {
-		tok.Color = DefaultTokenColor(TokenAgent, team)
-	}
 	return true
 }
 

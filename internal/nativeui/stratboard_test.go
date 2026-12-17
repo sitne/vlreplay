@@ -574,3 +574,251 @@ func TestLeftHandValoPlantToggleShortcuts(t *testing.T) {
 		t.Fatalf("X should delete selected token, got %d", len(p.currentStratStep().Tokens))
 	}
 }
+
+// Right-clicking an agent token on the map opens that agent's abilities right
+// there; choosing one places it at the agent's position in the agent's colour.
+func TestStratBoardAgentRightClickMenuPlacesAbility(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	if _, err := a.CreateAndOpenStratBoard("Jett Menu", "ascent", tactical.SideAttack); err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	if p == nil || p.stratBoard == nil {
+		t.Fatal("strat board did not open")
+	}
+	tt := ui.NewTester(a.View, 1100, 780)
+	tt.Frame()
+	ag := a.meta.AgentsByUuid["ag-jett"]
+	world, ok := p.canvasToWorldAt(p.mapBounds.W/2, p.mapBounds.H/2)
+	if !ok {
+		t.Fatal("map centre has no world point")
+	}
+	wx, wy := world[0], world[1]
+	tok := p.placeStratTokenAtWorld(stratPlacement{
+		kind:      tactical.TokenAgent,
+		shape:     tactical.ShapePoint,
+		team:      "attacker",
+		label:     ag.DisplayName,
+		agentUUID: ag.UUID,
+		color:     tactical.AgentColor(ag.DisplayName),
+	}, wx, wy)
+	if tok == nil {
+		t.Fatal("agent token was not placed")
+	}
+
+	// Right-click on the placed token (press + release, no drag).
+	vp := p.viewport()
+	cx, cy := vp.worldToCanvas(p.mapAsset, p.rotation, wx, wy)
+	lx, ly := float32(cx)-p.mapBounds.X, float32(cy)-p.mapBounds.Y
+	if !p.mapInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: lx, Y: ly}) {
+		t.Fatal("right-click press was not consumed")
+	}
+	if !p.mapInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: lx, Y: ly}) {
+		t.Fatal("right-click release was not consumed")
+	}
+	menu := p.mapMenuState()
+	if !menu.open || menu.agentTokenID != tok.ID {
+		t.Fatalf("right-click on an agent did not open its menu: %+v", menu)
+	}
+
+	tt.Frame()
+	maybeCapturePicker(t, "stratboard-agent-menu.png", tt.Image())
+	dropX, dropY := p.stratAbilityDropPointNear(wx, wy)
+	if err := tt.Click("Jett Cloudburst を配置"); err != nil {
+		t.Fatalf("click the Cloudburst menu item: %v", err)
+	}
+	tt.Frame()
+	maybeCapturePicker(t, "stratboard-agent-menu-placed.png", tt.Image())
+
+	step := p.currentStratStep()
+	if len(step.Tokens) != 2 {
+		t.Fatalf("tokens = %d after placing from the menu, want 2", len(step.Tokens))
+	}
+	placed := step.Tokens[1]
+	if placed.Kind != tactical.TokenSmoke || placed.AbilityName != "Cloudburst" || placed.AgentID != ag.UUID {
+		t.Fatalf("menu placed %+v, want Cloudburst smoke for Jett", placed)
+	}
+	if placed.Color != tok.Color {
+		t.Errorf("ability colour = %q, want the agent colour %q", placed.Color, tok.Color)
+	}
+	if placed.X != dropX || placed.Y != dropY {
+		t.Errorf("ability placed at (%v,%v), want the offset drop point (%v,%v)", placed.X, placed.Y, dropX, dropY)
+	}
+	if placed.X == wx && placed.Y == wy {
+		t.Error("ability placed exactly on the agent, hiding the portrait")
+	}
+	if menu.open {
+		t.Error("agent menu stayed open after placing an ability")
+	}
+}
+
+// Recolouring an agent token recolours that agent's abilities on every step,
+// while other tokens keep their own colours.
+func TestStratBoardAgentColorSyncsAbilities(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	if _, err := a.CreateAndOpenStratBoard("Colour Sync", "ascent", tactical.SideAttack); err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	ag := a.meta.AgentsByUuid["ag-omen"]
+	agentTok := p.placeStratTokenAtWorld(stratPlacement{
+		kind:      tactical.TokenAgent,
+		shape:     tactical.ShapePoint,
+		team:      "attacker",
+		label:     ag.DisplayName,
+		agentUUID: ag.UUID,
+		color:     tactical.AgentColor(ag.DisplayName),
+	}, 0, 0)
+	if agentTok == nil {
+		t.Fatal("agent token was not placed")
+	}
+	step := p.currentStratStep()
+	abTok := step.AddToken(tactical.BoardToken{
+		Kind: tactical.TokenSmoke, Shape: tactical.ShapeCircle, AgentID: ag.UUID,
+		AbilitySlot: "Ability2", AbilityName: "Dark Cover", X: 100, Y: 100,
+		RadiusCm: tactical.DefaultSmokeRadiusCm, Color: "#818cf8",
+	})
+	utility := step.AddToken(tactical.BoardToken{
+		Kind: tactical.TokenSmoke, Shape: tactical.ShapeCircle, X: -100, Y: -100,
+		RadiusCm: tactical.DefaultSmokeRadiusCm, Color: "#94a3b8",
+	})
+	// A second step carries clones of the same agent's ability.
+	p.stratBoard.AddStep("Step 2", 0)
+
+	p.selectSingleStratToken(agentTok.ID)
+	if !a.setSelectedStratTokenColor(p, "#f472b6") {
+		t.Fatal("setSelectedStratTokenColor reported no change")
+	}
+	for si := range p.stratBoard.Steps {
+		for _, tok := range p.stratBoard.Steps[si].Tokens {
+			switch {
+			case tok.AgentID == ag.UUID:
+				if tok.Color != "#f472b6" {
+					t.Errorf("step %d token %s colour = %q, want the agent colour", si, tok.ID, tok.Color)
+				}
+			case tok.ID == utility.ID:
+				if tok.Color != "#94a3b8" {
+					t.Errorf("unrelated utility colour = %q, want it unchanged", tok.Color)
+				}
+			}
+		}
+	}
+	if p.currentStratStep().Tokens[1].ID != abTok.ID {
+		t.Fatalf("fixture step changed unexpectedly")
+	}
+
+	// Undo reverts the colour on every step, not only the visible one.
+	if !p.undoDrawing() {
+		t.Fatal("undoDrawing reported nothing to undo")
+	}
+	wantAgent := tactical.AgentColor(ag.DisplayName)
+	for si := range p.stratBoard.Steps {
+		for _, tok := range p.stratBoard.Steps[si].Tokens {
+			if tok.AgentID != ag.UUID {
+				continue
+			}
+			if tok.Kind == tactical.TokenAgent && tok.Color != wantAgent {
+				t.Errorf("step %d agent colour after undo = %q, want %q", si, tok.Color, wantAgent)
+			}
+			if tok.Kind != tactical.TokenAgent && tok.Color != "#818cf8" {
+				t.Errorf("step %d ability colour after undo = %q, want #818cf8", si, tok.Color)
+			}
+		}
+	}
+}
+
+// The selected token's colour well opens the native visual picker; choosing a
+// colour there recolours the agent and its abilities without a hex field.
+func TestStratBoardTokenColorWellRecolorsAgentKit(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	if _, err := a.CreateAndOpenStratBoard("Token Colour Well", "ascent", tactical.SideAttack); err != nil {
+		t.Fatalf("CreateAndOpenStratBoard: %v", err)
+	}
+	p := a.rep
+	ag := a.meta.AgentsByUuid["ag-omen"]
+	agentTok := p.placeStratTokenAtWorld(stratPlacement{
+		kind:      tactical.TokenAgent,
+		shape:     tactical.ShapePoint,
+		team:      "attacker",
+		label:     ag.DisplayName,
+		agentUUID: ag.UUID,
+		color:     tactical.AgentColor(ag.DisplayName),
+	}, 0, 0)
+	if agentTok == nil {
+		t.Fatal("agent token was not placed")
+	}
+	p.currentStratStep().AddToken(tactical.BoardToken{
+		Kind: tactical.TokenSmoke, Shape: tactical.ShapeCircle, AgentID: ag.UUID,
+		AbilitySlot: "Ability2", AbilityName: "Dark Cover", X: 100, Y: 100,
+		RadiusCm: tactical.DefaultSmokeRadiusCm, Color: agentTok.Color,
+	})
+
+	tt := ui.NewTester(a.View, 1100, 780)
+	tt.Frame()
+	if err := tt.Click("カラーピッカーで選択駒の色を選ぶ"); err != nil {
+		t.Fatalf("click the token colour well: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Green") {
+		t.Fatalf("the visual colour picker did not open for the token; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Green"); err != nil {
+		t.Fatalf("choose Green for the token: %v", err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	for _, tok := range p.currentStratStep().Tokens {
+		if tok.AgentID == ag.UUID && tok.Color != "#22c55e" {
+			t.Errorf("token %s colour = %q after the visual picker, want #22c55e", tok.ID, tok.Color)
+		}
+	}
+}
+
+// Opening an older board moves legacy team/default ability colours onto the
+// agent's accent while leaving a genuinely custom colour alone.
+func TestOpenStratBoardMigratesLegacyColors(t *testing.T) {
+	h := newPickerHarness(t)
+	a := h.app
+	seedStratTestAgents(a)
+	board := tactical.NewStratBoard("Legacy Colours", "ascent", "Ascent", tactical.SideAttack)
+	legacyAbilityColour := tactical.LegacyAbilityColor("Viper", "Ability2", "Toxic Screen")
+	if legacyAbilityColour == tactical.AgentColor("Viper") {
+		t.Fatalf("fixture needs a legacy colour different from the agent accent, both are %q", legacyAbilityColour)
+	}
+	board.Steps[0].Tokens = []tactical.BoardToken{
+		{
+			ID: "legacy-agent", Kind: tactical.TokenAgent, Shape: tactical.ShapePoint,
+			Team: "attacker", Label: "Viper", AgentID: "ag-viper",
+			Color: tactical.DefaultTokenColor(tactical.TokenAgent, "attacker"),
+		},
+		{
+			ID: "legacy-ability", Kind: tactical.TokenWall, Shape: tactical.ShapeWall,
+			Team: "attacker", Label: "壁", AgentID: "ag-viper",
+			AbilitySlot: "Ability2", AbilityName: "Toxic Screen", Color: legacyAbilityColour,
+		},
+		{
+			ID: "custom-ability", Kind: tactical.TokenSmoke, Shape: tactical.ShapeCircle,
+			Team: "attacker", Label: "煙", AgentID: "ag-viper",
+			AbilitySlot: "Ability1", AbilityName: "Poison Cloud", Color: "#123456",
+			RadiusCm: tactical.DefaultSmokeRadiusCm,
+		},
+	}
+	a.OpenStratBoard(board)
+	tokens := a.rep.currentStratStep().Tokens
+	if tokens[0].Color != tactical.AgentColor("Viper") {
+		t.Errorf("legacy agent colour = %q, want agent accent %q", tokens[0].Color, tactical.AgentColor("Viper"))
+	}
+	if tokens[1].Color != tactical.AgentColor("Viper") {
+		t.Errorf("legacy ability colour = %q, want agent accent %q", tokens[1].Color, tactical.AgentColor("Viper"))
+	}
+	if tokens[2].Color != "#123456" {
+		t.Errorf("custom ability colour = %q, want it preserved", tokens[2].Color)
+	}
+}

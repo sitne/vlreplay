@@ -94,6 +94,7 @@ func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 	if board == nil {
 		return
 	}
+	a.migrateStratBoardColors(board)
 	tactical.NormalizeBoard(board)
 	m := a.resolveMap(board.MapKey, board.MapName)
 	if m == nil {
@@ -160,6 +161,41 @@ func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 	a.errMsg = ""
 	a.announce("戦術ボードを開きました: " + board.Title)
 	a.publishShare(p)
+}
+
+// migrateStratBoardColors moves saved boards onto the per-agent colour scheme:
+// an agent that still carries its old red/teal default takes its agent accent,
+// and an ability that still carries its old per-rule colour follows its agent.
+// A colour the user chose themselves is left untouched, and the migration is
+// idempotent because migrated colours no longer match the legacy defaults.
+func (a *App) migrateStratBoardColors(board *tactical.StratBoard) {
+	if board == nil || a.meta == nil {
+		return
+	}
+	for si := range board.Steps {
+		for ti := range board.Steps[si].Tokens {
+			tok := &board.Steps[si].Tokens[ti]
+			ag, ok := a.stratAgentForToken(*tok)
+			if !ok {
+				continue
+			}
+			agentCol := tactical.AgentColor(ag.DisplayName)
+			if tok.Kind == tactical.TokenAgent {
+				legacy := tactical.DefaultTokenColor(tactical.TokenAgent, tok.Team)
+				if tok.Color == "" || strings.EqualFold(tok.Color, legacy) {
+					tok.Color = agentCol
+				}
+				continue
+			}
+			if tok.AgentID == "" {
+				continue
+			}
+			legacy := tactical.LegacyAbilityColor(ag.DisplayName, tok.AbilitySlot, tok.AbilityName)
+			if tok.Color == "" || strings.EqualFold(tok.Color, legacy) {
+				tok.Color = agentCol
+			}
+		}
+	}
 }
 
 func (p *replaySession) currentStratStep() *tactical.StratStep {
@@ -681,7 +717,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 		}
 		// Midpoint ability icon badge.
 		mx, my := (x+x2)/2, (y+y2)/2
-		a.drawStratAbilityBadge(pt, mx, my, 11, tok, col, selected, alphaScale)
+		a.drawStratAbilityBadge(pt, mx, my, 16, tok, col, selected, alphaScale)
 
 	case tok.Shape == tactical.ShapeCone || tok.Kind == tactical.TokenCone:
 		ex, ey := vp.worldToCanvas(p.mapAsset, p.rotation, tok.EndX, tok.EndY)
@@ -713,7 +749,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 				strokeCircle(pt, x2, y2, 6, 1.5, ui.Hex(colorBGDeep))
 			}
 		}
-		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
+		a.drawStratAbilityBadge(pt, x, y, 16, tok, col, selected, alphaScale)
 
 	case tok.Shape == tactical.ShapeCircle || tok.Kind == tactical.TokenSmoke || tok.Kind == tactical.TokenMolly:
 		if tok.RangeVisible() {
@@ -760,7 +796,7 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 				}
 			}
 		}
-		a.drawStratAbilityBadge(pt, x, y, 11, tok, col, selected, alphaScale)
+		a.drawStratAbilityBadge(pt, x, y, 16, tok, col, selected, alphaScale)
 
 	case tok.Kind == tactical.TokenSpike:
 		r := float32(13)
@@ -795,10 +831,21 @@ func (a *App) drawOneStratToken(p *replaySession, pt *ui.Painter, vp mapViewport
 			pt.Text(x-labelWidth(lbl, 10)/2, y-5, lbl, 10, ui.Hex(colorText))
 		}
 		strokeCircle(pt, x, y, r, 2.4, col)
+		// The ring carries the agent's own colour; the side stays visible as
+		// a small team dot instead of colouring every agent the same red/teal.
+		if tok.Team == "attacker" || tok.Team == "defender" {
+			teamCol := attackerColor
+			if tok.Team == "defender" {
+				teamCol = defenderColor
+			}
+			dotX, dotY := x+r*0.74, y+r*0.74
+			fillCircle(pt, dotX, dotY, 5.2, ui.Hex(colorBGDeep))
+			fillCircle(pt, dotX, dotY, 3.6, teamCol)
+		}
 
 	default:
 		// Generic point ability / flash badge.
-		a.drawStratAbilityBadge(pt, x, y, 12, tok, col, selected, alphaScale)
+		a.drawStratAbilityBadge(pt, x, y, 16, tok, col, selected, alphaScale)
 	}
 }
 
@@ -819,11 +866,166 @@ func (a *App) drawStratAbilityBadge(pt *ui.Painter, x, y, r float32, tok tactica
 		pt.Image(bm, rect, ui.Contain)
 		return
 	}
-	lbl := tok.Label
-	if lbl == "" {
-		lbl = "技"
+	// No cached art: draw the same symbolic glyph the palette shows instead
+	// of a tiny kanji that cannot be read at map scale.
+	glyph := stratTokenGlyphKind(tok)
+	drawStratGlyph(pt, x, y, r*1.35, glyph, col.Alpha(alphaScale))
+}
+
+// stratAgentTokenIDAt returns the id of the agent token under a map-local
+// point, or "" when nothing (or a non-agent token) is there.
+func (p *replaySession) stratAgentTokenIDAt(localX, localY float32) string {
+	if p == nil || p.stratBoard == nil {
+		return ""
 	}
-	pt.Text(x-labelWidth(lbl, 9)/2, y-4.5, lbl, 9, col.Alpha(alphaScale))
+	idx := p.hitTestStratTokenAt(localX, localY)
+	if idx < 0 {
+		return ""
+	}
+	step := p.currentStratStep()
+	if step == nil || idx >= len(step.Tokens) {
+		return ""
+	}
+	tok := step.Tokens[idx]
+	if tok.Kind != tactical.TokenAgent {
+		return ""
+	}
+	return tok.ID
+}
+
+// stratAgentForToken resolves cached agent metadata for a placed token, by
+// UUID first and by display name as a fallback for synthetic/offline tokens.
+func (a *App) stratAgentForToken(tok tactical.BoardToken) (assets.AgentAsset, bool) {
+	if a.meta == nil {
+		return assets.AgentAsset{}, false
+	}
+	if ag, ok := a.meta.AgentsByUuid[tok.AgentID]; ok {
+		return ag, true
+	}
+	if tok.Label == "" {
+		return assets.AgentAsset{}, false
+	}
+	for _, ag := range a.meta.AgentsByUuid {
+		if strings.EqualFold(ag.DisplayName, tok.Label) ||
+			strings.EqualFold(ag.DeveloperName, tok.Label) {
+			return ag, true
+		}
+	}
+	return assets.AgentAsset{}, false
+}
+
+// stratAgentTokenMenu renders the right-click menu of a placed agent token:
+// its own abilities, placed at the agent's position with one click. It reports
+// whether it drew the agent menu; false falls back to the generic map menu.
+func (a *App) stratAgentTokenMenu(c *ui.Context, p *replaySession, tokenID string) bool {
+	step := p.currentStratStep()
+	if step == nil {
+		return false
+	}
+	tok := step.FindToken(tokenID)
+	if tok == nil || tok.Kind != tactical.TokenAgent {
+		return false
+	}
+	ag, ok := a.stratAgentForToken(*tok)
+	if !ok {
+		return false
+	}
+	abilities := stratAgentAbilities(ag)
+	if len(abilities) == 0 {
+		name := tok.Label
+		if name == "" {
+			name = tok.AgentID
+		}
+		ui.Column(c).Width(220).Gap(6).Children(func() {
+			ui.Text(c, name+" のスキル").FontSize(fontSizeSmall).Bold().
+				TextColor(ui.Hex(colorText))
+			ui.Text(c, "このエージェントのスキルデータがありません。").
+				FontSize(fontSizeMeta).TextColor(ui.Hex(colorTextMuted))
+		})
+		return true
+	}
+	team := tok.Team
+	if team == "" {
+		team = p.stratTeam
+	}
+	color := tok.Color
+	if color == "" {
+		color = a.stratAgentColorFor(p, ag)
+	}
+	wx, wy := tok.X, tok.Y
+	menu := p.mapMenuState()
+	ui.Column(c).Width(232).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Width(4).Height(16).Radius(2).Background(ui.Hex(color))
+			ui.Text(c, ag.DisplayName+" のスキル").FontSize(fontSizeSmall).Bold().
+				TextColor(ui.Hex(colorText)).Grow(1)
+		})
+		ui.Text(c, "クリックでこの位置に配置").FontSize(fontSizeMeta).
+			TextColor(ui.Hex(colorTextMuted))
+		for start := 0; start < len(abilities); start += 2 {
+			end := start + 2
+			if end > len(abilities) {
+				end = len(abilities)
+			}
+			ui.Row(c).FillWidth().Gap(4).Children(func() {
+				for _, ab := range abilities[start:end] {
+					ab := ab
+					spec := tactical.ResolveAbilitySpec(ag.DisplayName, ab.Slot, ab.DisplayName)
+					iconPath := ""
+					if ab.IconPath != nil {
+						iconPath = *ab.IconPath
+					}
+					bm := a.stratAbilityBitmap(ag.UUID, ab.Slot, ab.DisplayName, iconPath)
+					btn := ui.Button(c.Key("agent-menu-ab-"+tokenID+"-"+ab.Slot), "").
+						Grow(1).Height(64).Padding(0, 0).
+						Label(ag.DisplayName + " " + ab.DisplayName + " を配置").
+						Tooltip(ab.DisplayName + " をこのエージェントの位置に配置")
+					btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+						glyph := stratTokenGlyphKind(tactical.BoardToken{
+							Kind: spec.Kind, Shape: spec.Shape, Label: spec.ShortBadge,
+						})
+						drawStratAbilityTile(pt, r, ab.DisplayName, glyph, color, bm, false)
+					})
+					if btn.Clicked() {
+						sp := stratAbilityPlacement(ag, ab, team, color)
+						// Place the ability just up-right of the agent so its
+						// badge does not cover the portrait the user just
+						// right-clicked.
+						dropX, dropY := p.stratAbilityDropPointNear(wx, wy)
+						p.placeStratTokenAtWorld(sp, dropX, dropY)
+						a.saveStratBoard(p)
+						menu.open = false
+						menu.agentTokenID = ""
+						c.Invalidate()
+					}
+				}
+				if end-start == 1 {
+					ui.Box(c).Grow(1)
+				}
+			})
+		}
+	})
+	return true
+}
+
+// stratAbilityDropPointNear returns a world point a little up-right of the
+// agent's position (in screen pixels, so it tracks zoom), used when an ability
+// is placed from the agent's menu.
+func (p *replaySession) stratAbilityDropPointNear(wx, wy float64) (float64, float64) {
+	if p == nil || p.mapAsset == nil {
+		return wx, wy
+	}
+	vp := p.viewport()
+	if vp.size <= 0 {
+		return wx, wy
+	}
+	cx, cy := vp.worldToCanvas(p.mapAsset, p.rotation, wx, wy)
+	lx := float32(cx-float64(p.mapBounds.X)) + 26
+	ly := float32(cy-float64(p.mapBounds.Y)) - 26
+	if world, ok := p.canvasToWorldAt(lx, ly); ok {
+		return world[0], world[1]
+	}
+	return wx, wy
 }
 
 // stratBoardControls renders the compact bottom dock for strat board mode:

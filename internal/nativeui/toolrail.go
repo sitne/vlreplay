@@ -232,9 +232,14 @@ func (a *App) toolRailColor(c *ui.Context, p *replaySession) {
 		}
 	})
 	if button.Clicked() {
+		if a.annotPresets.open {
+			a.closePaletteColorPicker(p)
+		}
 		a.annotPresets.open = !a.annotPresets.open
+		a.annotPresets.customOpen = false
 		if a.annotPresets.open {
 			a.annotPresets.err = ""
+			a.annotPresets.customColor = ui.Hex(color)
 		}
 		c.Invalidate()
 	}
@@ -246,6 +251,7 @@ func (a *App) toolRailColor(c *ui.Context, p *replaySession) {
 	})
 	if pop.Dismissed() {
 		a.annotPresets.editingColors = false
+		a.closePaletteColorPicker(p)
 		c.Invalidate()
 	}
 }

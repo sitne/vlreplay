@@ -246,6 +246,10 @@ jobs:
         with:
           name: ${{ steps.ver.outputs.prefix }}
           path: dist-release/*
+          # Release assets live on the release itself; keep the workflow copy
+          # only long enough to debug a failed publish, so Actions storage does
+          # not fill up with every build.
+          retention-days: 7
 
       - name: Publish GitHub Release
         shell: pwsh

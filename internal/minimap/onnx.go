@@ -34,6 +34,7 @@ const (
 	onnxRingBand        = 2
 	onnxMinRingPixels   = 3
 	onnxSpikeSlug       = "spike"
+	onnxPlayerDotSlug   = "player_dot_numbered"
 	onnxCenterMergeRate = 0.65
 )
 
@@ -212,6 +213,30 @@ func openONNXSession(runtimePath, modelPath string, classCount int) (onnxRunner,
 	return nil, fmt.Errorf("minimap: open YOLO ONNX model %s: %w", modelPath, lastErr)
 }
 
+func normalizeONNXSlug(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ReplaceAll(s, "/", "")
+	return s
+}
+
+func isSpikeSlug(slug string) bool {
+	return slug == onnxSpikeSlug || slug == "spike_planted"
+}
+
+func isNonPlayerAbilitySlug(slug string) bool {
+	if strings.HasPrefix(slug, "possessable_") ||
+		strings.HasPrefix(slug, "icon_") ||
+		strings.HasPrefix(slug, "smoke_") ||
+		strings.HasPrefix(slug, "deployable_") {
+		return true
+	}
+	switch slug {
+	case "death_x", "wall_line", "zone_scan", "summon_drone":
+		return true
+	}
+	return false
+}
+
 func loadONNXClasses(path string) ([]onnxClass, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -219,7 +244,18 @@ func loadONNXClasses(path string) ([]onnxClass, error) {
 	}
 	var classes []onnxClass
 	if err := json.Unmarshal(data, &classes); err != nil {
-		return nil, fmt.Errorf("minimap: decode classes %s: %w", path, err)
+		var names []string
+		if err2 := json.Unmarshal(data, &names); err2 != nil {
+			return nil, fmt.Errorf("minimap: decode classes %s: %w", path, err)
+		}
+		classes = make([]onnxClass, len(names))
+		for i, name := range names {
+			classes[i] = onnxClass{
+				ID:          i,
+				DisplayName: name,
+				Slug:        normalizeONNXSlug(name),
+			}
+		}
 	}
 	if len(classes) == 0 {
 		return nil, fmt.Errorf("minimap: classes %s is empty", path)
@@ -230,9 +266,9 @@ func loadONNXClasses(path string) ([]onnxClass, error) {
 		if classes[i].ID != i {
 			return nil, fmt.Errorf("minimap: classes %s has id %d at index %d", path, classes[i].ID, i)
 		}
-		slug := strings.ToLower(strings.TrimSpace(classes[i].Slug))
+		slug := normalizeONNXSlug(classes[i].Slug)
 		if slug == "" {
-			slug = strings.ToLower(strings.TrimSpace(classes[i].DisplayName))
+			slug = normalizeONNXSlug(classes[i].DisplayName)
 		}
 		if slug == "" {
 			return nil, fmt.Errorf("minimap: classes %s index %d has no slug", path, i)
@@ -444,9 +480,12 @@ func decodeYOLOOutput(output []float32, dims []int64, classes []onnxClass, confT
 			conf:  bestProb,
 			class: best,
 		}
-		if classes[best].Slug == onnxSpikeSlug {
+		if isSpikeSlug(classes[best].Slug) {
 			det.slug = onnxSpikeSlug
 			spikes = append(spikes, det)
+			continue
+		}
+		if isNonPlayerAbilitySlug(classes[best].Slug) {
 			continue
 		}
 		probs := make([]float64, len(classes))
@@ -471,7 +510,7 @@ func classifyProbabilities(probs []float64, classes []onnxClass, universe map[st
 	bestSlug := ""
 	best := -1.0
 	for i, class := range classes {
-		if i >= len(probs) || class.Slug == onnxSpikeSlug {
+		if i >= len(probs) || isSpikeSlug(class.Slug) || class.Slug == onnxPlayerDotSlug || isNonPlayerAbilitySlug(class.Slug) {
 			continue
 		}
 		if len(universe) > 0 {

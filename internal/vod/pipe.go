@@ -189,24 +189,42 @@ func StreamFrames(ctx context.Context, opts ExtractOptions, yield func(index int
 }
 
 func (p *pipeline) streamPipeArgs(source string) []string {
-	return []string{
+	return p.streamPipeArgsWithHWAccel(source, ffmpegHWAccel())
+}
+
+func (p *pipeline) streamPipeArgsWithHWAccel(source, hwaccel string) []string {
+	args := []string{
 		"-hide_banner",
 		"-nostdin",
 		"-loglevel", "error",
-		"-hwaccel", "auto",
+	}
+	if hwaccel != "" {
+		args = append(args, "-hwaccel", hwaccel)
+	}
+	return append(args,
 		"-ss", "0",
 		"-t", formatSeconds(p.sampleSpan()),
 		"-i", source,
 		"-an",
-		"-vf", "fps=" + formatFPS(p.fps),
+		"-vf", "fps="+formatFPS(p.fps),
 		"-f", "image2pipe",
 		"-vcodec", "mjpeg",
 		"-q:v", "2",
 		"pipe:1",
-	}
+	)
 }
 
 func (p *pipeline) streamDecode(ctx context.Context, source string, yield func(index int, tMs int64, img image.Image) error) (int, error, error) {
+	hwaccel := ffmpegHWAccel()
+	count, yieldErr, runErr, tailStr := p.streamDecodeWithHWAccel(ctx, source, hwaccel, yield)
+	if runErr != nil && yieldErr == nil && count == 0 && hwaccel != "" && shouldFallbackSoftwareDecode(runErr, tailStr) {
+		p.note("ffmpeg hwaccel (%s) failed; retrying with software decode", hwaccel)
+		count, yieldErr, runErr, _ = p.streamDecodeWithHWAccel(ctx, source, "", yield)
+	}
+	return count, yieldErr, runErr
+}
+
+func (p *pipeline) streamDecodeWithHWAccel(ctx context.Context, source, hwaccel string, yield func(index int, tMs int64, img image.Image) error) (int, error, error, string) {
 	cctx, cancel := context.WithTimeout(ctx, p.convertTimeout)
 	defer cancel()
 
@@ -246,21 +264,21 @@ func (p *pipeline) streamDecode(ctx context.Context, source string, yield func(i
 	}()
 
 	reportProgress(p.progress, StageConvert, 0)
-	runErr := p.run.Run(cctx, p.tools.FFmpeg, p.streamPipeArgs(source), pw, stderr)
+	runErr := p.run.Run(cctx, p.tools.FFmpeg, p.streamPipeArgsWithHWAccel(source, hwaccel), pw, stderr)
 	_ = pw.Close()
 	<-done
 
 	if yieldErr != nil {
-		return count, yieldErr, nil
+		return count, yieldErr, nil, tail.String()
 	}
 	if runErr != nil {
-		return count, nil, commandError("ffmpeg", runErr, ctx.Err(), cctx.Err(), p.convertTimeout, tail.String())
+		return count, nil, commandError("ffmpeg", runErr, ctx.Err(), cctx.Err(), p.convertTimeout, tail.String()), tail.String()
 	}
 	if decErr != nil {
-		return count, nil, fmt.Errorf("vod: decode streamed frames: %w", decErr)
+		return count, nil, fmt.Errorf("vod: decode streamed frames: %w", decErr), tail.String()
 	}
 	reportProgress(p.progress, StageConvert, 1)
-	return count, nil, nil
+	return count, nil, nil, tail.String()
 }
 
 func CleanupStaleTempDirs(maxAge time.Duration) {

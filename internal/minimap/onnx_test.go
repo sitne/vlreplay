@@ -718,3 +718,73 @@ func TestONNXDetectorFiltersOutOfMapDetections(t *testing.T) {
 		t.Error("out-of-map spike detection should be ignored")
 	}
 }
+
+func TestLoadONNXClassesFlatStrings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "classes.json")
+	raw := `["Astra","KAY/O","Spike","possessable_sova_drone","icon_sova_recon","player_dot_numbered"]`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	classes, err := loadONNXClasses(path)
+	if err != nil {
+		t.Fatalf("loadONNXClasses flat string failed: %v", err)
+	}
+	if len(classes) != 6 {
+		t.Fatalf("got %d classes, want 6", len(classes))
+	}
+	if classes[1].Slug != "kayo" {
+		t.Fatalf("KAY/O slug = %q, want kayo", classes[1].Slug)
+	}
+	if classes[3].Slug != "possessable_sova_drone" || !isNonPlayerAbilitySlug(classes[3].Slug) {
+		t.Fatalf("expected possessable_sova_drone to be non-player ability")
+	}
+	if classes[4].Slug != "icon_sova_recon" || !isNonPlayerAbilitySlug(classes[4].Slug) {
+		t.Fatalf("expected icon_sova_recon to be non-player ability")
+	}
+	if classes[5].Slug != onnxPlayerDotSlug || isNonPlayerAbilitySlug(classes[5].Slug) {
+		t.Fatalf("expected player_dot_numbered to remain a player detection")
+	}
+}
+
+func TestDecodeYOLOOutputFiltersAbilitiesKeepsPlayerDot(t *testing.T) {
+	classes := []onnxClass{
+		{ID: 0, Slug: "omen"},
+		{ID: 1, Slug: "spike"},
+		{ID: 2, Slug: "possessable_fade_prowler"},
+		{ID: 3, Slug: "icon_sova_recon"},
+		{ID: 4, Slug: "player_dot_numbered"},
+	}
+	channels := 4 + len(classes)
+	n := 5
+	out := make([]float32, channels*n)
+	set := func(i int, cx, cy, w, h float32, cls int, conf float32) {
+		out[0*n+i] = cx
+		out[1*n+i] = cy
+		out[2*n+i] = w
+		out[3*n+i] = h
+		out[(4+cls)*n+i] = conf
+	}
+	set(0, 100, 100, 20, 20, 0, 0.90) // omen
+	set(1, 200, 200, 18, 18, 1, 0.85) // spike
+	set(2, 300, 300, 20, 20, 2, 0.95) // possessable -> must be filtered
+	set(3, 400, 400, 20, 20, 3, 0.92) // icon -> must be filtered
+	set(4, 500, 500, 20, 20, 4, 0.88) // player_dot_numbered -> kept as unlabeled player
+
+	dets, spike, err := decodeYOLOOutput(out, []int64{1, int64(channels), int64(n)}, classes, 0.25, 0.45, map[string]struct{}{"omen": {}})
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput failed: %v", err)
+	}
+	if spike == nil || spike.slug != "spike" {
+		t.Fatalf("expected spike detection, got %+v", spike)
+	}
+	if len(dets) != 2 {
+		t.Fatalf("got %d player dets, want 2 (omen + player_dot_numbered): %+v", len(dets), dets)
+	}
+	if dets[0].slug != "omen" {
+		t.Fatalf("det[0].slug = %q, want omen", dets[0].slug)
+	}
+	if dets[1].slug != "" {
+		t.Fatalf("det[1].slug = %q, want empty for player_dot_numbered", dets[1].slug)
+	}
+}

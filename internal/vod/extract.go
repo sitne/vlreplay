@@ -277,9 +277,32 @@ func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64,
 		fmt.Fprintln(p.toolStderr, "--- ffmpeg stderr ---")
 		stderr = io.MultiWriter(tail, p.toolStderr)
 	}
-	err := p.run.Run(cctx, p.tools.FFmpeg, p.convertArgs(source), writer, stderr)
+	hwaccel := ffmpegHWAccel()
+	err := p.run.Run(cctx, p.tools.FFmpeg, p.convertArgsWithHWAccel(source, hwaccel), writer, stderr)
 	_ = writer.Close()
 	<-scanned
+	if err != nil && hwaccel != "" && shouldFallbackSoftwareDecode(err, tail.String()) {
+		p.note("ffmpeg hwaccel (%s) failed; retrying with software decode", hwaccel)
+		tail = newTailBuffer(maxChildTail)
+		stderr = io.Writer(tail)
+		if p.toolStderr != nil {
+			fmt.Fprintln(p.toolStderr, "--- ffmpeg stderr (software fallback) ---")
+			stderr = io.MultiWriter(tail, p.toolStderr)
+		}
+		r2, w2 := io.Pipe()
+		scanned2 := make(chan struct{})
+		go func() {
+			defer close(scanned2)
+			scanLines(r2, func(line string) {
+				if us, ok := progressMicroseconds(line); ok && duration > 0 {
+					reportProgress(p.progress, StageConvert, float64(us)/1e6/duration)
+				}
+			})
+		}()
+		err = p.run.Run(cctx, p.tools.FFmpeg, p.convertArgsWithHWAccel(source, ""), w2, stderr)
+		_ = w2.Close()
+		<-scanned2
+	}
 	if err != nil {
 		return nil, 0, commandError("ffmpeg", err, ctx.Err(), cctx.Err(), p.convertTimeout, tail.String())
 	}
@@ -316,23 +339,64 @@ func (p *pipeline) convert(ctx context.Context, source string) ([]string, int64,
 //
 // -frames:v MaxFrames+1 is a hard ceiling: ffmpeg stops one frame past the
 // budget, so a runaway filter cannot fill the disk before the post-check.
+func ffmpegHWAccel() string {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("VLREPLAY_HWACCEL")))
+	switch v {
+	case "":
+		return "auto"
+	case "none", "off", "0", "false":
+		return ""
+	default:
+		return v
+	}
+}
+
+func shouldFallbackSoftwareDecode(err error, stderrTail string) bool {
+	if err == nil {
+		return false
+	}
+	combined := strings.ToLower(err.Error() + "\n" + stderrTail)
+	for _, pat := range []string{
+		"direct3d",
+		"d3d11",
+		"device creation failed",
+		"0xc0000005",
+		"3221225477",
+		"hwaccel",
+		"failed setup for format d3d11",
+	} {
+		if strings.Contains(combined, pat) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *pipeline) convertArgs(source string) []string {
+	return p.convertArgsWithHWAccel(source, ffmpegHWAccel())
+}
+
+func (p *pipeline) convertArgsWithHWAccel(source, hwaccel string) []string {
 	args := []string{
 		"-hide_banner",
 		"-nostdin",
 		"-loglevel", "error",
 		"-y",
-		"-hwaccel", "auto",
+	}
+	if hwaccel != "" {
+		args = append(args, "-hwaccel", hwaccel)
+	}
+	args = append(args,
 		"-ss", "0",
 		"-t", formatSeconds(p.sampleSpan()),
 		"-i", source,
 		"-an",
-		"-vf", "fps=" + formatFPS(p.fps),
+		"-vf", "fps="+formatFPS(p.fps),
 		"-start_number", "1",
-		"-frames:v", strconv.Itoa(MaxFrames + 1 + p.preRollFrames()),
+		"-frames:v", strconv.Itoa(MaxFrames+1+p.preRollFrames()),
 		"-progress", "pipe:1",
 		"-nostats",
-	}
+	)
 	if p.format == FormatJPEG {
 		args = append(args, "-q:v", "2")
 	}

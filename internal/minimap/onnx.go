@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -21,7 +22,7 @@ import (
 const (
 	onnxInputSize       = 640
 	onnxPadGray         = 114.0 / 255.0
-	onnxDefaultConf     = 0.25
+	onnxDefaultConf     = 0.18
 	onnxDefaultIoU      = 0.45
 	onnxModelEnv        = "VLREPLAY_MINIMAP_ONNX"
 	onnxModelDir        = "models"
@@ -296,6 +297,11 @@ func newONNXDetector(cfg ONNXConfig, session onnxRunner, classes []onnxClass) (*
 	conf := cfg.ConfThreshold
 	if !(conf > 0) || math.IsNaN(conf) || math.IsInf(conf, 0) {
 		conf = onnxDefaultConf
+		if env := strings.TrimSpace(os.Getenv("VLREPLAY_ONNX_CONF")); env != "" {
+			if v, err := strconv.ParseFloat(env, 64); err == nil && v > 0 && v < 1 {
+				conf = v
+			}
+		}
 	}
 	iou := cfg.IoUThreshold
 	if !(iou > 0) || math.IsNaN(iou) || math.IsInf(iou, 0) {
@@ -469,7 +475,35 @@ func decodeYOLOOutput(output []float32, dims []int64, classes []onnxClass, confT
 				best, bestProb = c, p
 			}
 		}
-		if math.IsNaN(bestProb) || bestProb < confThreshold {
+		if math.IsNaN(bestProb) {
+			continue
+		}
+		effProb := bestProb
+		if effProb < confThreshold && len(universe) > 0 {
+			var uSum, uBest float64
+			for c, cls := range classes {
+				if isSpikeSlug(cls.Slug) || isNonPlayerAbilitySlug(cls.Slug) {
+					continue
+				}
+				if _, ok := universe[cls.Slug]; !ok {
+					continue
+				}
+				p := at(4+c, i)
+				if p > 0 {
+					uSum += p
+					if p > uBest {
+						uBest = p
+					}
+				}
+			}
+			if uBest >= onnxScoreFloor {
+				boosted := math.Min(1, math.Max(uBest*onnxUniverseBoost, uSum))
+				if boosted > effProb {
+					effProb = boosted
+				}
+			}
+		}
+		if effProb < confThreshold {
 			continue
 		}
 		det := yoloDetection{
@@ -477,7 +511,7 @@ func decodeYOLOOutput(output []float32, dims []int64, classes []onnxClass, confT
 			cy:    at(1, i),
 			w:     at(2, i),
 			h:     at(3, i),
-			conf:  bestProb,
+			conf:  effProb,
 			class: best,
 		}
 		if isSpikeSlug(classes[best].Slug) {

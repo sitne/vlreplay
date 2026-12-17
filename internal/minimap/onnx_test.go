@@ -788,3 +788,40 @@ func TestDecodeYOLOOutputFiltersAbilitiesKeepsPlayerDot(t *testing.T) {
 		t.Fatalf("det[1].slug = %q, want empty for player_dot_numbered", dets[1].slug)
 	}
 }
+
+func TestDecodeYOLOOutputUniverseAwareGating(t *testing.T) {
+	classes := []onnxClass{
+		{ID: 0, DisplayName: "Fade", Slug: "fade"},
+		{ID: 1, DisplayName: "Viper", Slug: "viper"},
+		{ID: 2, DisplayName: "Jett", Slug: "jett"},
+	}
+	// Candidate 0: split probability across two match-roster agents (0.11 + 0.10 = 0.21 >= 0.18) -> kept.
+	// Candidate 1: non-roster agent only (Jett 0.15 < 0.18) -> dropped.
+	channels := 4 + len(classes)
+	n := 2
+	out := make([]float32, channels*n)
+	set := func(c, i int, v float32) { out[c*n+i] = v }
+	set(0, 0, 120)
+	set(1, 0, 140)
+	set(2, 0, 24)
+	set(3, 0, 24)
+	set(4+0, 0, 0.11)
+	set(4+1, 0, 0.10)
+	set(0, 1, 300)
+	set(1, 1, 320)
+	set(2, 1, 24)
+	set(3, 1, 24)
+	set(4+2, 1, 0.15)
+
+	universe := map[string]struct{}{"fade": {}, "viper": {}}
+	dets, _, err := decodeYOLOOutput(out, []int64{1, int64(channels), int64(n)}, classes, 0.18, 0.45, universe)
+	if err != nil {
+		t.Fatalf("decodeYOLOOutput: %v", err)
+	}
+	if len(dets) != 1 {
+		t.Fatalf("got %d dets, want 1", len(dets))
+	}
+	if dets[0].slug != "fade" {
+		t.Fatalf("got slug %q, want fade", dets[0].slug)
+	}
+}

@@ -57,9 +57,7 @@ const (
 	// downloadFormat selects a video-only H.264 stream: every strategy drops
 	// the audio, and only H.264 keeps the copy cut cheap. https/mp4_dash at
 	// 30 fps is enough for the sampler; later arms fall back to any VOD.
-	downloadFormat = "bestvideo[vcodec^=avc1][height<=1080][fps<=30][protocol^=http][ext=mp4]/" +
-		"bestvideo[vcodec^=avc1][height<=1080][fps<=30][ext=mp4]/" +
-		"bestvideo[vcodec^=avc1][height<=1080][protocol^=http][ext=mp4]/" +
+	downloadFormat = "bestvideo[vcodec^=avc1][height<=1080][protocol^=http][ext=mp4]/" +
 		"bestvideo[vcodec^=avc1][height<=1080][ext=mp4]/" +
 		"bestvideo[vcodec^=avc1][height<=1080]/" +
 		"bestvideo[ext=mp4][height<=1080]/best[height<=1080]"

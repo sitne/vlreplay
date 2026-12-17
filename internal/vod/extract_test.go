@@ -325,7 +325,7 @@ func TestDownloadFormatPrefersH264VideoOnly(t *testing.T) {
 	}
 	arms := strings.Split(downloadFormat, "/")
 	first := arms[0]
-	for _, want := range []string{"vcodec^=avc1", "height<=1080", "fps<=30", "protocol^=http", "ext=mp4"} {
+	for _, want := range []string{"vcodec^=avc1", "height<=1080", "protocol^=http", "ext=mp4"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("first arm %q is missing %q", first, want)
 		}

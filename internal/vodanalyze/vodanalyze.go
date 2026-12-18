@@ -190,12 +190,16 @@ type Analysis struct {
 	// a caller merges analyses. It is not part of the document.
 	Profiles AgentProfiles `json:"-"`
 	// MapAsset is the map scale roster consolidation needs.
-	MapAsset      *assets.MapAsset      `json:"-"`
-	SideHUD       []SideHUDFrame        `json:"-"`
-	SideHUDAgents [10]string            `json:"-"`
-	KillFeed      []KillFeedObservation `json:"-"`
-	SpikeSamples  []SpikeSample         `json:"-"`
-	Smokes        []MinimapSmoke        `json:"-"`
+	MapAsset           *assets.MapAsset      `json:"-"`
+	SideHUD            []SideHUDFrame        `json:"-"`
+	SideHUDAgents      [10]string            `json:"-"`
+	KillFeed           []KillFeedObservation `json:"-"`
+	SpikeSamples       []SpikeSample         `json:"-"`
+	Smokes             []MinimapSmoke        `json:"-"`
+	Utilities          []ClusteredUtility    `json:"-"`
+	AbilityChargeDrops []AbilityChargeDrop   `json:"-"`
+	RealignCount       int                   `json:"realignCount,omitempty"`
+	NonLiveFrames      int                   `json:"nonLiveFrames,omitempty"`
 }
 
 // RosterStats is the roster bound's report: how many track IDs the analysis
@@ -428,6 +432,9 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	var pool *detectPool
 	var utilCol *minimapUtilCollector
 	var portraitMatcher *sideHUDPortraitMatcher
+	abilityDet := NewSideHUDAbilityDetector()
+	var abilityFrames []SideHUDAbilityFrame
+	var utilObs []UtilityObs
 	var kfCol *killFeedCollector
 	var onnxDetector *minimap.ONNXDetector
 	var tally detectTally
@@ -439,7 +446,9 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		if pool != nil {
 			_ = pool.close()
 		}
-		if onnxDetector != nil {
+		if closer, ok := detector.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		} else if onnxDetector != nil {
 			_ = onnxDetector.Close()
 		}
 	}()
@@ -528,6 +537,7 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 			if sh.Visible && portraitMatcher != nil {
 				portraitMatcher.observe(frame.Image, sh)
 			}
+			abilityFrames = append(abilityFrames, abilityDet.SampleFrame(frame.TMs, frame.Image, sh.Visible, sh.HP))
 		}
 		if kfCol != nil {
 			kfCol.AddFrame(frame.TMs, frame.Image)
@@ -548,6 +558,22 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 		candidates, err := detector.Detect(frame.Image, roi)
 		if err != nil {
 			return fmt.Errorf("vodanalyze: detect at %d ms: %w", frame.TMs, err)
+		}
+		if utilDet, ok := detector.(minimap.UtilityDetector); ok && frameIndex%2 == 0 {
+			if ucands, uerr := utilDet.DetectUtilities(frame.Image, roi); uerr == nil {
+				for _, u := range ucands {
+					utilObs = append(utilObs, UtilityObs{
+						TMs:       frame.TMs,
+						U:         u.U,
+						V:         u.V,
+						Kind:      string(u.Kind),
+						Slug:      u.Slug,
+						Team:      u.Team,
+						AgentHint: u.AgentHint,
+						Conf:      u.Conf,
+					})
+				}
+			}
 		}
 		tally.add(len(candidates))
 		analysis.Frames = append(analysis.Frames, Frame{
@@ -636,6 +662,12 @@ func Analyze(ctx context.Context, opts Options) (*Analysis, error) {
 	if utilCol != nil {
 		analysis.SpikeSamples, analysis.Smokes = utilCol.Finalize(analysis.Frames)
 	}
+	if len(abilityFrames) > 0 {
+		analysis.AbilityChargeDrops = DetectAbilityChargeDrops(abilityFrames, 2)
+	}
+	if len(utilObs) > 0 {
+		analysis.Utilities = ClusterUtilities(utilObs)
+	}
 	fillDetectorTelemetry(analysis, detectorBackendName(detector), tally.markers, tally.frames)
 	return analysis, nil
 }
@@ -654,6 +686,8 @@ func detectorBackendName(detector minimap.Detector) string {
 	switch detector.(type) {
 	case *minimap.ONNXDetector:
 		return "onnx"
+	case *minimap.DualONNXDetector:
+		return "onnx-dual"
 	case *minimap.ClassicalDetector:
 		return "classical"
 	}
@@ -901,6 +935,21 @@ func (c *config) newDetector(ctx context.Context, transform minimap.Transform) (
 				Background:    c.background,
 			})
 			if err == nil {
+				if secModel, secClasses, ok := resolveSecondaryUtilityONNX(c.onnxModel); ok {
+					if secDet, serr := minimap.NewONNXDetector(minimap.ONNXConfig{
+						ModelPath:   secModel,
+						ClassesPath: secClasses,
+						RuntimePath: runtimePath,
+						Transform:   transform,
+						Map:         c.mapImage,
+						Background:  c.background,
+					}); serr == nil {
+						if dual, derr := minimap.NewDualONNXDetector(detector, secDet); derr == nil {
+							return dual, detector, nil
+						}
+						_ = secDet.Close()
+					}
+				}
 				return detector, detector, nil
 			}
 		}

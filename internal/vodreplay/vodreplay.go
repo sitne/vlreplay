@@ -227,6 +227,17 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 	economyTimeline := fuseCardEconomy(opts.CardEconomies, analysis, bundleRounds, players, deathByRound, &hpTimeline)
 	carrierTimeline := buildSpikeCarrierTimeline(analysis, bundleRounds, players, tracks, plantedEvents, deathByRound, mapAsset)
 	smokeAbilities := buildMinimapSmokes(analysis, bundleRounds, players, duration, mapAsset)
+	abilityChargeTimeline := []replay.AbilityChargeChange{}
+	allAbilities := smokeAbilities
+	if len(analysis.Utilities) > 0 || len(analysis.AbilityChargeDrops) > 0 {
+		fusedAbilities, fusedCharges := fuseVODUtilities(analysis, bundleRounds, players, tracks, mapAsset)
+		if len(fusedCharges) > 0 {
+			abilityChargeTimeline = fusedCharges
+		}
+		if len(fusedAbilities) > 0 {
+			allAbilities = mergeFusedAndSmokeAbilities(fusedAbilities, smokeAbilities)
+		}
+	}
 
 	bundle := &replay.Bundle{
 		Version:      replay.BundleVersion,
@@ -247,8 +258,8 @@ func Build(analysis *vodanalyze.Analysis, roundInput []rounds.Round, meta *asset
 		WeaponTimeline:        []replay.WeaponChange{},
 		AmmoTimeline:          []replay.AmmoChange{},
 		EconomyTimeline:       economyTimeline,
-		AbilityChargeTimeline: []replay.AbilityChargeChange{},
-		Abilities:             smokeAbilities,
+		AbilityChargeTimeline: abilityChargeTimeline,
+		Abilities:             allAbilities,
 		GroundVolumes:         []replay.GroundVolumeInstance{},
 		StatusEffects:         []replay.StatusEffectInterval{},
 		MapDoors:              []replay.MapDoor{},

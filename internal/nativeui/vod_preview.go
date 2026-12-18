@@ -12,8 +12,9 @@ import (
 )
 
 type vodPreviewState struct {
-	open      bool
-	large     bool
+	open bool
+	// size is 1 + an index into vodPreviewSizes; zero is the default size.
+	size      int
 	attached  string
 	input     string
 	sessionID string
@@ -25,6 +26,68 @@ type vodPreviewState struct {
 	frameKey  int64
 	frameSec  float64
 	err       string
+}
+
+// vodPreviewSizes are the floating VOD preview's selectable 16:9 widths. The
+// size button cycles through the ones that fit the current window, so a large
+// preview is one click away on a desktop window and still usable at the
+// 960x600 floor.
+var vodPreviewSizes = []struct {
+	width  float32
+	height float32
+}{
+	{320, 180},
+	{480, 270},
+	{640, 360},
+	{800, 450},
+	{960, 540},
+	{1280, 720},
+}
+
+const defaultVODPreviewSize = 2
+
+// vodPreviewSizeIndex resolves the stored choice (zero means the default) to a
+// valid index.
+func vodPreviewSizeIndex(st *vodPreviewState) int {
+	if st == nil || st.size == 0 {
+		return defaultVODPreviewSize
+	}
+	idx := st.size - 1
+	if idx >= len(vodPreviewSizes) {
+		return len(vodPreviewSizes) - 1
+	}
+	return idx
+}
+
+// fittedVODPreviewSize picks the requested preview size, or the largest one
+// that leaves room for the team panel and the preview's own controls. Returns
+// the dimensions, the index actually used and the largest fitting index, so
+// the cycling button knows where to wrap on the next click.
+func fittedVODPreviewSize(contentW, contentH float32, requested int) (float32, float32, int, int) {
+	if requested < 0 {
+		requested = 0
+	}
+	if requested >= len(vodPreviewSizes) {
+		requested = len(vodPreviewSizes) - 1
+	}
+	maxW := contentW - 300
+	maxH := contentH - 250
+	if maxW < vodPreviewSizes[0].width {
+		maxW = vodPreviewSizes[0].width
+	}
+	if maxH < vodPreviewSizes[0].height {
+		maxH = vodPreviewSizes[0].height
+	}
+	fit := 0
+	for i, s := range vodPreviewSizes {
+		if s.width <= maxW && s.height <= maxH {
+			fit = i
+		}
+	}
+	if requested > fit {
+		requested = fit
+	}
+	return vodPreviewSizes[requested].width, vodPreviewSizes[requested].height, requested, fit
 }
 
 func vodPreviewTimeSec(startSec, tMs float64) float64 {
@@ -250,9 +313,11 @@ func (a *App) vodPreviewPanel(c *ui.Context, p *replaySession) {
 	sec := vodPreviewTimeSec(st.startSec, p.tMs)
 	bitmap := a.vodPreviewFrame(sec)
 
-	width, height := float32(320), float32(180)
-	if st.large {
-		width, height = 480, 270
+	idx := vodPreviewSizeIndex(st)
+	contentW, contentH := c.Size()
+	width, height, shownIdx, fitIdx := fittedVODPreviewSize(contentW, contentH, idx)
+	if idx > shownIdx {
+		idx = shownIdx
 	}
 	sizeLabel := fmt.Sprintf("%d×%d", int(width), int(height))
 
@@ -268,9 +333,17 @@ func (a *App) vodPreviewPanel(c *ui.Context, p *replaySession) {
 				size := ui.Button(c.Key("vod-preview-size"), sizeLabel).
 					FontSize(fontSizeMeta).Padding(2, spaceS).Radius(4).
 					Label("プレビューサイズ " + sizeLabel).
-					Tooltip("プレビューサイズを 320×180 / 480×270 で切り替え")
+					Tooltip("クリックで拡大・縮小（320×180 → 480×270 → 640×360 → 800×450 → 960×540 → 1280×720）")
 				if size.Clicked() {
-					st.large = !st.large
+					next := shownIdx + 1
+					if next > fitIdx {
+						next = 0
+					}
+					if next == 0 {
+						st.size = 1 // index 0 (320×180), not the zero-value default
+					} else {
+						st.size = next + 1
+					}
 					c.Invalidate()
 				}
 				closeButton(c, "vod-preview-close", "VOD 映像プレビューを閉じる (Shift+V)", false, func() {
@@ -311,6 +384,16 @@ func (a *App) vodPreviewPanel(c *ui.Context, p *replaySession) {
 						SingleLine().Ellipsis("…").MaxWidth(width / 2)
 				}
 			})
+			boardBtn := ui.Button(c.Key("vod-preview-board"), "このラウンドをボードに").
+				FillWidth().FontSize(fontSizeMeta).Padding(3, spaceS).Radius(4).
+				Tooltip("いま表示中のラウンドの駒・能力・スパイク・動線から戦術ボードを作り、保存して開きます").
+				Label("このラウンドの戦術ボードを作成")
+			if boardBtn.Clicked() {
+				if err := a.createBoardFromVODRound(p); err != nil {
+					a.notifyWarning("戦術ボードを作成できませんでした", err.Error())
+				}
+				c.Invalidate()
+			}
 			if !st.local {
 				if st.source == "" {
 					ui.Text(c, "VOD のパスまたはストリーム URL を接続できます").

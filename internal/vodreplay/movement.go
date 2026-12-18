@@ -17,6 +17,10 @@ const (
 	movementHeaderBytes        = 16
 	movementSampleFloats       = 5
 	flagValid            int32 = 1
+	// openingPoseBackfillMs bounds how far before a player's first confirmed
+	// sample their opening pose may be filled. It covers the longest observed
+	// delayed first detection (about 24 s on a stream-start round).
+	openingPoseBackfillMs int64 = 30_000
 )
 
 // Calibration fallbacks that viewer.WorldToRawUV applies to a map asset with no
@@ -138,6 +142,22 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 		lastYaw := 0.0
 		lastX, lastY := 0.0, 0.0
 		hasLast := false
+		// A player whose first detection lands a few seconds into a round is
+		// still alive at the opening. Hold their first confirmed pose back to
+		// the round reset (bounded so a late round-entry cannot paint the whole
+		// round) instead of leaving the slot empty until the tracker first sees
+		// them. This is the opening-round counterpart of the last-confirmed
+		// hold below: all ten agents are on the map from frame one.
+		firstX, firstY, firstYaw, firstT := 0.0, 0.0, 0.0, int64(0)
+		hasFirst := len(cleanTrack) > 0
+		if hasFirst {
+			first := cleanTrack[0]
+			firstX, firstY, firstT = first.worldX, first.worldY, first.tMs
+			firstYaw = lastYaw
+			if yaw, hasYaw := sampleResolvedYawAt(cleanTrack, first.tMs, cfg.maxGap, cfg.mapAsset); hasYaw {
+				firstYaw = yaw
+			}
+		}
 		for f := int64(0); f < numFrames; f++ {
 			offset := (f*int64(numPlayers) + int64(slot)) * movementSampleFloats
 			tMs := round.ResetMs + f*cfg.frameStep
@@ -157,6 +177,12 @@ func movementBinary(round replay.Round, tracks [][]trackPoint, cfg buildConfig) 
 				continue
 			}
 			if !hasLast {
+				if hasFirst && firstT > tMs && firstT-tMs <= openingPoseBackfillMs {
+					data[offset] = float32(firstX)
+					data[offset+1] = float32(firstY)
+					data[offset+3] = float32(firstYaw)
+					data[offset+4] = float32(flagValid)
+				}
 				continue
 			}
 			// An alive player the tracker lost is written at their last

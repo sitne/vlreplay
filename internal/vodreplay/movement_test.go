@@ -848,6 +848,64 @@ func TestMovementBinaryInterpolatesOcclusionGapWithoutCompression(t *testing.T) 
 	}
 }
 
+// TestMovementBinaryBackfillsDelayedFirstDetection pins the opening-round
+// rule: when a player's first confirmed detection lands a few seconds after
+// the round reset, their first known pose is held back to the reset so all ten
+// agents are on the board at the opening instead of missing until the tracker
+// notices them. A first detection beyond the backfill bound is not painted
+// backwards across the whole round: only the bounded window before it is
+// filled.
+func TestMovementBinaryBackfillsDelayedFirstDetection(t *testing.T) {
+	m := &assets.MapAsset{DisplayName: "Sunset", XMultiplier: 7.8e-5, YMultiplier: -7.8e-5, XScalarToAdd: 0.5, YScalarToAdd: 0.5}
+	pt := func(tMs int64, wx, wy float64) trackPoint {
+		uv := viewer.WorldToRawUV(wx, wy, m)
+		return trackPoint{tMs: tMs, u: uv.U, v: uv.V}
+	}
+	cfg := buildConfig{
+		mapAsset:  m,
+		players:   []replay.Player{{DeveloperName: "Hunter", AgentName: "Sova", StartTeam: "defender"}},
+		frameStep: DefaultFrameStepMs,
+		maxGap:    DefaultMaxSampleGapMs,
+	}
+	const roundEndMs int64 = 20_000
+	round := replay.Round{Index: 0, ResetMs: 0, EndMs: roundEndMs}
+
+	t.Run("a first sample at 12 s fills the opening", func(t *testing.T) {
+		track := []trackPoint{pt(12_000, 0, 0), pt(12_500, 0, 0), pt(roundEndMs, 0, 0)}
+		raw, err := movementBinary(round, [][]trackPoint{track}, cfg)
+		if err != nil {
+			t.Fatalf("movementBinary: %v", err)
+		}
+		frames := decodeMovementFrames(t, raw)
+		for _, at := range []int64{0, 4_000, 8_000, 11_960} {
+			if fr := movementFrameAt(t, frames, at); !fr.valid {
+				t.Errorf("frame at %d ms before the first detection = %+v, want the opening pose backfilled", at, fr)
+			}
+		}
+		if fr := movementFrameAt(t, frames, 12_000); !fr.valid {
+			t.Errorf("first confirmed frame at 12 s = %+v, want valid", fr)
+		}
+	})
+
+	t.Run("a much later first sample is not backfilled across the round", func(t *testing.T) {
+		longRound := replay.Round{Index: 0, ResetMs: 0, EndMs: 40_000}
+		track := []trackPoint{pt(35_000, 0, 0), pt(35_500, 0, 0), pt(40_000, 0, 0)}
+		raw, err := movementBinary(longRound, [][]trackPoint{track}, cfg)
+		if err != nil {
+			t.Fatalf("movementBinary: %v", err)
+		}
+		frames := decodeMovementFrames(t, raw)
+		for _, at := range []int64{0, 4_000} {
+			if fr := movementFrameAt(t, frames, at); fr.valid {
+				t.Errorf("frame at %d ms was backfilled despite the first sample being 35 s in: %+v", at, fr)
+			}
+		}
+		if fr := movementFrameAt(t, frames, 10_000); !fr.valid {
+			t.Errorf("frame at 10 s = %+v, want the bounded opening fill to remain visible", fr)
+		}
+	})
+}
+
 // TestMovementBinaryBuyPhaseRelocationDoesNotEmit40msSnap pins the round-start
 // spawn relocation rule end to end: a cross-map step during the buy phase is an
 // unobserved transition, not a from-the-shadows snap. The old edge hold kept the

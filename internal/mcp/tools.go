@@ -33,7 +33,7 @@ const (
 // engine's scope: analysis is single-replay, rendering is schematic, and
 // export is confined to the scouting root.
 func toolDefinitions() []map[string]any {
-	return []map[string]any{
+	defs := []map[string]any{
 		{
 			"name":        "scouting_list_replays",
 			"description": "List replays in the local vlreplay library. Paged: pass limit (default 50, maximum 200) and the nextCursor from the previous page.",
@@ -139,6 +139,7 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 	}
+	return append(defs, boardToolDefinitions()...)
 }
 
 // textContentResult wraps text as an MCP CallToolResult.
@@ -252,6 +253,9 @@ func (s *Server) callTool(rawParams json.RawMessage) (any, error) {
 		res, err := s.toolRender(p.Arguments)
 		return finalizeTool(res, err)
 	default:
+		if res, handled, err := s.callBoardTool(p.Name, p.Arguments); handled {
+			return finalizeTool(res, err)
+		}
 		return nil, invalidParams("unknown tool %q", p.Name)
 	}
 }

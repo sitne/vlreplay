@@ -1,10 +1,9 @@
 package nativeui
 
-// TestEstimatedPlayerIconRendersDimmedAgent pins the "alive agents never vanish"
+// TestEstimatedPlayerIconRendersFullAgent pins the "alive agents never vanish"
 // map rule: an alive player without a confirmed pose is drawn as their actual
-// agent icon at reduced opacity inside a dashed ring, so ten agents stay
-// visible while an estimated position still reads differently from a confirmed
-// one.
+// agent icon at full strength, so they never look like they are fading out
+// mid-round. The held position is still the tracker's last confirmed spot.
 
 import (
 	"image"
@@ -69,7 +68,7 @@ func meanLumaInDisc(img *image.RGBA, cx, cy, radius float32) float64 {
 	return sum / float64(count)
 }
 
-func TestEstimatedPlayerIconRendersDimmedAgent(t *testing.T) {
+func TestEstimatedPlayerIconRendersFullAgent(t *testing.T) {
 	base := playerVisual{
 		present: true, slot: 0, team: teamDefender, alive: true,
 		agentName: "Jett", agentUUID: "agent-jett", hp: 100,
@@ -96,20 +95,18 @@ func TestEstimatedPlayerIconRendersDimmedAgent(t *testing.T) {
 			got, paintedPixelsIn(confirmedImg, iconBox))
 	}
 
-	// It is clearly dimmed compared with the confirmed icon, but not invisible.
+	// It reads at the same strength as a confirmed icon: players complained
+	// that the old reduced-opacity "Fade" icon looked like it was fading out.
 	estLuma := meanLumaInDisc(estImg, ex, ey, r*0.8)
 	confLuma := meanLumaInDisc(confirmedImg, ex, ey, r*0.8)
 	if confLuma <= 0 || estLuma <= 0 {
 		t.Fatalf("luma of the confirmed/estimated icon = %v/%v", confLuma, estLuma)
 	}
-	if estLuma >= confLuma*0.85 {
-		t.Errorf("estimated icon luma %.0f is not dimmed against the confirmed %.0f", estLuma, confLuma)
-	}
-	if estLuma < confLuma*0.25 {
-		t.Errorf("estimated icon luma %.0f against the confirmed %.0f is too faint to read", estLuma, confLuma)
+	if estLuma < confLuma*0.95 {
+		t.Errorf("estimated icon luma %.0f is dimmed against the confirmed %.0f", estLuma, confLuma)
 	}
 
-	// The muted dashed ring sits on the icon's edge.
+	// The full-strength team ring sits on the icon's edge.
 	ringPainted := 0
 	for y := int(ey - r - 3); y <= int(ey+r+3); y++ {
 		for x := int(ex - r - 3); x <= int(ex+r+3); x++ {
@@ -127,7 +124,7 @@ func TestEstimatedPlayerIconRendersDimmedAgent(t *testing.T) {
 		}
 	}
 	if ringPainted == 0 {
-		t.Error("the estimated icon has no muted ring on its edge")
+		t.Error("the estimated icon has no ring on its edge")
 	}
 }
 

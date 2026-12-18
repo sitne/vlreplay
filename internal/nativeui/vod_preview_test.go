@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,92 @@ func TestVODPreviewSourcePrefersProxyWithZeroOffset(t *testing.T) {
 	source, startSec, isLocal = vodPreviewSource(p, "")
 	if source != url || isLocal || startSec != 42 {
 		t.Errorf("URL: source=%q start=%v local=%v, want %q/42/false", source, startSec, isLocal, url)
+	}
+}
+
+func TestFittedVODPreviewSizeGrowsWithTheWindow(t *testing.T) {
+	cases := []struct {
+		name             string
+		w, h, requested  int
+		wantW, wantH     float32
+		wantIdx, wantFit int
+	}{
+		{"default at a small window clamps to 480x270", 960, 600, defaultVODPreviewSize, 480, 270, 1, 1},
+		{"default at 979x645 is 640x360", 979, 645, defaultVODPreviewSize, 640, 360, 2, 2},
+		{"800x450 fits a 1100x780 window", 1100, 780, 3, 800, 450, 3, 3},
+		{"a request above the fitting size clamps", 1100, 780, 4, 800, 450, 3, 3},
+		{"1280x720 needs a large window", 1600, 1000, 5, 1280, 720, 5, 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, h, idx, fit := fittedVODPreviewSize(float32(tc.w), float32(tc.h), tc.requested)
+			if w != tc.wantW || h != tc.wantH || idx != tc.wantIdx || fit != tc.wantFit {
+				t.Fatalf("fittedVODPreviewSize(%d,%d,%d) = %vx%v idx=%d fit=%d, want %vx%v idx=%d fit=%d",
+					tc.w, tc.h, tc.requested, w, h, idx, fit, tc.wantW, tc.wantH, tc.wantIdx, tc.wantFit)
+			}
+		})
+	}
+}
+
+func TestVODPreviewSizeButtonCyclesLargerAndWraps(t *testing.T) {
+	a := newVODPreviewApp(t)
+	defer a.closeVODPreview()
+	tt := ui.NewTester(a.View, 1100, 780)
+	tt.Frame()
+	if err := tt.Click("VOD 映像"); err != nil {
+		t.Fatalf("open VOD preview: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("プレビューサイズ 640×360") {
+		t.Fatalf("default preview is not 640x360; texts: %q", tt.Texts())
+	}
+	if err := tt.Click("プレビューサイズ 640×360"); err != nil {
+		t.Fatalf("increase preview size: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("プレビューサイズ 800×450") {
+		t.Fatalf("one click did not grow the preview to 800x450; texts: %q", tt.Texts())
+	}
+	// 800x450 is the largest size this 1100x780 window fits, so the next
+	// click wraps to the compact size instead of offering an overflowing one.
+	if err := tt.Click("プレビューサイズ 800×450"); err != nil {
+		t.Fatalf("wrap preview size: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("プレビューサイズ 320×180") {
+		t.Fatalf("wrap did not reach 320x180; texts: %q", tt.Texts())
+	}
+}
+
+func TestVODPreviewCreatesTacticalBoardForCurrentRound(t *testing.T) {
+	a := newVODPreviewApp(t)
+	p := a.rep
+	p.tMs = 200_000
+	tt := ui.NewTester(a.View, 1200, 800)
+	tt.Frame()
+	if err := tt.Click("VOD 映像"); err != nil {
+		t.Fatalf("open VOD preview: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("このラウンドをボードに"); err != nil {
+		t.Fatalf("click create board: %v", err)
+	}
+	tt.Frame()
+	if a.vodPreview.open {
+		t.Error("the VOD preview stayed open after switching to its board")
+	}
+	if a.rep == nil || a.rep.stratBoard == nil {
+		t.Fatal("clicking the board button did not open a strat board")
+	}
+	board := a.rep.stratBoard
+	if !strings.Contains(board.Title, p.mapName) || !strings.Contains(board.Title, "(VOD)") {
+		t.Errorf("board title = %q, want the current map and a VOD marker", board.Title)
+	}
+	if len(board.Steps) < 3 {
+		t.Fatalf("generated board has %d steps, want the multi-step opening phases", len(board.Steps))
+	}
+	if _, err := a.stratBoardStore().Load(board.ID); err != nil {
+		t.Fatalf("generated board was not saved: %v", err)
 	}
 }
 

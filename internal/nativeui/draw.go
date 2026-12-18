@@ -1756,23 +1756,26 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 	}
 }
 
-// drawEstimatedPlayerIcon paints an alive player's icon at reduced opacity.
+// drawEstimatedPlayerIcon paints an alive player whose pose is a held
+// estimate. It uses the full-strength agent icon and team ring: a dimmed icon
+// reads as the agent fading out mid-round, which makes an otherwise visible
+// player easy to miss. The held spot is still the tracker's last confirmed
+// position, not a new observation.
 func drawEstimatedPlayerIcon(p *replaySession, pt *ui.Painter, pv *playerVisual, cx, cy, r float32) {
-	const alpha float32 = 0.55
 	box := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
-	fillCircle(pt, cx, cy, r+1.5, ui.Hex(colorBGDeep).Alpha(0.45))
-	fillCircle(pt, cx, cy, r, ui.Hex("#0f172a").Alpha(0.45))
+	fillCircle(pt, cx, cy, r+1.5, ui.Hex(colorBGDeep).Alpha(0.85))
+	fillCircle(pt, cx, cy, r, ui.Hex("#0f172a"))
 	if bm := agentIconFrom(p.icons, pv.agentUUID); bm != nil {
 		w, h := bm.Size()
 		pt.Clip(box, r, func() {
 			pt.ImageRegion(bm, ui.Rect{W: float32(w), H: float32(h)}, box,
-				ui.ImageOptions{Tint: ui.Hex(colorText).Alpha(alpha)})
+				ui.ImageOptions{Tint: ui.Hex(colorText)})
 		})
 	} else if initials := agentInitials(pv.agentName); initials != "" {
 		size := r * 0.85
-		pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText).Alpha(alpha))
+		pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText))
 	}
-	strokeCircleDashed(pt, cx, cy, r, 1.6, teamRingColor(pv.team).Alpha(alpha))
+	strokeCircle(pt, cx, cy, r, 2.1, teamRingColor(pv.team))
 }
 
 // The hp arc around a player icon's team ring (MAP-25), drawn as drawPlayer in

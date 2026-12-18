@@ -481,7 +481,12 @@ func (a *App) runWorkspaceAIHUD(c *ui.Context, p *replaySession) {
 		ws.aiErr = err.Error()
 		return
 	}
-	sec := vodPreviewTimeSec(st.startSec, p.tMs)
+	// Report the time of the decoded frame that was actually sent. The VOD
+	// decoder may still be catching up to a just-changed playhead.
+	sec := st.frameSec
+	if sec <= 0 {
+		sec = vodPreviewTimeSec(st.startSec, p.tMs)
+	}
 	imageBytes := buf.Bytes()
 	ws.aiBusy = true
 	a.runAsync(func() {

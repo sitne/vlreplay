@@ -113,7 +113,7 @@
     "internal/nativeui/vod_preview.go": 16,
     "internal/nativeui/warnings.go": 11,
     "internal/nativeui/watchparty_drawer.go": 0,
-    "internal/nativeui/workspace.go": 21,
+    "internal/nativeui/workspace.go": 23,
     "internal/procutil/hidewindow_other.go": 3,
     "internal/procutil/hidewindow_windows.go": 4,
     "internal/replay/analytics_text.go": 36,

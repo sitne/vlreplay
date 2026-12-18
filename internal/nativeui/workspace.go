@@ -179,7 +179,7 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 				title := "試合"
 				if doc.stratBoard != nil {
 					title = "戦術ボード: " + doc.stratBoard.Title
-					label = shortWorkspaceLabel(doc.stratBoard.Title, 20)
+					label = fmt.Sprintf("%d %s", i, shortWorkspaceLabel(doc.stratBoard.Title, 18))
 					if label == "" {
 						label = "ボード"
 					}
@@ -392,7 +392,7 @@ func aiHUDResultText(d *decision2.FrameDecision) string {
 		return ""
 	}
 	if !d.IsLiveMatch {
-		return fmt.Sprintf("AI: ライブHUDではありません (%.2f)", d.LiveProb)
+		return fmt.Sprintf("AI @ %s: ライブHUDではありません (%.2f)", formatVODClock(d.TimestampSec), d.LiveProb)
 	}
 	score := "?-?"
 	if d.LeftScore != nil && d.RightScore != nil {
@@ -406,7 +406,8 @@ func aiHUDResultText(d *decision2.FrameDecision) string {
 	if d.SpikePlanted {
 		spike = "スパイク設置"
 	}
-	return fmt.Sprintf("AI: %s / %s / %s (%.2f) · %d tok $%.5f", score, clock, spike, d.LiveProb, d.InputTokens, d.CostUSD)
+	return fmt.Sprintf("AI @ %s: %s / %s / %s (%.2f) · %d tok $%.5f",
+		formatVODClock(d.TimestampSec), score, clock, spike, d.LiveProb, d.InputTokens, d.CostUSD)
 }
 
 // cropWorkspaceHUD cuts the top-center broadcast scoreboard (the same 44% x

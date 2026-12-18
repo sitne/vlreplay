@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -25,15 +26,19 @@ import (
 // grabber for YouTube VODs so playback is smooth and seeking is instant, the
 // way RoundSeek's preview works. Non-YouTube sources keep the frame preview.
 type vodWebState struct {
-	web           *mygo.WebView
-	replayID      string
-	url           string
-	err           string
-	lastPoll      time.Time
-	lastAppMs     float64
-	lastAppPlay   bool
-	lastPollKnown bool
-	skipUntil     time.Time
+	web               *mygo.WebView
+	replayID          string
+	url               string
+	err               string
+	lastPoll          time.Time
+	lastAppMs         float64
+	lastWebMs         float64
+	lastAppPlay       bool
+	lastPollKnown     bool
+	skipUntil         time.Time
+	suppressPlayUntil time.Time
+	stop              chan struct{}
+	dirty             *atomic.Bool
 }
 
 func (a *App) ensureWorkspaceVODWeb(p *replaySession) {
@@ -75,7 +80,11 @@ func (a *App) ensureWorkspaceVODWeb(p *replaySession) {
 		replayID:  p.id,
 		url:       embedURL,
 		lastAppMs: -1,
+		lastWebMs: -1,
+		stop:      make(chan struct{}),
+		dirty:     &atomic.Bool{},
 	}
+	go a.watchVODWeb(web, a.win, a.vodWeb.stop, a.vodWeb.dirty)
 }
 
 var vodVideoIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{6,}$`)
@@ -179,7 +188,9 @@ function waitFor(pred, ms) {
 window.__vodState = function() {
   if (!player || !window.__vodReady) return [0, 1, 0, window.__vodError || 0];
   var s = player.getPlayerState();
-  var paused = (s === 2 || s === 0 || s === -1 || s === 5) ? 1 : 0;
+  // Only state 1 is really playing. Buffering (3) and unstarted/cued states
+  // must not look like playback, or a paused seek would start the app clock.
+  var paused = (s === 1) ? 0 : 1;
   return [player.getCurrentTime() || 0, paused, 1, window.__vodError || 0];
 };
 window.__vodPlay = async function() {
@@ -204,10 +215,41 @@ window.__vodSeek = function(sec) {
 </script></body></html>`
 
 func (a *App) destroyVODWeb() {
+	if a.vodWeb.stop != nil {
+		close(a.vodWeb.stop)
+	}
 	if a.vodWeb.web != nil {
 		a.vodWeb.web.Destroy()
 	}
 	a.vodWeb = vodWebState{}
+}
+
+// watchVODWeb wakes the native view when the YouTube player's state changes
+// on its own (its own controls clicked, or playback ending) while the app is
+// otherwise idle. Without this a paused app would never run the 200 ms sync
+// and clicks inside the embedded player would not reach the clock or map.
+func (a *App) watchVODWeb(web *mygo.WebView, win *mygo.Window, stop <-chan struct{}, dirty *atomic.Bool) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
+		if web == nil || web.IsDestroyed() {
+			return
+		}
+		if dirty != nil {
+			dirty.Store(true)
+		}
+		if win != nil {
+			func() {
+				defer func() { _ = recover() }()
+				win.Invalidate()
+			}()
+		}
+	}
 }
 
 func (a *App) vodWebReady(p *replaySession) bool {
@@ -282,7 +324,8 @@ func (a *App) syncWorkspaceVODWeb(c *ui.Context, p *replaySession) {
 	now := c.Now()
 	appChanged := a.vodWeb.lastPollKnown && a.vodWeb.lastAppMs >= 0 && math.Abs(p.tMs-a.vodWeb.lastAppMs) > 300
 	playChanged := a.vodWeb.lastPollKnown && a.vodWeb.lastAppPlay != p.clock.isPlaying()
-	if !a.vodWeb.lastPoll.IsZero() && now.Sub(a.vodWeb.lastPoll) < 200*time.Millisecond && !appChanged && !playChanged {
+	dirty := a.vodWeb.dirty != nil && a.vodWeb.dirty.Swap(false)
+	if !dirty && !a.vodWeb.lastPoll.IsZero() && now.Sub(a.vodWeb.lastPoll) < 200*time.Millisecond && !appChanged && !playChanged {
 		return
 	}
 	a.vodWeb.lastPoll = now
@@ -308,6 +351,12 @@ func (a *App) syncWorkspaceVODWeb(c *ui.Context, p *replaySession) {
 		if now.After(a.vodWeb.skipUntil) {
 			if appMoved && math.Abs(webMs-p.tMs) > 700 {
 				a.seekVODWeb(p.tMs)
+				if !appPlaying {
+					// YouTube can start playing a cued video when seekTo is
+					// called. Suppress that for a moment, and keep it paused:
+					// jumping to a round while paused must stay paused.
+					a.vodWeb.suppressPlayUntil = now.Add(1500 * time.Millisecond)
+				}
 			} else if math.Abs(webMs-p.tMs) > 600 {
 				p.clock.seek(webMs, now)
 				p.prepare(webMs)
@@ -325,13 +374,18 @@ func (a *App) syncWorkspaceVODWeb(c *ui.Context, p *replaySession) {
 			p.clock.pause(now)
 			c.AnimationFrame()
 		case !webPaused && !appPlaying && state[2] > 0:
-			p.clock.seek(webMs, now)
-			p.clock.play(now)
-			c.AnimationFrame()
+			if now.Before(a.vodWeb.suppressPlayUntil) {
+				a.pauseVODWeb()
+			} else {
+				p.clock.seek(webMs, now)
+				p.clock.play(now)
+				c.AnimationFrame()
+			}
 		}
 	}
 	a.vodWeb.lastAppPlay = p.clock.isPlaying()
 	a.vodWeb.lastAppMs = p.tMs
+	a.vodWeb.lastWebMs = webMs
 	a.vodWeb.lastPollKnown = true
 }
 

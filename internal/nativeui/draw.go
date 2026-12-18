@@ -335,7 +335,10 @@ func calloutSites(p *replaySession, vp mapViewport) []calloutSite {
 // a muted grey over a dark shadow, skipping labels that would overlap one
 // already drawn and callouts that place outside the drawn map square.
 func drawCalloutRegionNames(p *replaySession, pt *ui.Painter, vp mapViewport) {
-	size := float32(math.Max(9, math.Min(12, vp.size*0.015)))
+	if vp.size < 360 {
+		return
+	}
+	size := float32(math.Max(10, math.Min(13, vp.size*0.016)))
 	drawn := make([]ui.Rect, 0, len(p.mapAsset.Callouts))
 	for i := range p.mapAsset.Callouts {
 		callout := &p.mapAsset.Callouts[i]
@@ -364,8 +367,12 @@ func drawCalloutRegionNames(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			continue
 		}
 		drawn = append(drawn, box)
-		pt.Text(box.X+1, box.Y+1, name, size, ui.Hex(colorBGDeep).Alpha(0.72))
-		pt.Text(box.X, box.Y, name, size, ui.Hex("#e2e8f0").Alpha(0.46))
+		// A small dark plate keeps the name readable over walls, fog and the
+		// light site fills instead of relying on a dim grey on grey.
+		pt.Fill(ui.Rect{X: box.X - 4, Y: box.Y - 1, W: box.W + 8, H: box.H + 2},
+			ui.Hex(colorBGDeep).Alpha(0.66), 3)
+		pt.Text(box.X+1, box.Y+1, name, size, ui.Hex(colorBGDeep).Alpha(0.92))
+		pt.Text(box.X, box.Y, name, size, ui.Hex("#edf2f7").Alpha(0.88))
 	}
 }
 
@@ -1642,16 +1649,16 @@ func drawDeathMarks(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			continue
 		}
 		alpha := float32(killMarkAlpha(mark.ageMs))
-		size := float32(math.Max(5.5, vp.size*0.0085))
+		size := float32(math.Max(6.5, vp.size*0.0100))
 		cx, cy := float32(x), float32(y)
 		col := teamDeathColor(mark.team)
 		// A dim disc under the cross, so a death still reads as a player.
-		fillCircle(pt, cx, cy, size*1.25, col.Alpha(0.12*alpha))
+		fillCircle(pt, cx, cy, size*1.25, col.Alpha(0.18*alpha))
 		cross := &ui.Path{}
 		cross.MoveTo(cx-size, cy-size).LineTo(cx+size, cy+size)
 		cross.MoveTo(cx+size, cy-size).LineTo(cx-size, cy+size)
-		pt.StrokePath(cross, 4.5, ui.Hex(colorBGDeep).Alpha(0.75*alpha))
-		pt.StrokePath(cross, 2.4, col.Alpha(alpha))
+		pt.StrokePath(cross, 5.5, ui.Hex(colorBGDeep).Alpha(0.9*alpha))
+		pt.StrokePath(cross, 3.0, col.Alpha(alpha))
 	}
 }
 
@@ -1719,7 +1726,9 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 		if pv.poseValid {
 			ang := yawToCanvasAngle(p.mapAsset, p.rotation, pv.yaw)
 			if !math.IsNaN(ang) && !math.IsInf(ang, 0) {
-				pt.FillPath(arrowPath(cx, cy, ang, r), ring)
+				arrow := arrowPath(cx, cy, ang, r)
+				pt.StrokePath(arrow, 3.2, ui.Hex(colorBGDeep).Alpha(0.9))
+				pt.FillPath(arrow, ring)
 			}
 		}
 
@@ -1735,7 +1744,7 @@ func drawPlayerIcons(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			size := r * 0.85
 			pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText))
 		}
-		strokeCircle(pt, cx, cy, r, 2.1, col)
+		strokeCircle(pt, cx, cy, r, 2.6, col)
 
 		if p.showHPBars() {
 			drawHpArc(pt, cx, cy, r, pv)
@@ -1775,7 +1784,7 @@ func drawEstimatedPlayerIcon(p *replaySession, pt *ui.Painter, pv *playerVisual,
 		size := r * 0.85
 		pt.Text(cx-r*0.55, cy-size*0.5, initials, size, ui.Hex(colorText))
 	}
-	strokeCircle(pt, cx, cy, r, 2.1, teamRingColor(pv.team))
+	strokeCircle(pt, cx, cy, r, 2.6, teamRingColor(pv.team))
 }
 
 // The hp arc around a player icon's team ring (MAP-25), drawn as drawPlayer in
@@ -2067,7 +2076,7 @@ func drawSpikeGlyph(pt *ui.Painter, cx, cy, radius float32, fill, stroke ui.Colo
 // arrowPath is the facing arrow: a triangle whose tip sits arrowTip beyond
 // radius, as drawArrowHead in src/lib/renderer.ts draws it.
 func arrowPath(cx, cy float32, angle float64, radius float32) *ui.Path {
-	tipDist := radius + 5
+	tipDist := radius + 6.5
 	baseDist := radius - 1
 	const spread = 0.42
 	path := (&ui.Path{})

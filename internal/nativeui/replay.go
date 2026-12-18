@@ -947,13 +947,14 @@ func (a *App) sourceBadgeView(c *ui.Context, source library.ReplaySource) {
 		Tooltip(sourceBadgeDescription(source))
 }
 
-// rotateControl is the visible map-rotation control (HUD-14): the ↻ 90° button
-// that turns the map a quarter turn like R. The map itself shows the rotation,
+// rotateControl is the visible map-rotation control (HUD-14): the ↻ 回転 button
+// that turns the map a quarter turn like R. Saying 回転 (rather than 90°)
+// keeps it from looking like a piece of match data beside the score. The map shows the rotation,
 // so there is no degree read-out painted beside it (F-10); instead the icon
 // takes the accent while the map sits off its canonical orientation, and the
 // tooltip names the angle it is currently at.
 func (a *App) rotateControl(c *ui.Context, p *replaySession) {
-	button := topBarIconPill(c, "rotate-map", uiIconRotate, "90°", "マップを 90° 回転",
+	button := topBarIconPill(c, "rotate-map", uiIconRotate, "回転", "マップを 90° 回転",
 		rotateTooltip(p), p.userRotation%360 != 0).
 		KeyShortcuts(0, ui.KeyR)
 	if button.Clicked() {

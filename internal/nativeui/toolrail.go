@@ -72,6 +72,8 @@ func (a *App) toolRail(c *ui.Context, p *replaySession) {
 			a.toolRailFold(c, true)
 			return
 		}
+		ui.Text(c, "ツール").FontSize(fontSizeMeta).Bold().
+			TextColor(ui.Hex(colorTextMuted)).Tooltip("作戦ツールバー")
 		a.toolRailToolButton(c, p, tacticalTools[0])
 		a.toolRailUnifiedLineButton(c, p)
 		a.toolRailToolButton(c, p, tacticalTools[4])

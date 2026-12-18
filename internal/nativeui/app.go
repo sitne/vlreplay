@@ -809,13 +809,6 @@ func (a *App) resolveMap(mapURL, mapName string) *assets.MapAsset {
 	return nil
 }
 
-func (a *App) loadMinimap(m *assets.MapAsset) *ui.Bitmap {
-	if m == nil || m.DisplayIconPath == nil {
-		return nil
-	}
-	return a.loadAssetBitmap(*m.DisplayIconPath)
-}
-
 // vlrr assets are PNG and v2t assets WebP; the blank x/image/webp import registers that decoder.
 func (a *App) loadAssetBitmap(assetPath string) *ui.Bitmap {
 	rel := strings.TrimPrefix(assetPath, "/assets/")

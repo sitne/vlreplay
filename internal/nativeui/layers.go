@@ -238,9 +238,9 @@ func tracerAlpha(ageMs float64) float64 {
 // renderer.ts.
 func coneAlphaRange(team string) (start, end float64) {
 	if team == teamAttacker {
-		return 0.36, 0.03
+		return 0.11, 0.012
 	}
-	return 0.34, 0.03
+	return 0.10, 0.012
 }
 
 // trailColor is a team's trail stroke colour (TEAM_COLORS[team].trail): the
@@ -291,6 +291,9 @@ func drawVisionCones(p *replaySession, pt *ui.Painter, vp mapViewport) {
 			From:  col.Alpha(float32(start)),
 			To:    col.Alpha(float32(end)),
 		})
+		// A thin team-coloured edge makes the fan read as "where this player
+		// is looking" rather than as a coloured zone or ability area.
+		pt.StrokePath(path, 1.15, col.Alpha(0.46))
 	}
 }
 

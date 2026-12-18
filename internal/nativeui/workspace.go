@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/sitne/vlreplay/internal/decision2"
+	"github.com/sitne/vlreplay/internal/replay"
 	"github.com/sitne/vlreplay/internal/tactical"
 )
 
@@ -37,9 +38,13 @@ type workspaceState struct {
 	boards    []*replaySession
 	activeDoc int
 	layout    workspaceLayout
-	aiBusy    bool
-	aiResult  *decision2.FrameDecision
-	aiErr     string
+	// vodShare is the split percentage the VOD pane takes; the divider writes
+	// it directly. vodShareUser keeps a drag across tab switches.
+	vodShare     float32
+	vodShareUser bool
+	aiBusy       bool
+	aiResult     *decision2.FrameDecision
+	aiErr        string
 }
 
 func workspaceHasVOD(p *replaySession) bool {
@@ -65,6 +70,22 @@ func (a *App) beginWorkspaceForMatch(p *replaySession) {
 	a.workspace = workspaceState{match: p, active: workspaceHasVOD(p), layout: workspaceDocumentFocus}
 	if a.workspace.active {
 		a.workspace.layout = workspaceSplit
+		a.workspace.vodShare = workspaceDefaultVODShare(false)
+	}
+}
+
+// workspaceDefaultVODShare gives the video the larger half while watching the
+// match, and leaves a board more room for its palette. A user drag overrides it.
+func workspaceDefaultVODShare(boardActive bool) float32 {
+	if boardActive {
+		return 38
+	}
+	return 46
+}
+
+func (ws *workspaceState) applyDefaultShare() {
+	if !ws.vodShareUser {
+		ws.vodShare = workspaceDefaultVODShare(ws.activeDoc != 0)
 	}
 }
 
@@ -126,6 +147,7 @@ func (a *App) openBoardDocument(board *tactical.StratBoard, keepMatch bool) {
 		offset = 1
 	}
 	ws.activeDoc = idx + offset
+	ws.applyDefaultShare()
 	a.rep = ws.boards[idx]
 	a.screen = screenReplay
 	a.stratPicker.open = false
@@ -148,6 +170,7 @@ func (a *App) selectWorkspaceDoc(c *ui.Context, index int) {
 	}
 	a.pauseVODWeb()
 	ws.activeDoc = index
+	ws.applyDefaultShare()
 	a.rep = docs[index]
 	a.screen = screenReplay
 	a.errMsg = ""
@@ -171,7 +194,7 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 	if ws.match == nil || len(docs) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().Padding(4, 10).Gap(6).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Padding(5, 12).Gap(8).AlignItems(ui.Center).
 		Background(ui.Hex(colorBGPanel).Alpha(0.72)).
 		Children(func() {
 			ui.Text(c, "WORKSPACE").FontSize(fontSizeSmall).Bold().
@@ -187,10 +210,11 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 					}
 				}
 				btn := ui.Button(c.Key(fmt.Sprintf("workspace-doc-%d", i)), label).
-					FontSize(fontSizeMeta).Padding(3, spaceS).Radius(4).
+					FontSize(fontSizeBody).Padding(6, 10).Radius(6).MinHeight(34).
 					Tooltip(title)
 				if i == ws.activeDoc {
-					btn = btn.Background(ui.Hex(colorAccentStrong).Alpha(0.22)).
+					btn = btn.Background(ui.Hex(colorAccentStrong).Alpha(0.28)).
+						Border(1, ui.Hex(colorAccentStrong).Alpha(0.55)).
 						TextColor(ui.Hex(colorText))
 				}
 				if btn.Clicked() {
@@ -198,7 +222,7 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 				}
 			}
 			add := ui.Button(c.Key("workspace-add-board"), "＋ ボード").
-				FontSize(fontSizeMeta).Padding(3, spaceS).Radius(4).
+				FontSize(fontSizeBody).Padding(6, 10).Radius(6).MinHeight(34).
 				Tooltip("現在のラウンドから戦術ボードを作成")
 			if add.Clicked() {
 				_ = a.createBoardFromVODRound(ws.match)
@@ -211,16 +235,18 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 					label string
 					tip   string
 				}{
-					{"workspace-layout-split", "分割", "VOD とドキュメントを左右に表示"},
-					{"workspace-layout-doc", "集中", "VOD を隠してドキュメントを広く表示"},
-					{"workspace-layout-video", "VOD", "VOD を大きく表示"},
+					{"workspace-layout-split", "並べて表示", "動画と地図を左右に表示（境界をドラッグで幅調整）"},
+					{"workspace-layout-doc", "地図を広く", "動画を隠して地図だけを大きく表示"},
+					{"workspace-layout-video", "動画を広く", "地図を隠して動画だけを大きく表示"},
 				}
 				for i, l := range layouts {
 					b := ui.Button(c.Key(l.key), l.label).
-						FontSize(fontSizeMeta).Padding(3, spaceS).Radius(4).
+						FontSize(fontSizeBody).Padding(6, 10).Radius(6).MinHeight(34).
 						Tooltip(l.tip)
 					if int(ws.layout) == i {
-						b = b.Background(ui.Hex(colorBGCard))
+						b = b.Background(ui.Hex(colorAccentStrong).Alpha(0.28)).
+							Border(1, ui.Hex(colorAccentStrong).Alpha(0.55)).
+							TextColor(ui.Hex(colorText))
 					}
 					if b.Clicked() {
 						ws.layout = workspaceLayout(i)
@@ -284,7 +310,11 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 	}
 	cw, ch := c.Size()
 	if maxW <= 0 {
-		maxW = cw - 28
+		if ws.layout == workspaceSplit {
+			maxW = cw - 44
+		} else {
+			maxW = cw - 28
+		}
 	}
 	w, h := fitWorkspaceVideo(maxW, ch-190)
 	if ws.layout == workspaceVideoFocus {
@@ -298,12 +328,24 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 			ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "VOD").FontSize(fontSizeSmall).Bold().
 					TextColor(ui.Hex(colorAccentStrong))
+				if webActive {
+					ui.Text(c, "YouTube").FontSize(fontSizeSmall).
+						TextColor(ui.Hex(colorTextMuted))
+				}
 				ui.Spacer(c)
-				ui.Text(c, formatVODClock(sec)).FontSize(fontSizeMeta).Bold().
+				if ws.layout == workspaceSplit && w >= 500 {
+					ui.Text(c, "↔ 境界をドラッグで幅調整").FontSize(fontSizeSmall).
+						TextColor(ui.Hex(colorTextMuted))
+				}
+				ui.Text(c, formatVODClock(sec)).FontSize(fontSizeBody).Bold().
 					TextColor(ui.Hex(colorText)).Label("VOD タイムスタンプ " + formatVODClock(sec))
 			})
 			if webActive {
-				ui.WebView(c, a.vodWeb.web).Width(w).Height(h).Radius(4)
+				// A WebView stretches to its container; without a fixed-size Box it
+				// would eat the whole pane height and crush the controls below it.
+				ui.Box(c).Width(w).Height(h).Shrink(0).Radius(4).Clip().Children(func() {
+					ui.WebView(c, a.vodWeb.web).Fill()
+				})
 			} else if bitmap != nil {
 				ui.Image(c, bitmap).Width(w).Height(h).Radius(4)
 			} else {
@@ -344,85 +386,156 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 				})
 			}
 			now := c.Now()
-			playing := p.clock.isPlaying()
-			ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
-				playLabel := "再生"
-				if playing {
-					playLabel = "一時停止"
-				}
-				play := ui.Button(c.Key("workspace-vod-play"), playLabel).
-					FontSize(fontSizeMeta).Padding(2, spaceS).Radius(4)
-				if play.Clicked() {
-					started := true
-					if webActive {
-						if playing {
-							a.pauseVODWeb()
-						} else {
-							started = a.playVODWeb()
-						}
-					}
+			if !webActive {
+				playing := p.clock.isPlaying()
+				ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
+					playLabel := "再生"
 					if playing {
+						playLabel = "一時停止"
+					}
+					play := ui.Button(c.Key("workspace-vod-play"), playLabel).
+						FontSize(fontSizeBody).Padding(5, 10).Radius(6).MinHeight(32)
+					if play.Clicked() {
+						if playing {
+							p.clock.pause(now)
+						} else {
+							p.clock.play(now)
+						}
+						c.Invalidate()
+					}
+					seekMs := float64(p.tMs)
+					slider := ui.Slider(c, &seekMs, 0, p.durationMs).
+						Grow(1).MinWidth(90).Label("VOD シーク").
+						Tooltip("VOD の再生位置")
+					if slider.Changed() {
 						p.clock.pause(now)
-					} else if started {
-						p.clock.play(now)
+						p.clock.seek(seekMs, now)
+						p.prepare(seekMs)
+						c.Invalidate()
 					}
-					c.Invalidate()
-				}
-				seekMs := float64(p.tMs)
-				slider := ui.Slider(c, &seekMs, 0, p.durationMs).
-					Grow(1).MinWidth(90).Label("VOD シーク").
-					Tooltip("VOD の再生位置")
-				if slider.Changed() {
-					p.clock.pause(now)
-					p.clock.seek(seekMs, now)
-					p.prepare(seekMs)
-					if webActive {
-						a.pauseVODWeb()
-						a.seekVODWeb(seekMs)
-					}
-					c.Invalidate()
-				}
-			})
-			ui.Row(c).FillWidth().Gap(spaceXS).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "R"+strconvItoa(roundNumberAt(p))).FontSize(fontSizeSmall).
+				})
+			}
+			ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "R"+strconvItoa(roundNumberAt(p))).FontSize(fontSizeBody).Bold().
 					TextColor(ui.Hex(colorTextMuted))
+				if webActive {
+					playLabel := "再生"
+					if p.clock.isPlaying() {
+						playLabel = "一時停止"
+					}
+					play := ui.Button(c.Key("workspace-vod-play"), playLabel).
+						FontSize(fontSizeBody).Padding(5, 10).Radius(6).MinHeight(32).
+						Tooltip("YouTubeプレーヤーを再生 / 一時停止")
+					if play.Clicked() {
+						if p.clock.isPlaying() {
+							a.pauseVODWeb()
+							p.clock.pause(now)
+						} else if a.playVODWeb() {
+							p.clock.play(now)
+						}
+						c.Invalidate()
+					}
+				}
 				ui.Spacer(c)
 				aiLabel := "AIでHUD確認"
 				if ws.aiBusy {
 					aiLabel = "AI確認中…"
 				}
 				ai := ui.Button(c.Key("workspace-ai-hud"), aiLabel).
-					FontSize(fontSizeMeta).Padding(2, spaceS).Radius(4).
-					Tooltip("Gemini Decision 2 でこのフレームのスコア・タイマー・スパイクを確認")
+					FontSize(fontSizeBody).Padding(5, 10).Radius(6).MinHeight(32).
+					Tooltip("いま映っているHUDのスコア・タイマー・スパイクをAIが読み取ります")
 				if ai.Clicked() {
 					a.runWorkspaceAIHUD(c, p)
 				}
 				if st.source != "" {
 					ui.Text(c, formatVODClock(sec)+" / "+formatVODClock(p.durationMs/1000)).
-						FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+						FontSize(fontSizeBody).TextColor(ui.Hex(colorTextMuted))
 				}
 			})
 			if result := ws.aiResult; result != nil {
 				text := aiHUDResultText(result)
-				ui.Text(c, text).FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted)).
+				ui.Text(c, text).FontSize(fontSizeBody).TextColor(ui.Hex(colorText)).
 					SingleLine().Ellipsis("…").MaxWidth(w)
 			} else if ws.aiErr != "" {
-				ui.Text(c, "AI: "+ws.aiErr).FontSize(fontSizeSmall).
+				ui.Text(c, "AI: "+ws.aiErr).FontSize(fontSizeBody).
 					TextColor(ui.Hex(colorWarn)).MaxWidth(w)
 			}
 			if a.vodWeb.err != "" {
-				ui.Text(c, "YouTube: "+a.vodWeb.err).FontSize(fontSizeSmall).
+				ui.Text(c, "YouTube: "+a.vodWeb.err).FontSize(fontSizeBody).
 					TextColor(ui.Hex(colorWarn)).MaxWidth(w)
 			}
+			a.workspaceRoundList(c, p)
 		})
 }
+
+// workspaceRoundList fills the space under the video with the thing a human
+// actually needs there: a readable jump list of rounds. It replaces the old
+// dead area below a small frame; the round rail along the bottom stays for
+// glanceable match flow, while this list is the near-the-video navigator.
+func (a *App) workspaceRoundList(c *ui.Context, p *replaySession) {
+	if p == nil || p.bundle == nil || len(p.bundle.Rounds) == 0 {
+		return
+	}
+	now := c.Now()
+	ui.Column(c).FillWidth().Grow(1).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "ラウンド").FontSize(fontSizeBody).Bold().
+				TextColor(ui.Hex(colorText))
+			ui.Spacer(c)
+			ui.Textf(c, "%d / %d", p.roundIndex+1, len(p.bundle.Rounds)).
+				FontSize(fontSizeSmall).TextColor(ui.Hex(colorTextMuted))
+		})
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for index := range p.bundle.Rounds {
+					round := &p.bundle.Rounds[index]
+					outcome := roundOutcomeOf(round)
+					active := index == p.roundIndex
+					length := float64(round.EndMs-round.ResetMs) / 1000
+					row := ui.Row(c.Key(workspaceRoundKey{index})).FillWidth().Height(34).
+						Padding(0, 8).Gap(8).Radius(5).AlignItems(ui.Center).
+						Cursor(ui.CursorPointer).Role(ui.RoleButton).
+						Label(fmt.Sprintf("ラウンド%d %s %s", round.RoundNumber+1, outcome.winLabel, replay.FormatClock(length))).
+						Tooltip(fmt.Sprintf("ラウンド%d へ移動", round.RoundNumber+1))
+					if active {
+						row = row.Background(ui.Hex(colorAccentStrong).Alpha(0.20)).
+							Border(1, ui.Hex(colorAccentStrong).Alpha(0.75))
+					} else {
+						row = row.Background(ui.Hex(colorBGCard).Alpha(0.55)).
+							Border(1, ui.Hex(colorTextMuted).Alpha(0.14))
+					}
+					row.Children(func() {
+						ui.Box(c).Width(3).Height(18).Radius(2).
+							Background(ui.Hex(outcome.winColorHex()))
+						numberColor := ui.Hex(colorTextMuted)
+						if active {
+							numberColor = ui.Hex(colorAccentStrong)
+						}
+						ui.Textf(c, "R%d", round.RoundNumber+1).FontSize(fontSizeBody).Bold().
+							TextColor(numberColor)
+						ui.Text(c, outcome.winLabel).FontSize(fontSizeSmall).
+							TextColor(ui.Hex(colorTextMuted))
+						ui.Spacer(c)
+						ui.Text(c, replay.FormatClock(length)).FontSize(fontSizeSmall).
+							TextColor(ui.Hex(colorTextMuted))
+					})
+					if row.Clicked() {
+						p.seekTo(float64(round.ResetMs), now, c)
+					}
+				}
+			})
+		})
+	})
+}
+
+type workspaceRoundKey struct{ index int }
 
 func aiHUDResultText(d *decision2.FrameDecision) string {
 	if d == nil {
 		return ""
 	}
 	if !d.IsLiveMatch {
-		return fmt.Sprintf("AI @ %s: ライブHUDではありません (%.2f)", formatVODClock(d.TimestampSec), d.LiveProb)
+		return fmt.Sprintf("AI %s: 試合画面ではありません", formatVODClock(d.TimestampSec))
 	}
 	score := "?-?"
 	if d.LeftScore != nil && d.RightScore != nil {
@@ -436,8 +549,8 @@ func aiHUDResultText(d *decision2.FrameDecision) string {
 	if d.SpikePlanted {
 		spike = "スパイク設置"
 	}
-	return fmt.Sprintf("AI @ %s: %s / %s / %s (%.2f) · %d tok $%.5f",
-		formatVODClock(d.TimestampSec), score, clock, spike, d.LiveProb, d.InputTokens, d.CostUSD)
+	return fmt.Sprintf("AI %s: %s / %s / %s",
+		formatVODClock(d.TimestampSec), score, clock, spike)
 }
 
 // cropWorkspaceHUD cuts the top-center broadcast scoreboard (the same 44% x
@@ -644,20 +757,31 @@ func (a *App) workspaceView(c *ui.Context) {
 			ui.Box(c).Grow(1).Children(func() { a.replayView(c) })
 			return
 		}
-		_, contentH := c.Size()
 		switch ws.layout {
 		case workspaceVideoFocus:
 			ui.Row(c).Grow(1).FillWidth().Padding(0, 10, 10, 10).Children(func() {
 				a.workspaceVODPane(c, ws.match, 0)
 			})
 		case workspaceSplit:
+			defaultShare := workspaceDefaultVODShare(ws.activeDoc != 0)
 			contentW, _ := c.Size()
-			vidW := workspaceSplitVideoWidth(contentW, contentH, ws.activeDoc != 0)
-			ui.Row(c).Grow(1).FillWidth().Gap(8).Padding(0, 10, 10, 10).
-				AlignItems(ui.Stretch).Children(func() {
-				a.workspaceVODPane(c, ws.match, vidW)
-				ui.Box(c).Grow(1).Children(func() { a.replayView(c) })
-			})
+			vidW := contentW*ws.vodShare/100 - 40
+			if vidW < 220 {
+				vidW = 220
+			}
+			split := ui.SplitPercent(c, &ws.vodShare, func() {
+				ui.Box(c).Fill().Padding(0, 10, 6, 10).Children(func() {
+					a.workspaceVODPane(c, ws.match, vidW)
+				})
+			}, func() {
+				ui.Box(c).Fill().Padding(0, 6, 10, 10).Children(func() {
+					a.replayView(c)
+				})
+			}).Grow(1).FillWidth().SplitReset(defaultShare)
+			if split.Changed() {
+				ws.vodShareUser = true
+				c.Invalidate()
+			}
 		default:
 			ui.Box(c).Grow(1).Children(func() { a.replayView(c) })
 		}

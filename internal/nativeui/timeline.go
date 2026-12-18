@@ -198,9 +198,12 @@ func (a *App) roundTiles(c *ui.Context, p *replaySession, now time.Time) {
 		// They share the tile row rather than taking a row of their own, so the
 		// map keeps its height at the 960×600 floor.
 		verticalRule(c)
-		size, iconSize := float32(26), float32(15)
+		ui.Text(c, "表示").FontSize(fontSizeMeta).Bold().
+			TextColor(ui.Hex(colorTextMuted)).
+			Tooltip("地図に重ねる表示レイヤー（視界・トレーサー・コールアウトなど）")
+		size, iconSize := float32(28), float32(16)
 		if compact {
-			size, iconSize = 22, 13
+			size, iconSize = 24, 14
 		}
 		a.displayLayerToggles(c, size, iconSize)
 	})

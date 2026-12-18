@@ -33,7 +33,7 @@ func TestWorkspaceShowsMatchAndBoardTabsWithoutLeaving(t *testing.T) {
 	if !a.workspace.active || a.workspace.layout != workspaceSplit {
 		t.Fatalf("workspace active=%v layout=%v, want active split", a.workspace.active, a.workspace.layout)
 	}
-	for _, want := range []string{"WORKSPACE", "試合", "＋ ボード", "分割", "集中", "VOD"} {
+	for _, want := range []string{"WORKSPACE", "試合", "＋ ボード", "並べて表示", "地図を広く", "動画を広く"} {
 		if !tt.HasText(want) {
 			t.Errorf("workspace tab bar has no %q; texts: %q", want, tt.Texts())
 		}
@@ -58,19 +58,19 @@ func TestWorkspaceShowsMatchAndBoardTabsWithoutLeaving(t *testing.T) {
 	}
 	// Focus the document pane, then back to split; the match and board docs
 	// remain loaded.
-	if err := tt.Click("集中"); err != nil {
+	if err := tt.Click("地図を広く"); err != nil {
 		t.Fatalf("click document focus: %v", err)
 	}
 	tt.Frame()
 	if a.workspace.layout != workspaceDocumentFocus {
-		t.Fatalf("layout after 集中 = %v, want document focus", a.workspace.layout)
+		t.Fatalf("layout after 地図を広く = %v, want document focus", a.workspace.layout)
 	}
-	if err := tt.Click("分割"); err != nil {
+	if err := tt.Click("並べて表示"); err != nil {
 		t.Fatalf("click split: %v", err)
 	}
 	tt.Frame()
 	if a.workspace.layout != workspaceSplit {
-		t.Fatalf("layout after 分割 = %v, want split", a.workspace.layout)
+		t.Fatalf("layout after 並べて表示 = %v, want split", a.workspace.layout)
 	}
 	// Switching back to the match tab returns the original replay/VOD session,
 	// not a newly constructed screen.
@@ -89,7 +89,7 @@ func TestWorkspaceShowsMatchAndBoardTabsWithoutLeaving(t *testing.T) {
 func TestWorkspaceVideoFocusHidesDocumentButKeepsItLoaded(t *testing.T) {
 	a, tt := newWorkspaceTestApp(t)
 	tt.Frame()
-	if err := tt.Click("VOD"); err != nil {
+	if err := tt.Click("動画を広く"); err != nil {
 		t.Fatalf("click VOD focus: %v", err)
 	}
 	tt.Frame()
@@ -138,7 +138,19 @@ func TestAIHUDResultText(t *testing.T) {
 	if !strings.Contains(got, "6-8") || !strings.Contains(got, "0:43") || !strings.Contains(got, "スパイクなし") {
 		t.Errorf("AI HUD text = %q, want score 6-8, clock 0:43 and no spike", got)
 	}
-	if text := aiHUDResultText(&decision2.FrameDecision{IsLiveMatch: false}); !strings.Contains(text, "ライブHUDではありません") {
+	if strings.Contains(got, "tok") || strings.Contains(got, "$") {
+		t.Errorf("AI HUD text leaks developer telemetry: %q", got)
+	}
+	if text := aiHUDResultText(&decision2.FrameDecision{IsLiveMatch: false}); !strings.Contains(text, "試合画面ではありません") {
 		t.Errorf("non-live AI text = %q", text)
+	}
+}
+
+func TestWorkspaceDefaultVODShare(t *testing.T) {
+	if got := workspaceDefaultVODShare(false); got != 46 {
+		t.Errorf("match default VOD share = %v, want 46%%", got)
+	}
+	if got := workspaceDefaultVODShare(true); got != 38 {
+		t.Errorf("board default VOD share = %v, want 38%%", got)
 	}
 }

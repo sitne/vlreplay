@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,18 +15,19 @@ import (
 type vodPreviewState struct {
 	open bool
 	// size is 1 + an index into vodPreviewSizes; zero is the default size.
-	size      int
-	attached  string
-	input     string
-	sessionID string
-	source    string
-	local     bool
-	startSec  float64
-	decoder   *vod.PreviewDecoder
-	bitmap    *ui.Bitmap
-	frameKey  int64
-	frameSec  float64
-	err       string
+	size       int
+	attached   string
+	input      string
+	sessionID  string
+	source     string
+	local      bool
+	startSec   float64
+	decoder    *vod.PreviewDecoder
+	bitmap     *ui.Bitmap
+	frameImage *image.RGBA
+	frameKey   int64
+	frameSec   float64
+	err        string
 }
 
 // vodPreviewSizes are the floating VOD preview's selectable 16:9 widths. The
@@ -173,6 +175,7 @@ func (a *App) stopVODPreviewDecoder() {
 		a.vodPreview.decoder = nil
 	}
 	a.vodPreview.bitmap = nil
+	a.vodPreview.frameImage = nil
 	a.vodPreview.frameKey = 0
 	a.vodPreview.frameSec = 0
 }
@@ -273,6 +276,7 @@ func (a *App) vodPreviewFrame(sec float64) *ui.Bitmap {
 		st.bitmap.Update(img)
 	}
 	st.frameKey = key
+	st.frameImage = img
 	st.frameSec = float64(key) / 1000
 	st.err = ""
 	return st.bitmap
@@ -280,6 +284,11 @@ func (a *App) vodPreviewFrame(sec float64) *ui.Bitmap {
 
 func (a *App) vodPreviewControl(c *ui.Context, p *replaySession) {
 	if p == nil || p.bundle == nil {
+		return
+	}
+	if a.workspace.active && a.workspace.match == p {
+		// The workspace owns the VOD pane; its layout buttons replace the old
+		// floating preview toggle.
 		return
 	}
 	word := "VOD 映像"
@@ -305,6 +314,11 @@ func (a *App) vodPreviewControl(c *ui.Context, p *replaySession) {
 
 func (a *App) vodPreviewPanel(c *ui.Context, p *replaySession) {
 	if !a.vodPreview.open || p == nil || p.bundle == nil {
+		return
+	}
+	if a.workspace.active && a.workspace.match != nil {
+		// A workspace renders the VOD in its own pane instead of floating over
+		// the map, so the same video is never shown twice.
 		return
 	}
 	a.syncVODPreview(p)

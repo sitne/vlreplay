@@ -78,6 +78,11 @@ func main() {
 		case "vod":
 			os.Exit(runVODCLI(os.Args[2:], defaultVODCLIDeps()))
 			return
+		case "decision2":
+			if err := runDecision2CLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "sync-assets":
 			if err := runSyncAssetsCLI(os.Args[2:]); err != nil {
 				log.Fatal(err)

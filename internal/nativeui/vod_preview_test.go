@@ -190,11 +190,17 @@ func TestVODPreviewCreatesTacticalBoardForCurrentRound(t *testing.T) {
 		t.Fatalf("click create board: %v", err)
 	}
 	tt.Frame()
-	if a.vodPreview.open {
-		t.Error("the VOD preview stayed open after switching to its board")
-	}
 	if a.rep == nil || a.rep.stratBoard == nil {
 		t.Fatal("clicking the board button did not open a strat board")
+	}
+	if !a.workspace.active || a.workspace.match == nil {
+		t.Fatal("creating a board from the VOD did not keep the match in the workspace")
+	}
+	if a.workspace.match == a.rep {
+		t.Fatal("the board should be the active document after creation")
+	}
+	if len(a.workspace.boards) != 1 {
+		t.Fatalf("workspace boards = %d, want 1", len(a.workspace.boards))
 	}
 	board := a.rep.stratBoard
 	if !strings.Contains(board.Title, p.mapName) || !strings.Contains(board.Title, "(VOD)") {

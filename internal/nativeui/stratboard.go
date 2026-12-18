@@ -88,12 +88,20 @@ func (a *App) CreateAndOpenStratBoard(title, mapKey, side string) (*tactical.Str
 	return board, nil
 }
 
-// OpenStratBoard opens an existing StratBoard in the replay canvas without any
-// replay bundle, reusing the left tool rail, palettes, presets, and camera.
+// OpenStratBoard opens an existing StratBoard in the workspace. When called
+// while a match is open the board becomes a linked document beside the match;
+// from the library it is a standalone board with no VOD pane.
 func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 	if board == nil {
 		return
 	}
+	keepMatch := a.workspace.match != nil && a.screen == screenReplay
+	a.openBoardDocument(board, keepMatch)
+}
+
+// newStratBoardSession builds the board document's in-memory session. It has
+// no replay bundle, reusing the left tool rail, palettes, presets, and camera.
+func (a *App) newStratBoardSession(board *tactical.StratBoard) *replaySession {
 	a.migrateStratBoardColors(board)
 	tactical.NormalizeBoard(board)
 	m := a.resolveMap(board.MapKey, board.MapName)
@@ -154,13 +162,7 @@ func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 	}
 	a.attachShare(p)
 	a.applyDisplayPrefs(p)
-
-	a.rep = p
-	a.screen = screenReplay
-	a.stratPicker.open = false
-	a.errMsg = ""
-	a.announce("戦術ボードを開きました: " + board.Title)
-	a.publishShare(p)
+	return p
 }
 
 // migrateStratBoardColors moves saved boards onto the per-agent colour scheme:

@@ -40,11 +40,12 @@ VALORANT の 2D リプレイビューア／コーチングツールです。**Ty
 
 ```powershell
 vlreplay.exe                          # デスクトップ（ネイティブ UI）
-vlreplay.exe --version                # バージョン表示（"vlreplay 0.8.8"）
+vlreplay.exe --version                # バージョン表示（"vlreplay 0.8.9"）
 vlreplay.exe version                  # 同上（サブコマンド形式）
 vlreplay.exe mcp                      # MCP サーバ（stdio）
 vlreplay.exe scouting <analyze|inspect|lint|export> ...  # スカウティング CLI
 vlreplay.exe sync-assets --out <dir>  # VALORANT アセットの事前取得（リリースビルド用）
+vlreplay.exe decision2 scan --video <mp4> [--step 75]  # Gemini Decision 2 で HUD を粗スキャンしラウンド候補を表示
 ```
 
 デスクトップの起動フック（スモークテスト・スクリーンショット自動化用）: `--replay <id>`、`-t <ms>`、`--drawer`、`--picker library|import`、`--export`、`--help`、`--palette`、`--settings`、`--detail`。位置引数の `.vrf` は起動時に開きます。
@@ -75,9 +76,9 @@ go tool mygo build -skip-installer -platform windows/amd64 -o build
 
 ## バージョン
 
-- **単一の正はリポジトリ直下の [`VERSION`](VERSION)**（現在 `0.8.8`）。`main.go` が `go:embed` して `appVersion` に使い、`vlreplay --version`・アプリ内アップデータが同じ値を使います。
+- **単一の正はリポジトリ直下の [`VERSION`](VERSION)**（現在 `0.8.9`）。`main.go` が `go:embed` して `appVersion` に使い、`vlreplay --version`・アプリ内アップデータが同じ値を使います。
 - `mygo.json` の `version`（PE の FileVersion）と `packaging/vlreplay.iss` の既定 `AppVersion`（手動 ISCC 実行時のみ）は `VERSION` と一致していなければ [`main_test.go`](main_test.go) の `TestVersionSingleSource` が失敗します。
-- リリースタグは `v` + `VERSION`（例 `v0.8.8`）。GitHub Actions のリリースワークフローがタグと `VERSION` の一致を検証してからビルドします。
+- リリースタグは `v` + `VERSION`（例 `v0.8.9`）。GitHub Actions のリリースワークフローがタグと `VERSION` の一致を検証してからビルドします。
 - バージョンを上げるときは `VERSION` を書き換えてコミットし、`vX.Y.Z` タグを push します（`mygo.json` / `.iss` の既定値も同じコミットで更新）。
 
 ## セキュリティ / 信頼モデル

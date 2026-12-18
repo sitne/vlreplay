@@ -323,7 +323,11 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		return
 	}
 	if !c.FocusTakesText() && c.Shortcut(ui.Shift, ui.KeyV) && !c.ShortcutRepeated() {
-		a.toggleVODPreview(p)
+		if a.workspace.active && a.workspace.match != nil {
+			a.toggleWorkspaceVODLayout()
+		} else {
+			a.toggleVODPreview(p)
+		}
 		c.Invalidate()
 		return
 	}

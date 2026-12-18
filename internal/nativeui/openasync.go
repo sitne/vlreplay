@@ -224,6 +224,7 @@ func (a *App) openFailed(id string, err error) {
 	msg := friendlyReplayError(err)
 	a.errMsg = msg
 	a.screen = screenLibrary
+	a.resetWorkspace()
 	a.rep = nil
 	a.notifyError("リプレイを開けませんでした", msg)
 	if a.summary(id) == nil {
@@ -299,6 +300,7 @@ func (a *App) loadOpenedReplay(id string, summary *library.ReplaySummary) (*load
 // the app's icon caches, and switching the screen to the replay. A payload the
 // loader could not parse keeps the explanation screen replay.go builds.
 func (a *App) adoptOpenedReplay(data *loadedReplay) {
+	a.resetWorkspace()
 	if a.assets != nil && (a.meta == nil || !metaHasLocalMapArt(a.meta)) {
 		if refreshed, err := a.assets.Reload(); err == nil && refreshed != nil {
 			a.setMeta(refreshed)
@@ -363,6 +365,7 @@ func (a *App) adoptOpenedReplay(data *loadedReplay) {
 		a.applyDisplayPrefs(sess)
 		a.rep = sess
 		a.screen = screenReplay
+		a.workspace = workspaceState{}
 		a.recordReplayOpened(id)
 		a.publishShare(sess)
 		return
@@ -391,6 +394,7 @@ func (a *App) adoptOpenedReplay(data *loadedReplay) {
 	a.applyDisplayPrefs(sess)
 	a.rep = sess
 	a.screen = screenReplay
+	a.beginWorkspaceForMatch(sess)
 	a.recordReplayOpened(id)
 	a.publishShare(sess)
 }

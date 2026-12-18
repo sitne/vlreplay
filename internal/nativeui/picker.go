@@ -494,6 +494,7 @@ func (a *App) pickerApplyOps() {
 			a.picker.notice = fmt.Sprintf("リプレイを削除しました: %s", title)
 			a.picker.err = ""
 			if a.rep != nil && a.rep.id == id {
+				a.resetWorkspace()
 				a.rep = nil
 				a.screen = screenLibrary
 			}

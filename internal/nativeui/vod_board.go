@@ -36,9 +36,9 @@ func (a *App) createBoardFromVODRound(p *replaySession) error {
 	if err := a.stratBoardStore().Save(draft.Board); err != nil {
 		return err
 	}
-	// The board has no replay bundle of its own, so the floating VOD preview
-	// would be left showing a stale session. Close it before switching.
-	a.closeVODPreview()
-	a.OpenStratBoard(draft.Board)
+	// Keep the match session beside the board: the VOD pane and the Board tab
+	// are documents in one workspace, so creating a board never closes the VOD.
+	a.ensureWorkspaceMatch(p)
+	a.openBoardDocument(draft.Board, true)
 	return nil
 }

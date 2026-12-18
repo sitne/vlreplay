@@ -110,7 +110,8 @@ type App struct {
 	shell   shellState
 	palette paletteState
 
-	screen screen
+	screen    screen
+	workspace workspaceState
 
 	items         []library.ReplaySummary
 	list          ui.ListState
@@ -324,7 +325,11 @@ func (a *App) View(c *ui.Context) {
 				return
 			}
 			if a.screen == screenReplay && a.rep != nil {
-				a.replayView(c)
+				if a.workspace.active && a.workspace.match != nil {
+					a.workspaceView(c)
+				} else {
+					a.replayView(c)
+				}
 			} else {
 				a.libraryView(c)
 			}
@@ -448,6 +453,7 @@ func (a *App) applyPending() {
 	if a.pendingClose {
 		a.pendingClose = false
 		a.closeVODPreview()
+		a.resetWorkspace()
 		if a.rep != nil {
 			a.lastReplayID = a.rep.id
 		}

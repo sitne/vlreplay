@@ -158,6 +158,7 @@ func (a *App) toggleVODPreview(p *replaySession) {
 }
 
 func (a *App) closeVODPreview() {
+	a.destroyVODWeb()
 	a.stopVODPreviewDecoder()
 	a.vodPreview.open = false
 	a.vodPreview.attached = ""

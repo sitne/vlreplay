@@ -69,6 +69,7 @@ func (a *App) beginWorkspaceForMatch(p *replaySession) {
 }
 
 func (a *App) resetWorkspace() {
+	a.destroyVODWeb()
 	for _, b := range a.workspace.boards {
 		if b != nil && b.stratBoard != nil {
 			a.saveStratBoard(b)
@@ -145,6 +146,7 @@ func (a *App) selectWorkspaceDoc(c *ui.Context, index int) {
 	if ws.match != nil && ws.match.clock.isPlaying() {
 		ws.match.clock.pause(c.Now())
 	}
+	a.pauseVODWeb()
 	ws.activeDoc = index
 	a.rep = docs[index]
 	a.screen = screenReplay
@@ -222,6 +224,12 @@ func (a *App) workspaceTabBar(c *ui.Context) {
 					}
 					if b.Clicked() {
 						ws.layout = workspaceLayout(i)
+						if ws.layout == workspaceDocumentFocus {
+							if ws.match != nil && ws.match.clock.isPlaying() {
+								ws.match.clock.pause(c.Now())
+							}
+							a.pauseVODWeb()
+						}
 						c.Invalidate()
 					}
 				}
@@ -268,8 +276,12 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 	ws := &a.workspace
 	a.syncWorkspaceVOD(p)
 	st := &a.vodPreview
+	webActive := a.vodWebReady(p)
 	sec := vodPreviewTimeSec(st.startSec, p.tMs)
-	bitmap := a.vodPreviewFrame(sec)
+	var bitmap *ui.Bitmap
+	if !webActive {
+		bitmap = a.vodPreviewFrame(sec)
+	}
 	cw, ch := c.Size()
 	if maxW <= 0 {
 		maxW = cw - 28
@@ -290,7 +302,9 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 				ui.Text(c, formatVODClock(sec)).FontSize(fontSizeMeta).Bold().
 					TextColor(ui.Hex(colorText)).Label("VOD タイムスタンプ " + formatVODClock(sec))
 			})
-			if bitmap != nil {
+			if webActive {
+				ui.WebView(c, a.vodWeb.web).Width(w).Height(h).Radius(4)
+			} else if bitmap != nil {
 				ui.Image(c, bitmap).Width(w).Height(h).Radius(4)
 			} else {
 				ui.Column(c).Width(w).Height(h).Radius(4).
@@ -339,9 +353,17 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 				play := ui.Button(c.Key("workspace-vod-play"), playLabel).
 					FontSize(fontSizeMeta).Padding(2, spaceS).Radius(4)
 				if play.Clicked() {
+					started := true
+					if webActive {
+						if playing {
+							a.pauseVODWeb()
+						} else {
+							started = a.playVODWeb()
+						}
+					}
 					if playing {
 						p.clock.pause(now)
-					} else {
+					} else if started {
 						p.clock.play(now)
 					}
 					c.Invalidate()
@@ -354,6 +376,10 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 					p.clock.pause(now)
 					p.clock.seek(seekMs, now)
 					p.prepare(seekMs)
+					if webActive {
+						a.pauseVODWeb()
+						a.seekVODWeb(seekMs)
+					}
 					c.Invalidate()
 				}
 			})
@@ -382,6 +408,10 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 					SingleLine().Ellipsis("…").MaxWidth(w)
 			} else if ws.aiErr != "" {
 				ui.Text(c, "AI: "+ws.aiErr).FontSize(fontSizeSmall).
+					TextColor(ui.Hex(colorWarn)).MaxWidth(w)
+			}
+			if a.vodWeb.err != "" {
+				ui.Text(c, "YouTube: "+a.vodWeb.err).FontSize(fontSizeSmall).
 					TextColor(ui.Hex(colorWarn)).MaxWidth(w)
 			}
 		})
@@ -461,31 +491,49 @@ func (a *App) runWorkspaceAIHUD(c *ui.Context, p *replaySession) {
 	ws.aiErr = ""
 	ws.aiResult = nil
 	st := &a.vodPreview
-	frame := st.frameImage
-	if frame == nil {
-		ws.aiErr = "先にVODフレームを読み込んでください"
-		return
-	}
 	key := a.decision2Key()
 	if key == "" {
 		ws.aiErr = "GEMINI_API_KEY が未設定です"
 		return
 	}
-	crop, ok := cropWorkspaceHUD(frame)
-	if !ok {
-		ws.aiErr = "HUDを切り出せませんでした"
-		return
+	webActive := a.vodWebReady(p)
+	var (
+		crop *image.RGBA
+		ok   bool
+		sec  float64
+	)
+	if webActive {
+		crop, ok = a.captureVODWebHUD()
+		sec = vodPreviewTimeSec(st.startSec, p.tMs)
+		if webSec, hasWebSec := a.vodWebCurrentSec(); hasWebSec {
+			sec = webSec
+		}
+		if !ok {
+			ws.aiErr = "VOD画面を取得できませんでした"
+			return
+		}
+	} else {
+		frame := st.frameImage
+		if frame == nil {
+			ws.aiErr = "先にVODフレームを読み込んでください"
+			return
+		}
+		crop, ok = cropWorkspaceHUD(frame)
+		if !ok {
+			ws.aiErr = "HUDを切り出せませんでした"
+			return
+		}
+		// Report the time of the decoded frame that was actually sent. The VOD
+		// decoder may still be catching up to a just-changed playhead.
+		sec = st.frameSec
+		if sec <= 0 {
+			sec = vodPreviewTimeSec(st.startSec, p.tMs)
+		}
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, crop); err != nil {
 		ws.aiErr = err.Error()
 		return
-	}
-	// Report the time of the decoded frame that was actually sent. The VOD
-	// decoder may still be catching up to a just-changed playhead.
-	sec := st.frameSec
-	if sec <= 0 {
-		sec = vodPreviewTimeSec(st.startSec, p.tMs)
 	}
 	imageBytes := buf.Bytes()
 	ws.aiBusy = true
@@ -582,6 +630,12 @@ func (a *App) workspaceView(c *ui.Context) {
 		// Keep the dock's VOD decoder/frame state current even while hidden.
 		if workspaceHasVOD(ws.match) {
 			a.syncWorkspaceVOD(ws.match)
+		}
+	}
+	if workspaceHasVOD(ws.match) {
+		a.ensureWorkspaceVODWeb(ws.match)
+		if ws.layout != workspaceDocumentFocus {
+			a.syncWorkspaceVODWeb(c, ws.match)
 		}
 	}
 	ui.Column(c).Fill().Gap(0).Children(func() {

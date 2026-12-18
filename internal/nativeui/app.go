@@ -130,6 +130,7 @@ type App struct {
 	rep *replaySession
 
 	vodPreview vodPreviewState
+	vodWeb     vodWebState
 
 	drawer     drawerState
 	watchparty watchpartyState

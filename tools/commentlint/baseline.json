@@ -111,6 +111,7 @@
     "internal/nativeui/visual.go": 231,
     "internal/nativeui/vod_board.go": 6,
     "internal/nativeui/vod_preview.go": 16,
+    "internal/nativeui/vod_web.go": 15,
     "internal/nativeui/warnings.go": 11,
     "internal/nativeui/watchparty_drawer.go": 0,
     "internal/nativeui/workspace.go": 23,

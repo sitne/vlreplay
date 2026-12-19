@@ -1,0 +1,24 @@
+{
+  "vod_eval_v2_real_assets_800step": {
+    "loud_vit_3600": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.1393,
+      "hm_global_max_mean": 0.155,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.0604,
+      "death_max_mean": 0.0568,
+      "smoke_max_mean": 0.0768
+    },
+    "prx_lev_1800": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.1365,
+      "hm_global_max_mean": 0.1524,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.0579,
+      "death_max_mean": 0.057,
+      "smoke_max_mean": 0.0752
+    }
+  }
+}

@@ -101,6 +101,12 @@ func (demoCueExtractor) Extract(tMs int64, _ any) (cues.Sample, error) {
 	}, nil
 }
 
+type noopCueExtractor struct{}
+
+func (noopCueExtractor) Extract(tMs int64, _ any) (cues.Sample, error) {
+	return cues.Sample{TMs: tMs}, nil
+}
+
 func makeDemoImage(w, h int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -119,18 +125,32 @@ func makeDemoImage(w, h int) *image.NRGBA {
 func main() {
 	var (
 		syntheticDemo bool
+		vodPath       string
+		onnxPath      string
+		ortDLL        string
 		outJSONL      string
 		specDir       string
 		mapSlug       string
+		fps           float64
+		startSec      float64
+		duration      float64
+		size          int
 	)
 	flag.BoolVar(&syntheticDemo, "synthetic-demo", false, "run built-in synthetic frame smoke test")
+	flag.StringVar(&vodPath, "vod", "", "path to local VOD video file (.mp4/.webm) for real inference")
+	flag.StringVar(&onnxPath, "onnx", "", "path to single-file 6-head 7ch ONNX model (required with --vod)")
+	flag.StringVar(&ortDLL, "ort-dll", "", "path to onnxruntime.dll (defaults to %APPDATA%\\vlreplay\\runtime\\onnxruntime.dll)")
 	flag.StringVar(&outJSONL, "out-jsonl", "out.jsonl", "path to write EVAL-001 JSONL output")
 	flag.StringVar(&specDir, "spec-dir", "", "optional directory containing meta.json/maps.json/agents.json/rules.json")
 	flag.StringVar(&mapSlug, "map", "ascent", "map slug to resolve from spec snapshot")
+	flag.Float64Var(&fps, "fps", 1.0, "sampling FPS for --vod")
+	flag.Float64Var(&startSec, "start-sec", 0.0, "start offset in seconds for --vod")
+	flag.Float64Var(&duration, "duration", 0.0, "optional clip duration in seconds for --vod (0 = full)")
+	flag.IntVar(&size, "size", 128, "square model input size for --vod")
 	flag.Parse()
 
-	if !syntheticDemo {
-		fmt.Fprintln(os.Stderr, "vlreplay-v2: only --synthetic-demo is enabled in this scaffold")
+	if !syntheticDemo && vodPath == "" {
+		fmt.Fprintln(os.Stderr, "vlreplay-v2: specify either --synthetic-demo or --vod <path> --onnx <model.onnx>")
 		os.Exit(2)
 	}
 
@@ -156,13 +176,80 @@ func main() {
 		store = memSpecStore{snap: snap}
 	}
 
-	clean := makeDemoImage(32, 32)
-	rectifier, err := rectify.NewRectifier(clean, rectify.Config{OutputWidth: 32, OutputHeight: 32})
+	var (
+		src      pipeline.FrameSource
+		sess     perceive.InferenceSession
+		cueExt   cues.Extractor
+		cleanImg *image.NRGBA
+	)
+	if vodPath != "" {
+		if onnxPath == "" {
+			fmt.Fprintln(os.Stderr, "vlreplay-v2: --onnx is required with --vod")
+			os.Exit(2)
+		}
+		if ortDLL == "" && os.Getenv("APPDATA") != "" {
+			ortDLL = filepath.Join(os.Getenv("APPDATA"), "vlreplay", "runtime", "onnxruntime.dll")
+		}
+		ffSrc, err := adapters.NewLocalFFmpegFrameSource(adapters.FFmpegOptions{
+			InputPath: vodPath,
+			FPS:       fps,
+			StartSec:  startSec,
+			Duration:  duration,
+			Width:     size,
+			Height:    size,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ffmpeg source error: %v\n", err)
+			os.Exit(1)
+		}
+		defer ffSrc.Close()
+		src = ffSrc
+
+		outNames := []string{
+			perceive.DefaultAgentsTensor,
+			perceive.DefaultViewTensor,
+			perceive.DefaultRingTensor,
+			perceive.DefaultSpikeTensor,
+			perceive.DefaultDeathXTensor,
+			perceive.DefaultSmokeTensor,
+		}
+		inferAd, err := adapters.NewMultiOutputInferAdapter(ortDLL, onnxPath, "input_7ch", outNames)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "onnx session error: %v\n", err)
+			os.Exit(1)
+		}
+		defer inferAd.Close()
+		sess = inferAd
+		cueExt = noopCueExtractor{}
+		cleanImg = makeDemoImage(size, size)
+	} else {
+		size = 32
+		cleanImg = makeDemoImage(size, size)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, cleanImg); err != nil {
+			fmt.Fprintf(os.Stderr, "png encode error: %v\n", err)
+			os.Exit(1)
+		}
+		pngBytes := buf.Bytes()
+		frames := make([]pipeline.Frame, 0, 8)
+		for i := 0; i < 8; i++ {
+			frames = append(frames, pipeline.Frame{
+				Index:     i,
+				Timestamp: time.Duration(i*100) * time.Millisecond,
+				Data:      pngBytes,
+			})
+		}
+		src = &sliceSource{frames: frames}
+		sess = &demoSession{}
+		cueExt = demoCueExtractor{}
+	}
+
+	rectifier, err := rectify.NewRectifier(cleanImg, rectify.Config{OutputWidth: size, OutputHeight: size})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "rectify error: %v\n", err)
 		os.Exit(1)
 	}
-	eng, err := perceive.NewEngine(&demoSession{}, perceive.Config{PeakThreshold: 0.3})
+	eng, err := perceive.NewEngine(sess, perceive.Config{PeakThreshold: 0.3})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "perceive error: %v\n", err)
 		os.Exit(1)
@@ -174,7 +261,7 @@ func main() {
 		LiveStateGate: adapters.NewLiveStateAdapter(livestate.DefaultConfig()),
 		Rectifier:     adapters.NewRectifyAdapter(rectifier),
 		Perceiver:     adapters.NewPerceiveAdapter(eng),
-		CueReader:     adapters.NewCueAdapter(demoCueExtractor{}, cues.NewTimeline(cues.Config{})),
+		CueReader:     adapters.NewCueAdapter(cueExt, cues.NewTimeline(cues.Config{})),
 		RoundSolver:   adapters.NewSolverAdapter(solver.DefaultConfig(), specAd),
 	})
 	if err != nil {
@@ -182,23 +269,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, clean); err != nil {
-		fmt.Fprintf(os.Stderr, "png encode error: %v\n", err)
-		os.Exit(1)
-	}
-	pngBytes := buf.Bytes()
-
-	frames := make([]pipeline.Frame, 0, 8)
-	for i := 0; i < 8; i++ {
-		frames = append(frames, pipeline.Frame{
-			Index:     i,
-			Timestamp: time.Duration(i*100) * time.Millisecond,
-			Data:      pngBytes,
-		})
-	}
-
-	out, err := p.Run(context.Background(), &sliceSource{frames: frames})
+	out, err := p.Run(context.Background(), src)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pipeline run error: %v\n", err)
 		os.Exit(1)

@@ -2,7 +2,7 @@
   "commentLines": {
     "internal/adapters/adapters.go": 32,
     "internal/adapters/jsonl_export.go": 3,
-    "internal/adapters/real_io.go": 24,
+    "internal/adapters/real_io.go": 27,
     "internal/assets/assets.go": 28,
     "internal/assets/merge.go": 13,
     "internal/assets/sync.go": 22,
@@ -28,6 +28,8 @@
     "internal/infer/download.go": 28,
     "internal/infer/errors.go": 10,
     "internal/infer/model.go": 12,
+    "internal/infer/multi.go": 3,
+    "internal/infer/multi_other.go": 2,
     "internal/infer/runtime.go": 62,
     "internal/infer/runtime_other.go": 8,
     "internal/ingest/ingest.go": 52,

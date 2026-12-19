@@ -185,32 +185,54 @@ func readNextPNG(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// InferSessionAdapter wraps the existing single-output purego infer.Session
-// to satisfy perceive.InferenceSession.
+// InferSessionAdapter wraps purego infer.Session to satisfy
+// perceive.InferenceSession for both single-output and multi-head (7ch) models.
 type InferSessionAdapter struct {
-	session    *infer.Session
-	outputName string
+	session     *infer.Session
+	outputNames []string
 }
 
-// NewInferSessionAdapter opens an ONNX Runtime session using internal/infer.
+// NewInferSessionAdapter opens an ONNX Runtime session using internal/infer for
+// a single output tensor.
 func NewInferSessionAdapter(runtimeDLL, modelPath, inputName, outputName string) (*InferSessionAdapter, error) {
 	sess, err := infer.NewSession(runtimeDLL, modelPath, inputName, outputName)
 	if err != nil {
 		return nil, fmt.Errorf("adapters: open infer session: %w", err)
 	}
-	return &InferSessionAdapter{session: sess, outputName: outputName}, nil
+	return &InferSessionAdapter{session: sess, outputNames: []string{outputName}}, nil
 }
 
-// Run implements perceive.InferenceSession for single-output models.
+// NewMultiOutputInferAdapter opens an ONNX Runtime session for a multi-head
+// model (such as the 6-head 7ch perception U-Net).
+func NewMultiOutputInferAdapter(runtimeDLL, modelPath, inputName string, outputNames []string) (*InferSessionAdapter, error) {
+	if len(outputNames) == 0 {
+		return nil, errors.New("adapters: outputNames must not be empty")
+	}
+	sess, err := infer.NewSession(runtimeDLL, modelPath, inputName, outputNames[0])
+	if err != nil {
+		return nil, fmt.Errorf("adapters: open multi-output infer session: %w", err)
+	}
+	names := append([]string(nil), outputNames...)
+	return &InferSessionAdapter{session: sess, outputNames: names}, nil
+}
+
+// Run implements perceive.InferenceSession.
 func (a *InferSessionAdapter) Run(input []float32, shape []int64) (map[string][]float32, map[string][]int64, error) {
 	if a == nil || a.session == nil {
 		return nil, nil, errors.New("adapters: nil infer session")
 	}
-	out, dims, err := a.session.Run(input, shape)
-	if err != nil {
-		return nil, nil, fmt.Errorf("adapters: infer run: %w", err)
+	if len(a.outputNames) == 1 {
+		out, dims, err := a.session.Run(input, shape)
+		if err != nil {
+			return nil, nil, fmt.Errorf("adapters: infer run: %w", err)
+		}
+		return map[string][]float32{a.outputNames[0]: out}, map[string][]int64{a.outputNames[0]: dims}, nil
 	}
-	return map[string][]float32{a.outputName: out}, map[string][]int64{a.outputName: dims}, nil
+	outs, dims, err := a.session.RunMulti(input, shape, a.outputNames)
+	if err != nil {
+		return nil, nil, fmt.Errorf("adapters: infer run multi: %w", err)
+	}
+	return outs, dims, nil
 }
 
 // Close implements perceive.InferenceSession.

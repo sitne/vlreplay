@@ -1,0 +1,46 @@
+{
+  "vod_eval_v2_domain_adapted": {
+    "loud_vit_3600": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.2122,
+      "hm_global_max_mean": 0.2566,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.1215,
+      "death_max_mean": 0.1878,
+      "smoke_max_mean": 0.173
+    },
+    "prx_lev_1800": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.2134,
+      "hm_global_max_mean": 0.2561,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.1223,
+      "death_max_mean": 0.1879,
+      "smoke_max_mean": 0.1745
+    }
+  },
+  "vod_eval_v2_old_200step": {
+    "loud_vit_3600": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.2217,
+      "hm_global_max_mean": 0.2813,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.1696,
+      "death_max_mean": 0.1488,
+      "smoke_max_mean": 0.2131
+    },
+    "prx_lev_1800": {
+      "frames": 30,
+      "hm_slot_max_mean": 0.2294,
+      "hm_global_max_mean": 0.2875,
+      "avg_slots_gt_03": 0.0,
+      "avg_slots_gt_05": 0.0,
+      "spike_max_mean": 0.1737,
+      "death_max_mean": 0.158,
+      "smoke_max_mean": 0.2266
+    }
+  }
+}

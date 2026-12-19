@@ -129,7 +129,7 @@ def main() -> int:
     cmd = [sys.executable, str(HERE / "render_compare.py"),
            "--view-dir", str(view_dir), "--orig-dir", str(orig_dir),
            "--round-t0", f"{round_t0:.3f}", "--match", args.match, "--event", args.event,
-           "--map", args.map, "--out", str(out_mp4), "--frames-dir", str(frames_dir),
+           "--map", args.map, "--crop", str(args.crop), "--out", str(out_mp4), "--frames-dir", str(frames_dir),
            "--contact", str(contact)]
     if args.keep_frames:
         cmd.append("--keep-frames")

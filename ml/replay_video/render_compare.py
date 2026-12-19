@@ -93,6 +93,7 @@ def main() -> int:
     ap.add_argument("--match", default="G2 vs LEV")
     ap.add_argument("--event", default="VCT Americas")
     ap.add_argument("--map", default="SPLIT")
+    ap.add_argument("--crop", type=int, default=425, help="original minimap crop size in px (caption only)")
     ap.add_argument("--title", default="公式VCT VOD × 2Dリプレイ — ミニマップ横並び比較")
     ap.add_argument("--no-encode", action="store_true")
     ap.add_argument("--keep-frames", action="store_true")
@@ -152,7 +153,7 @@ def main() -> int:
     # Panel captions.
     d.text((LEFT_X, 86), "左：元VODミニマップ", font=f_label, fill="#b9c8dc")
     lw = d.textlength("左：元VODミニマップ", font=f_label)
-    d.text((LEFT_X + lw + 10, 90), "公式配信のミニマップを 425px で切り抜き、10fps で抽出", font=f_label_small, fill=MUTED)
+    d.text((LEFT_X + lw + 10, 90), f"公式配信のミニマップを {args.crop}px で切り抜き、{fps}fps で抽出", font=f_label_small, fill=MUTED)
     d.text((RIGHT_X, 86), "右：2Dリプレイ", font=f_label, fill="#b9c8dc")
     rw = d.textlength("右：2Dリプレイ", font=f_label)
     d.text((RIGHT_X + rw + 10, 90), "v2t フル試合抽出データを既存の HTML5 ビューアで描画", font=f_label_small, fill=MUTED)

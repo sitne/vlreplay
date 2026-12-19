@@ -115,5 +115,5 @@ colab stop -s v2train
   `AgentsTensor="team_heatmap"`・`ApplySigmoidToAgents=false`・per-team閾値、`Peak.Class` を
   チームとして扱う改修が必要。選手IDは既存のクラシカル顔マッチ or 将来の30クラスヘッドで付与。
   このため「公式VCT対応動画」は既存 v2t パイプラインで出力しており、v2 2chはまだ動画本番に未使用。
-- 学習は1seed・1200step・合成データのみ。継続学習向きのデータ修正（密集/ビーム/グリフ）は
-  レポート §7 に記載。
+- 学習は1seed・合成データのみ・step600（700で停止、val700が悪化）。継続学習向きのデータ修正
+  （密集/ビーム/グリフ）はレポート §7 に記載。

@@ -1,0 +1,193 @@
+# 公式VCT VOD → 2Dリプレイ 横並び比較動画
+
+公式VCTの**フル試合VOD**から既存の v2t フル試合抽出データ（`rib.gg` 互換 2D リプレイ）を描画し、
+元VODのミニマップ切り抜きと**同じ時刻で横並び**にした比較動画を作るツールです。
+
+v2 の小型 ONNX モデル（`models/minimap_7ch_*.onnx`）はまだ実VODで使える精度に達していないため、
+この動画の右側は **v2t（親プロジェクト）の既存フル試合抽出パイプライン + HTML5 2D ビューア** です。
+「公式VCTをまず確実に」の優先順位に合わせ、既に動く経路で一連の流れを実際に出力したものです。
+
+## 出力済み（2026-12-19）
+
+| 動画 | 試合 / マップ / ラウンド | 長さ | ソースVODの範囲 |
+|---|---|---|---|
+| `output/vod-v2-replay/v2t_split_r3_compare.mp4` | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.1s（1021 frames @10fps） | `YcLq36MpeWY.mp4` 03:25.5–05:07.5 |
+| `output/vod-v2-replay/v2t_lotus_r6_compare.mp4` | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.6s（566 frames @10fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
+
+- どちらも **1760×1000 / H.264 / yuv420p / 10fps / 音声なし**（元のVODファイルに音声トラックが無いため）。
+- コンタクトシート: `output/vod-v2-replay/v2t_split_r3_contact.png`, `output/vod-v2-replay/v2t_lotus_r6_contact.png`
+- リポジトリ同梱の縮小版: `ml/replay_video/artifacts/split_r3_contact.jpg`, `ml/replay_video/artifacts/lotus_r6_contact.jpg`
+- 元VOD・リプレイJSONは親プロジェクト `..\v2t` にあります:
+  - `outputs/loop/full3/912_m1_split_full.json` + `.timing.json`（23ラウンド）
+  - `outputs/loop/full3_900/900_m1_lotus_full.json` + `.timing.json`（18ラウンド）
+  - 動画: `data/videos/YcLq36MpeWY.mp4`, `data/videos/YxStjLERjms.mp4`
+
+## 仕組み
+
+```
+v2t フル試合 VOD (1080p60)
+  └─ 既存 v2t extract → replay JSON（1秒ごとの全選手座標・視線・アビリティ・キル）
+       └─ v2t export-viewer → 単一HTMLの2Dビューア
+            └─ Playwright(Chromium) で指定ラウンドを10fps連続キャプチャ（右パネル）
+
+同じ VOD（元ファイル）────────────────────────────────────────────
+  └─ ffmpeg で同じ絶対時刻・同じfpsでミニマップ領域を固定クロップ（左パネル）
+
+左パネル + 右パネル + 時刻/凡例 → Pillowで1760×1000に合成 → ffmpegでH.264 MP4
+```
+
+- ラウンド内の時刻は `timing.json` の `roundT0Sec` とビューアのスクラバー時刻（`freezetimeEndT=28600ms` 基準）から
+  絶対VOD秒へ変換しています: `VOD秒 = roundT0Sec + state.t/1000`。
+- この2ラウンドは 1秒ごとの参照テンプレートスコアが最小 0.506（Split R3）/ 0.503（Lotus R6）で、
+  放送のコンパクトHUD（ミニマップ縮小・移動）区間は含まれていません。固定クロップで問題ありません。
+- ただし他区間にはコンパクトHUDが存在します（v2t の `MinimapNormalizer` が正規化している）。その場合は
+  固定425pxクロップでは左パネルがずれるので、下記の「残課題」参照。
+
+## 一括実行（v2t の replay JSON から）
+
+上の手順を `make_match_video.py` にまとめてあります。v2t の既存フル試合 replay JSON と
+`timing.json`、元VODがあれば、ビューア書き出し → キャプチャ → 元ミニマップ切り抜き → 合成 → MP4
+までを1コマンドで実行します:
+
+```powershell
+$V2T = "<path-to-v2t>"        # 親プロジェクト
+$REPO = "<path-to-v2t-go>"    # このリポジトリ
+# 普段使っている playwright-core / Chromium に合わせて設定（`npm i playwright-core` でも可）
+$env:PLAYWRIGHT_CORE = "<path-to-playwright-core>"
+$env:CHROMIUM_PATH    = "$env:LOCALAPPDATA\ms-playwright\chromium-1217\chrome-win64\chrome.exe"
+
+python ml\replay_video\make_match_video.py `
+  --v2t-repo "$V2T" `
+  --replay outputs\loop\full3\912_m1_split_full.json `
+  --round 3 --map SPLIT --match "G2 vs LEV" --event "VCT Americas" `
+  --out-dir output\vod-v2-replay\auto-split-r3
+```
+
+- ラウンド番号（1始まり）から `timing.json` の `roundT0Sec` / `freezetimeEndMs` / `transform` を読み、
+  ビューアのキャプチャ範囲はスクラバー最大へ自動clamp、元VODの切り抜きは transform の中心に
+  425pxを合わせます。
+- Lotus R6 で手順どおり作った動画と自動版のMD5が一致することを確認済み（`7DAFAF2D...`）。
+- viewer を再利用する場合は `--skip-export --viewer <既存HTML>` を付けます。
+
+## 再現手順
+
+前提: 親プロジェクト `..\v2t` の `.venv`、ffmpeg、Node.js、Chromium、Python + Pillow。
+`playwright-core` と Chromium はこの環境では以下にありました（環境に合わせて `PLAYWRIGHT_CORE` / `CHROMIUM_PATH` を設定）:
+
+```powershell
+$V2T = "<path-to-v2t>"
+$REPO = "<path-to-v2t-go>"
+$env:PLAYWRIGHT_CORE = "<path-to-playwright-core>"   # または npm i playwright-core
+$env:CHROMIUM_PATH    = "$env:LOCALAPPDATA\ms-playwright\chromium-1217\chrome-win64\chrome.exe"
+```
+
+### 1) ビューアHTMLを作る（親プロジェクト）
+
+```powershell
+cd "$V2T"
+.\.venv\Scripts\python.exe -m v2t.cli export-viewer `
+  --replay outputs\loop\full3\912_m1_split_full.json `
+  --out outputs\export\splendid_912_split_full_viewer.html
+```
+
+### 2) 右パネル: ビューアの連続フレーム
+
+```powershell
+cd "$REPO"
+node ml\replay_video\capture_viewer.js `
+  "$V2T\outputs\export\splendid_912_split_full_viewer.html" `
+  2 28600 999999 10 output\vod-v2-replay\r3\view 1000
+```
+
+- `2` は 0始まりのラウンドindex（R3）。`28600` はスクラバー最小（フリーズタイム終了）。
+- 終了はビューアのスクラバー最大（R3=130600）に自動でclampされます（1021 frames）。
+- ヘッダ・サイドバー・再生バーはCSSで隠し、1000×1000のマップ+HUDのみ撮影。
+
+### 3) 左パネル: 元VODのミニマップ切り抜き
+
+Split R3: `roundT0Sec=176.9`, 開始 28.6s → 絶対 `205.5s`。`transform={x0:41,y0:41,size:415}` なので
+5pxの余白を足した 425px を (36,36) から切り抜き:
+
+```powershell
+ffmpeg -y -ss 205.5 -i "$V2T\data\videos\YcLq36MpeWY.mp4" `
+  -t 102.1 -vf "fps=10,crop=425:425:36:36" -q:v 1 -start_number 0 `
+  output\vod-v2-replay\r3\orig\orig_%05d.jpg
+```
+
+Lotus R6: `roundT0Sec=569.9`, 開始 28.6s → 絶対 `598.5s`。`transform={x0:38,y0:38,size:380}` を
+425px四方の中央に置くため (16,16) から:
+
+```powershell
+ffmpeg -y -ss 598.5 -i "$V2T\data\videos\YxStjLERjms.mp4" `
+  -t 56.6 -vf "fps=10,crop=425:425:16:16" -q:v 1 -start_number 0 `
+  output\vod-v2-replay\lotus-r6\orig\orig_%05d.jpg
+```
+
+元VODは音声トラックを持たないので音声はmuxしていません（音声付きVODなら `render_compare.py` に
+`-i audio -map 1:a?` を足せば載せられます）。
+
+### 4) 合成とエンコード
+
+```powershell
+C:\Python313\python.exe ml\replay_video\render_compare.py `
+  --view-dir output\vod-v2-replay\r3\view `
+  --orig-dir output\vod-v2-replay\r3\orig `
+  --round-t0 176.9 --match "G2 vs LEV" --event "VCT Americas" --map "SPLIT" `
+  --out output\vod-v2-replay\v2t_split_r3_compare.mp4 `
+  --frames-dir output\vod-v2-replay\r3\final_frames --keep-frames `
+  --contact output\vod-v2-replay\v2t_split_r3_contact.png
+```
+
+`--no-encode --out <dir>` でPNG連番のみ、`--contact` で6カットのコンタクトシートも作れます。
+
+## 自分で元VODと比較した結果（2026-12-19）
+
+実際にフル解像度のフレームを並べて確認:
+
+- **Split R3**
+  - +0:00（開始）: 両者10人。BサイトのNeon、中央のSova/kiNgg/spikeziN、A方面のBlowz/leaf、
+    左下のtrent/BABYBAY/JAWGEMOなど、アイコンの相対配置が一致。
+  - +0:55（最初のキル後）: ビューアは `ATK 4 v 5 DEF`、BABYBAYが死亡X。元ミニマップでも同位置から
+    BABYBAYのアイコンが消えている。生存9人の配置も一致。
+  - +1:01（プラント）: ビューアは `SPIKE 45.0s` 表示。元ミニマップのスパイク/スモーク/突入位置と整合。
+  - +1:15（複数キル後）: `ATK 3 v 5 DEF`。死亡したBABYBAY/valynのXと、生存8人の位置が一致。
+  - 参考: 親プロジェクトの既存ベンチマークでは 912-m1 全23R で検出Recall 98.8%・位置誤差中央値6.83px。
+- **Lotus R6**
+  - +0:30.5（プラント）: `ATK 5 v 3 DEF`。Cサイト付近の5人クラスタ、CホールのZuz/Buzz、A方面の無人、
+    死亡2名の位置が元ミニマップと一致。スパイクの表示位置もCサイト付近で整合。
+- **差分として見えたもの（バグではなく表現差）**
+  - 元ミニマップ: スパイク所持者に黄色アイコン、死亡は赤X/淡いX、スキルは紫/ピンクの塗り。
+  - ビューア: 死亡は赤X（名前付き）、スパイクは赤破線リング+`SPIKE`タイマー、スキルは円/線分で描画。
+    utility の見た目は一致しないため、細かいスモーク形状を比較する用途には向かない。
+  - 元VODでは観戦者や発話者でミニマップ上の表示が重なる/省略される瞬間がある。ビューアは追跡結果から
+    10人を個別に描くため、重なりが解消されて見えることがある。
+  - 1fps のクリップではなく 10fps の元VODフレームを直接使っているため、動きの滑らかさも実用十分。
+
+## コスト・時間（この環境の実測）
+
+- 右パネル: 1021 frame の Playwright キャプチャ = **37.9秒**（1000×1000、10fps、Split R3）。
+- 合成: 1021 frame の Pillow 合成 + x264エンコード = 約1〜2分（1760×1000）。
+- 推論・抽出はすべてローカル（v2t は RTX 3070 の CUDA+NVDEC、README実測で約17.4秒/ラウンド）。
+  動画生成で**API課金は0円**。2 VOD/日でも追加コストは電気代・ストレージ程度。
+- v2t の既存 `extract` を回す場合は 1試合あたり数分（既存出力がある場合は export-viewer だけで可）。
+
+## これは v2 小型モデルの完成ではない
+
+- `models/minimap_7ch_assets.onnx` / `minimap_7ch_vod.onnx` を実クリップに当てると、
+  `agent_heatmaps` の最大値平均は 0.15〜0.26 で、`PeakThreshold=0.3` を超えるスロットは **0**。
+  CLI 出力の `players` も空のまま（2026-12-19 時点）。
+- したがってこの動画の右パネルは v2 の7chモデルではなく、**既存の v2t（YOLO + 追跡 + 補正）** の結果です。
+  「公式VCTをまず確実に」は既存経路で動画まで到達できました。v2 の安価な小型モデルは別途、
+  実アセット合成データでの再学習・検証が必要です（`ml/synth_minimap/` と `output/v2-synth/` 参照）。
+
+## 残課題
+
+1. **v2 7ch モデルの精度**: スロット割当・出力ヘッドの見直し、実アセット合成データでの再学習、
+   実VODドメインでの評価。
+2. **コンパクトHUD区間**: 放送のチームコムス/リプレイ挿入ではミニマップが縮小・移動する。
+   親 v2t の `MinimapNormalizer` 相当を左パネルの抽出にも入れるか、区間を避ける。
+3. **ラウンド境界/タイムベース**: 今回は `roundT0Sec` と `freezetimeEndT` を手で渡した。
+   任意ラウンドを一括生成するオーケストレータにすると楽。
+4. **音声**: ソースVODに音声があれば mux 対応する（現在の2本は無音VOD）。
+5. **公式VCTの網羅**: 今回の2本は既存のフル試合抽出済みデータ。他の試合/大会のHUD差分
+   （ミニマップ位置・回転・コンパクトHUD）は未検証。行ごとに `transform` とHUD区間の確認が必要。

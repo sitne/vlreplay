@@ -484,13 +484,13 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 		switch p.tool {
 		case toolArrow:
 			curSt, curW := p.activeLineStyle()
-			p.setTool(toolPen)
+			a.setAndPersistTool(p, toolPen)
 			stCopy := curSt
 			p.drawStyle = &stCopy
 			p.drawWidth = curW
 		case toolPen:
 			curSt, curW := p.activeLineStyle()
-			p.setTool(toolArrow)
+			a.setAndPersistTool(p, toolArrow)
 			stCopy := curSt
 			p.drawStyle = &stCopy
 			p.drawWidth = curW
@@ -521,11 +521,11 @@ func (a *App) replayKeys(c *ui.Context, p *replaySession, now time.Time, tMs flo
 			}
 		} else if p.tool == toolRuler {
 			p.lineShowDist = false
+			target := toolArrow
 			if p.rulerFreehand {
-				p.setTool(toolPen)
-			} else {
-				p.setTool(toolArrow)
+				target = toolPen
 			}
+			a.setAndPersistTool(p, target)
 		} else if p.tool == toolArrow || p.tool == toolPen {
 			p.lineShowDist = !p.lineShowDist
 		} else {
@@ -1314,9 +1314,21 @@ func (a *App) replayControls(c *ui.Context, p *replaySession, now time.Time) {
 				p.prepare(p.clock.T())
 				c.Invalidate()
 			}
-			// Playback speed, the WebView timeline's 0.25x–4x list.
-			speedSelect := ui.Select(c.Key("speed"), &p.speedText, playbackSpeedLabels).
-				MinWidth(74).Tooltip("再生速度 (0.25x–4x)")
+			// Playback speed. The frame-preview timeline offers 0.25x–4x;
+			// YouTube's iframe only supports up to 2x, so hide 4x there
+			// rather than letting it fight the embed.
+			speedLabels := playbackSpeedLabels
+			speedTip := "再生速度 (0.25x–4x)"
+			if a.vodWebReady(p) {
+				speedLabels = webPlaybackSpeedLabels
+				speedTip = "再生速度 (0.25x–2x・YouTube)"
+				if p.speedText == "4x" {
+					p.speedText = "2x"
+					p.clock.setSpeed(2, now)
+				}
+			}
+			speedSelect := ui.Select(c.Key("speed"), &p.speedText, speedLabels).
+				MinWidth(74).Tooltip(speedTip)
 			if speedSelect.Changed() {
 				if speed, ok := parseSpeedLabel(p.speedText); ok {
 					p.clock.setSpeed(speed, now)

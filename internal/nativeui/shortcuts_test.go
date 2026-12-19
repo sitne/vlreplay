@@ -261,19 +261,17 @@ func TestEscapeClosesOneLayerAtATime(t *testing.T) {
 	}
 }
 
-// TestToolAndColorSelectionPersist clicks the pen tool and the red colour, then
-// checks a second app opens the replay with the same selection.
+// TestToolAndColorSelectionPersist chooses the freehand mode from the rail's
+// 線 context bar and the red colour, then checks a second app opens the replay
+// with the same selection.
 func TestToolAndColorSelectionPersist(t *testing.T) {
 	h := newDialogHarness(t, 1100, 780)
 	p := h.app.rep
 	// The tactical palette's 赤, the colour this test picks.
 	wantRed := "#ef4444"
-	if err := h.tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー D: %v", err)
-	}
-	h.tt.Frame()
+	selectToolThroughUI(t, h.tt, p, toolPen)
 	if p.tool != toolPen {
-		t.Fatalf("tool = %v after clicking フリー D, want the pen", p.tool)
+		t.Fatalf("tool = %v after choosing フリー, want the pen", p.tool)
 	}
 	// The rail keeps one swatch; the colours live in the row it opens.
 	openDrawPresetPopover(t, h.tt, h.app)

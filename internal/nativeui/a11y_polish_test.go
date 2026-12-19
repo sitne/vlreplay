@@ -144,7 +144,9 @@ func TestVisibleLabelsInAccessibleNames(t *testing.T) {
 		name    string
 		detail  string
 	}{
-		{"選択削除", "選択削除", "選択中の描画を削除"},
+		// 選択削除 removes the selected drawing *or* board token, so its
+		// description says 要素 (the broader scope) rather than 描画 only.
+		{"選択削除", "選択削除", "選択中の要素を削除"},
 		{"全消去", "全消去", "このラウンドの定規と描画をすべて消去"},
 	}
 	for _, c := range cases {
@@ -225,12 +227,11 @@ func TestEscLeavesDrawingToolBeforeLibrary(t *testing.T) {
 	tt := ui.NewTester(a.View, 1100, 780)
 	tt.Frame()
 	p := a.rep
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	// Reach the pen the way the three-toggle rail offers it: 線 opens the shared
+	// line context bar, whose フリー mode is the freehand tool.
+	selectToolThroughUI(t, tt, p, toolPen)
 	if p.tool != toolPen {
-		t.Fatalf("tool after clicking フリー = %v, want the pen", p.tool)
+		t.Fatalf("tool after choosing フリー = %v, want the pen", p.tool)
 	}
 
 	tt.Key(0, ui.KeyEscape)
@@ -313,30 +314,54 @@ func TestToolAndColorStateIsChecked(t *testing.T) {
 	}
 	tt := ui.NewTester(a.View, 1100, 780)
 	tt.Frame()
+	p := a.rep
 
-	// The pen starts unpressed, its name is フリー (no "D"), and its shortcut is
-	// D.
-	pen, ok := tt.AccessByRole(ui.RoleToggleButton, "フリー")
-	if !ok {
-		t.Fatalf("no toggle button named フリー; access: %+v", tt.AccessAll())
+	// The rail's three unified tools are the toggle buttons: 移動, 線 and
+	// 消しゴム. Each carries a clean accessible name (no shortcut spelled into
+	// it) and exposes its shortcut through KeyShortcuts instead.
+	railTools := []struct {
+		name string
+		key  string
+	}{
+		{"移動", "V"},
+		{"線", "A"},
+		{"消しゴム", "E"},
 	}
-	if pen.Checked {
-		t.Error("フリー starts checked")
-	}
-	if !strings.Contains(pen.KeyShortcuts, "D") {
-		t.Errorf("フリー's KeyShortcuts = %q, want it to name D", pen.KeyShortcuts)
-	}
-	if strings.Contains(pen.Name, "D") {
-		t.Errorf("the pen's accessible name %q still spells its shortcut", pen.Name)
+	for _, rt := range railTools {
+		toggle, ok := tt.AccessByRole(ui.RoleToggleButton, rt.name)
+		if !ok {
+			t.Fatalf("no toggle button named %s; access: %+v", rt.name, tt.AccessAll())
+		}
+		if !strings.Contains(toggle.KeyShortcuts, rt.key) {
+			t.Errorf("%s's KeyShortcuts = %q, want it to name %s", rt.name, toggle.KeyShortcuts, rt.key)
+		}
+		if strings.Contains(toggle.Name, rt.key) {
+			t.Errorf("the %s toggle's accessible name %q still spells its shortcut", rt.name, toggle.Name)
+		}
+		if toggle.Checked != (rt.name == "移動") {
+			t.Errorf("%s.Checked = %v with the pan tool active, want only 移動 checked", rt.name, toggle.Checked)
+		}
 	}
 
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
+	// Choosing the freehand mode through 線's shared context bar keeps the one
+	// line toggle checked, so 直線・フリー・定規 all agree with 線's state.
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("click 線: %v", err)
 	}
 	tt.Frame()
-	pen, _ = tt.AccessByRole(ui.RoleToggleButton, "フリー")
-	if !pen.Checked {
-		t.Error("the chosen pen is not checked")
+	if err := tt.Click("フリー"); err != nil {
+		t.Fatalf("click context-bar フリー: %v", err)
+	}
+	tt.Frame()
+	if p.tool != toolPen {
+		t.Fatalf("tool after 線 → フリー = %v, want the pen", p.tool)
+	}
+	line, ok := tt.AccessByRole(ui.RoleToggleButton, "線")
+	if !ok {
+		t.Fatal("no 線 toggle after choosing the freehand mode")
+	}
+	if !line.Checked {
+		t.Error("the chosen line mode is not checked on the 線 toggle")
 	}
 	move, ok := tt.AccessByRole(ui.RoleToggleButton, "移動")
 	if !ok {
@@ -344,6 +369,11 @@ func TestToolAndColorStateIsChecked(t *testing.T) {
 	}
 	if move.Checked {
 		t.Error("移動 is checked while the pen is the chosen tool")
+	}
+	if eraser, ok := tt.AccessByRole(ui.RoleToggleButton, "消しゴム"); !ok {
+		t.Fatal("no 消しゴム toggle")
+	} else if eraser.Checked {
+		t.Error("消しゴム is checked while the pen is the chosen tool")
 	}
 
 	// The palette's colours are toggle buttons too, in the row the rail's swatch
@@ -397,7 +427,10 @@ func TestPrimaryHitTargetsMeet44(t *testing.T) {
 			t.Errorf("%q's hit target = %+v, want at least 44×44", name, info.Bounds)
 		}
 	}
-	for _, name := range []string{"移動", "直線", "フリー", "定規", "消しゴム"} {
+	// The rail's three unified tool toggles are the primary 44 px targets; the
+	// 直線/フリー mode buttons live in the line context bar as secondary
+	// controls, and 定規 is chosen by its M shortcut rather than a button.
+	for _, name := range []string{"移動", "線", "消しゴム"} {
 		check(ui.RoleToggleButton, name)
 	}
 	// The rail's current-colour swatch is a 44 px target like every control in

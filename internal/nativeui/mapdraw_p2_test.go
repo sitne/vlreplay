@@ -495,8 +495,9 @@ func TestTacticalToolbarAccessibility(t *testing.T) {
 		t.Fatalf("the tactical toolbar is not in the accessibility tree: %+v", tt.AccessAll())
 	}
 	for _, name := range []string{
-		tacticalTools[0].label,
-		tacticalTools[2].label,
+		"移動",
+		"線",
+		"消しゴム",
 		"描画色: 黄",
 		"元に戻す",
 		"やり直し",
@@ -505,6 +506,20 @@ func TestTacticalToolbarAccessibility(t *testing.T) {
 	} {
 		if _, ok := tt.Access(name); !ok {
 			t.Errorf("no control is labelled %q in the accessibility tree", name)
+		}
+	}
+	// The line family's two modes appear in the shared context bar once the
+	// rail's single 線 toggle is chosen; they are named controls too.
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("click 線: %v", err)
+	}
+	tt.Frame()
+	if line, ok := tt.AccessByRole(ui.RoleToggleButton, "線"); !ok || !line.Checked {
+		t.Errorf("線 is not a checked toggle after being chosen (found=%v)", ok)
+	}
+	for _, name := range []string{"直線", "フリー"} {
+		if _, ok := tt.Access(name); !ok {
+			t.Errorf("no context-bar control is labelled %q in the accessibility tree", name)
 		}
 	}
 	// F-09's view reset lives under the zoom read-out it resets, in the drawing
@@ -549,10 +564,7 @@ func TestDeleteSelectedButton(t *testing.T) {
 	}
 
 	// Draw a pen stroke and select it with the pan tool: the button enables.
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-60, cy-30)
 	tt.Move(cx-10, cy)
 	tt.Move(cx+40, cy+30)
@@ -599,10 +611,7 @@ func TestDeleteSelectedButton(t *testing.T) {
 	}
 
 	// The same button deletes a selected ruler, which is a mark like the stroke.
-	if err := tt.Click("定規"); err != nil {
-		t.Fatalf("click 定規: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolRuler)
 	tt.Press(cx-100, cy+40)
 	tt.Move(cx, cy+70)
 	tt.Move(cx+100, cy+100)

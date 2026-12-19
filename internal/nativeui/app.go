@@ -293,6 +293,9 @@ func (a *App) Reload() {
 
 // Open returns an error only when the payload cannot be read; an unparseable replay opens with an explanation.
 func (a *App) Open(id string) error {
+	if a.openSavedStratBoard(id) {
+		return nil
+	}
 	a.cancelOpening()
 	data, err := a.loadOpenedReplay(id, a.summaryCopy(id))
 	if err != nil {
@@ -472,6 +475,7 @@ func (a *App) applyPending() {
 		a.annotPresets.reset()
 		a.openReplayAsync(id)
 	}
+	a.recordActiveDocument()
 	a.applyPendingRoundJump()
 	a.applyBootSeek()
 	if a.rep != nil && a.rep.pendingFocus != focusKeep {

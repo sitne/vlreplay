@@ -504,18 +504,42 @@ func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string
 					if isRuler {
 						p.rulerFreehand = mode.free
 					} else {
-						curSt, curW := p.activeLineStyle()
+						target := toolArrow
 						if mode.free {
-							p.setTool(toolPen)
-						} else {
-							p.setTool(toolArrow)
+							target = toolPen
 						}
-						stCopy := curSt
-						p.drawStyle = &stCopy
-						p.drawWidth = curW
+						// Preserve an explicit style or a style copied from a
+						// selected line. With no explicit style the new tool
+						// must use its own default: freehand has no end cap,
+						// straight has an arrowhead. Carrying the previous
+						// tool's implicit default here made freehand strokes
+						// grow arrows and straight lines lose them.
+						preserve := p.drawStyle != nil || p.selected.valid()
+						curSt, curW := p.activeLineStyle()
+						a.setAndPersistTool(p, target)
+						if preserve {
+							stCopy := curSt
+							p.drawStyle = &stCopy
+							p.drawWidth = curW
+						} else {
+							p.clearMarkStyle()
+						}
 					}
 					c.Invalidate()
 				}
+			}
+			// Ruler was previously reachable only through the M key. Give it
+			// the same visible mode button as straight/free so a mouse user
+			// can choose it from the line context bar.
+			ruler := ui.Button(c.Key(keyPrefix+"mode-定規"), "定規").Height(22).Padding(0, 7).
+				Tooltip("距離計測定規 (M)")
+			if isRuler {
+				ruler.Background(ui.Hex(colorAccent).Alpha(0.22)).
+					Border(1, ui.Hex(colorAccent)).TextColor(ui.Hex(colorAccentStrong))
+			}
+			if ruler.Clicked() && !isRuler {
+				a.setAndPersistTool(p, toolRuler)
+				c.Invalidate()
 			}
 		})
 	}
@@ -624,11 +648,11 @@ func (a *App) drawLineStyleRow(c *ui.Context, p *replaySession, keyPrefix string
 			}
 		} else if isRuler {
 			p.lineShowDist = false
+			target := toolArrow
 			if p.rulerFreehand {
-				p.setTool(toolPen)
-			} else {
-				p.setTool(toolArrow)
+				target = toolPen
 			}
+			a.setAndPersistTool(p, target)
 		} else {
 			p.lineShowDist = !p.lineShowDist
 		}

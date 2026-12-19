@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,9 +43,13 @@ type workspaceState struct {
 	// it directly. vodShareUser keeps a drag across tab switches.
 	vodShare     float32
 	vodShareUser bool
-	aiBusy       bool
-	aiResult     *decision2.FrameDecision
-	aiErr        string
+	// narrow is the viewport state that chooses a smaller default VOD share,
+	// so the map keeps enough width for labels on 1280-wide windows.
+	narrow   bool
+	aiBusy   bool
+	aiResult *decision2.FrameDecision
+	aiErr    string
+	aiAtMs   float64
 }
 
 func workspaceHasVOD(p *replaySession) bool {
@@ -86,6 +91,13 @@ func workspaceDefaultVODShare(boardActive bool) float32 {
 func (ws *workspaceState) applyDefaultShare() {
 	if !ws.vodShareUser {
 		ws.vodShare = workspaceDefaultVODShare(ws.activeDoc != 0)
+		if ws.narrow {
+			if ws.activeDoc != 0 {
+				ws.vodShare = 34
+			} else {
+				ws.vodShare = 36
+			}
+		}
 	}
 }
 
@@ -418,24 +430,6 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 			ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "R"+strconvItoa(roundNumberAt(p))).FontSize(fontSizeBody).Bold().
 					TextColor(ui.Hex(colorTextMuted))
-				if webActive {
-					playLabel := "再生"
-					if p.clock.isPlaying() {
-						playLabel = "一時停止"
-					}
-					play := ui.Button(c.Key("workspace-vod-play"), playLabel).
-						FontSize(fontSizeBody).Padding(5, 10).Radius(6).MinHeight(32).
-						Tooltip("YouTubeプレーヤーを再生 / 一時停止")
-					if play.Clicked() {
-						if p.clock.isPlaying() {
-							a.pauseVODWeb()
-							p.clock.pause(now)
-						} else if a.playVODWeb() {
-							p.clock.play(now)
-						}
-						c.Invalidate()
-					}
-				}
 				ui.Spacer(c)
 				aiLabel := "AIでHUD確認"
 				if ws.aiBusy {
@@ -448,13 +442,25 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 					a.runWorkspaceAIHUD(c, p)
 				}
 				if st.source != "" {
-					ui.Text(c, formatVODClock(sec)+" / "+formatVODClock(p.durationMs/1000)).
+					// The header already shows the absolute VOD clock. This
+					// read-out is the clip time, so its two sides share one
+					// denominator (the old 06:09:47 / 00:51:58 mixed an
+					// absolute VOD time with a clip duration).
+					ui.Text(c, "クリップ "+formatVODClock(p.tMs/1000)+" / "+formatVODClock(p.durationMs/1000)).
 						FontSize(fontSizeBody).TextColor(ui.Hex(colorTextMuted))
 				}
 			})
 			if result := ws.aiResult; result != nil {
 				text := aiHUDResultText(result)
-				ui.Text(c, text).FontSize(fontSizeBody).TextColor(ui.Hex(colorText)).
+				color := colorText
+				if math.Abs(p.tMs-ws.aiAtMs) > 1500 {
+					// An AI reading is about the frame at request time. After
+					// seeking or playing on, label it as previous rather than
+					// letting it look like the current frame's verdict.
+					text = "前回のAI結果: " + text
+					color = colorTextMuted
+				}
+				ui.Text(c, text).FontSize(fontSizeBody).TextColor(ui.Hex(color)).
 					SingleLine().Ellipsis("…").MaxWidth(w)
 			} else if ws.aiErr != "" {
 				ui.Text(c, "AI: "+ws.aiErr).FontSize(fontSizeBody).
@@ -463,6 +469,33 @@ func (a *App) workspaceVODPane(c *ui.Context, p *replaySession, maxW float32) {
 			if a.vodWeb.err != "" {
 				ui.Text(c, "YouTube: "+a.vodWeb.err).FontSize(fontSizeBody).
 					TextColor(ui.Hex(colorWarn)).MaxWidth(w)
+			}
+			if webActive && a.vodWeb.muted && p.clock.isPlaying() {
+				ui.Text(c, "YouTubeが音声付きの自動再生を許可しなかったため、ミュートで再生しています（YouTubeの音量ボタンで解除できます）").
+					FontSize(fontSizeSmall).TextColor(ui.Hex(colorWarn)).MaxWidth(w)
+			}
+			if webActive && a.vodWeb.outOfRange {
+				rangeStart := a.vodPreview.startSec
+				if rangeStart == 0 {
+					rangeStart = p.bundle.SourceVODStartSec
+				}
+				rangeEnd := rangeStart + p.durationMs/1000
+				ui.Row(c).FillWidth().Gap(spaceS).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "YouTubeの位置がリプレイ範囲外です（解析範囲 "+formatVODClock(rangeStart)+"〜"+formatVODClock(rangeEnd)+"）").
+						FontSize(fontSizeSmall).TextColor(ui.Hex(colorWarn)).SingleLine().Ellipsis("…").MaxWidth(w - 150)
+					ui.Spacer(c)
+					back := ui.Button(c.Key("workspace-vod-back-in-range"), "リプレイ位置へ戻す").
+						FontSize(fontSizeSmall).Padding(5, 10).MinHeight(30).
+						Tooltip("YouTubeの再生位置を、いまのリプレイ位置へ戻します")
+					if back.Clicked() {
+						a.seekVODWeb(p.tMs)
+						if !p.clock.isPlaying() {
+							a.beginPausedSeek(now)
+						}
+						a.vodWeb.outOfRange = false
+						c.Invalidate()
+					}
+				})
 			}
 			a.workspaceRoundList(c, p)
 		})
@@ -603,6 +636,7 @@ func (a *App) runWorkspaceAIHUD(c *ui.Context, p *replaySession) {
 	}
 	ws.aiErr = ""
 	ws.aiResult = nil
+	ws.aiAtMs = p.tMs
 	st := &a.vodPreview
 	key := a.decision2Key()
 	if key == "" {
@@ -733,6 +767,10 @@ func (a *App) workspaceView(c *ui.Context) {
 	if ws.match == nil || a.rep == nil {
 		a.replayView(c)
 		return
+	}
+	if contentW, _ := c.Size(); (contentW < 1500) != ws.narrow {
+		ws.narrow = contentW < 1500
+		ws.applyDefaultShare()
 	}
 	// When the board is active (or the VOD pane hides the document pane), the
 	// match clock still runs while the VOD player is visible.

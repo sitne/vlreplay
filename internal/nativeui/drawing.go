@@ -781,6 +781,20 @@ func (p *replaySession) setTool(tool tacticalTool) {
 	}
 }
 
+// setAndPersistTool applies a tool to the open replay and remembers it as the
+// app state, so a tool chosen through the line context bar or the S/G shortcuts
+// comes back after a restart exactly like one chosen on the rail. It keeps the
+// current line style (those paths switch within the line family), unlike
+// selectTool, which drops a preset that no longer matches the chosen tool.
+func (a *App) setAndPersistTool(p *replaySession, tool tacticalTool) {
+	if p == nil {
+		return
+	}
+	p.setTool(tool)
+	a.settings.tool = p.tool
+	a.saveNativeState()
+}
+
 // cancelGesture abandons the gesture in progress: the draft stroke or the
 // half-dragged ruler is dropped, and a pan-tool drag on a selected drawing
 // returns the drawings to their pre-drag state.

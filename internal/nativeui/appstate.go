@@ -242,10 +242,10 @@ func (a *App) stateSaveFailed(err error) {
 	a.notifyOnce(toastError, nativeStateSaveKey, "設定を保存できませんでした", err.Error())
 }
 
-// RestoreLastReplay reopens the replay the last session was showing, when the
-// last screen was the replay screen and the replay is still in the library. The
-// desktop integration calls it at startup instead of opening one itself, so the
-// app starts where the user left off; a replay that has been deleted (or a
+// RestoreLastReplay reopens the replay or saved board the last session was
+// showing, when the last screen was the replay screen and the document still
+// exists. The desktop integration calls it at startup instead of opening one
+// itself, so the app starts where the user left off; a deleted document (or a
 // library the flag never chose) leaves the library screen showing.
 func (a *App) RestoreLastReplay() {
 	if a.rep != nil || a.lastScreen != screenReplay {
@@ -255,7 +255,7 @@ func (a *App) RestoreLastReplay() {
 	if id == "" {
 		return
 	}
-	if a.summary(id) == nil {
+	if a.summary(id) == nil && a.savedStratBoard(id) == nil {
 		return
 	}
 	if err := a.Open(id); err != nil {
@@ -264,9 +264,9 @@ func (a *App) RestoreLastReplay() {
 	}
 }
 
-// recordReplayOpened persists the replay just opened and the screen it put the
-// app on. Open calls it once the session is loaded, so the state file never
-// points at a replay that failed to open.
+// recordReplayOpened persists the replay or board just opened and the screen
+// it put the app on. Open and the board open path call it once the session is
+// loaded, so the state file never points at a document that failed to open.
 func (a *App) recordReplayOpened(id string) {
 	a.lastScreen = screenReplay
 	a.lastReplayID = id

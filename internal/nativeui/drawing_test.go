@@ -715,15 +715,11 @@ func TestToolbarButtonsAndRealReplayPersistence(t *testing.T) {
 		t.Fatalf("map canvas has no box: %+v", p.mapBounds)
 	}
 
-	// Every tool button selects its tool.
+	// Every drawing tool is reachable through the rail's three toggles: 移動
+	// and 消しゴム directly, the line family through 線 and its shared context
+	// bar's 直線/フリー modes, and 定規 through its M shortcut.
 	for _, spec := range tacticalTools {
-		if err := tt.Click(spec.label); err != nil {
-			t.Fatalf("click %q: %v", spec.label, err)
-		}
-		tt.Frame()
-		if p.tool != spec.tool {
-			t.Fatalf("tool = %v after clicking %q, want %v", p.tool, spec.label, spec.tool)
-		}
+		selectToolThroughUI(t, tt, p, spec.tool)
 	}
 	// Every colour of the active palette is selectable through the rail's
 	// swatch, which opens the palette and line popover (the rail keeps one
@@ -750,10 +746,7 @@ func TestToolbarButtonsAndRealReplayPersistence(t *testing.T) {
 	roundKey := p.roundKey()
 	r := p.mapBounds
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-60, cy-40)
 	tt.Move(cx-20, cy-10)
 	tt.Move(cx+10, cy+20)
@@ -764,10 +757,7 @@ func TestToolbarButtonsAndRealReplayPersistence(t *testing.T) {
 	}
 	penID := p.annotations[0].ID
 
-	if err := tt.Click("直線"); err != nil {
-		t.Fatalf("click 直線: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolArrow)
 	tt.Press(cx+40, cy+60)
 	tt.Move(cx+80, cy+90)
 	tt.Release(cx+80, cy+90)
@@ -903,10 +893,7 @@ func TestDrawingsFollowRoundSwitch(t *testing.T) {
 	r := p.mapBounds
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-50, cy-30)
 	tt.Move(cx+20, cy+10)
 	tt.Release(cx+20, cy+10)
@@ -925,10 +912,7 @@ func TestDrawingsFollowRoundSwitch(t *testing.T) {
 	if p.hasDrawings() {
 		t.Fatalf("round 2 shows round 1's drawings: %+v", p.annotations)
 	}
-	if err := tt.Click("直線"); err != nil {
-		t.Fatalf("click 直線: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolArrow)
 	tt.Press(cx+30, cy-40)
 	tt.Move(cx+90, cy-80)
 	tt.Release(cx+90, cy-80)
@@ -981,10 +965,7 @@ func TestDrawingUndoRedoShortcuts(t *testing.T) {
 	r := p.mapBounds
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-40, cy-20)
 	tt.Move(cx+30, cy+15)
 	tt.Release(cx+30, cy+15)
@@ -1051,16 +1032,16 @@ func TestReplayScreenResizesWithToolbar(t *testing.T) {
 	if img := tt.Image(); img == nil || img.Bounds().Dx() != 960 {
 		t.Fatalf("frame after resizing = %v, want 960 px wide", bounds(img))
 	}
-	for _, label := range []string{"移動", "定規", "フリー", "直線", "消しゴム", "元に戻す", "やり直し", "全消去", "ズーム・パン・回転をリセット"} {
+	// At the 960×600 floor the rail keeps its three unified tool toggles and
+	// the rest of its controls; the line modes stay reachable through 線's
+	// context bar rather than as separate rail buttons.
+	for _, label := range []string{"移動", "線", "消しゴム", "元に戻す", "やり直し", "全消去", "ズーム・パン・回転をリセット"} {
 		if _, ok := tt.Find(label); !ok {
 			t.Fatalf("the 960 px layout does not show %q; texts: %q", label, tt.Texts())
 		}
 	}
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー at 960 px: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, a.rep, toolPen)
 	if a.rep.tool != toolPen {
-		t.Fatalf("tool = %v after clicking フリー at 960 px, want pen", a.rep.tool)
+		t.Fatalf("tool = %v after choosing フリー at 960 px, want pen", a.rep.tool)
 	}
 }

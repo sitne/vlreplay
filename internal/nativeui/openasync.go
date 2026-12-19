@@ -130,6 +130,9 @@ func (a *App) openReplayAsync(id string) {
 	if id == "" {
 		return
 	}
+	if a.openSavedStratBoard(id) {
+		return
+	}
 	if a.opening.active && a.opening.id == id {
 		return
 	}
@@ -226,6 +229,9 @@ func (a *App) openFailed(id string, err error) {
 	a.screen = screenLibrary
 	a.resetWorkspace()
 	a.rep = nil
+	// Leaving the library screen for a failed open must not leave the old
+	// replay/board named as the screen to restore on the next launch.
+	a.recordReplayClosed()
 	a.notifyError("リプレイを開けませんでした", msg)
 	if a.summary(id) == nil {
 		a.notifyWarning("指定されたリプレイが見つかりません", fmt.Sprintf("%q はライブラリにありません", id))

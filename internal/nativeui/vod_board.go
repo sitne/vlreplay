@@ -40,5 +40,8 @@ func (a *App) createBoardFromVODRound(p *replaySession) error {
 	// are documents in one workspace, so creating a board never closes the VOD.
 	a.ensureWorkspaceMatch(p)
 	a.openBoardDocument(draft.Board, true)
+	if a.rep != nil {
+		a.recordReplayOpened(a.rep.id)
+	}
 	return nil
 }

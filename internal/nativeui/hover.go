@@ -587,5 +587,9 @@ func (a *App) mapCanvasDescription(p *replaySession) string {
 			return "検査中: " + strings.TrimSpace(target.title) + "。" + strings.TrimSpace(target.subtitle)
 		}
 	}
-	return "マップ。Space で再生/一時停止、←→ でシーク、F / Shift+F で選手を検査、Esc で戻る。"
+	legend := ""
+	if p.stratBoard == nil && p.visual != nil {
+		legend = "凡例: " + mapLegendText(p.showVision()) + "。"
+	}
+	return legend + "マップ。Space で再生/一時停止、←→ でシーク、F / Shift+F で選手を検査、Esc で戻る。"
 }

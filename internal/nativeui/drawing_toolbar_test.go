@@ -7,8 +7,10 @@ import (
 )
 
 // TestDrawingToolDoubleClickReturnsToPan pins the Valoplant-style escape hatch:
-// a second click on a drawing tool (pen, ruler, arrow, eraser) returns the rail
-// to its default pan/select tool, while a single click still selects the tool.
+// a second click on a drawing tool returns the rail to its default pan/select
+// tool, while a single click still selects the tool. Since the five tools were
+// unified into the three rail toggles 移動 / 線 / 消しゴム (#49), the drawing
+// toggles are 線 (which hosts 直線・フリー・定規) and 消しゴム.
 func TestDrawingToolDoubleClickReturnsToPan(t *testing.T) {
 	a := newTestApp(t)
 	item := firstVLRR(t, a)
@@ -19,15 +21,12 @@ func TestDrawingToolDoubleClickReturnsToPan(t *testing.T) {
 	tt.Frame()
 	p := a.rep
 
-	for _, spec := range tacticalTools {
-		if spec.tool == toolPan {
-			continue
-		}
+	for _, label := range []string{"線", "消しゴム"} {
 		p.setTool(toolPan)
 		tt.Frame()
-		info, ok := tt.AccessByRole(ui.RoleToggleButton, spec.label)
+		info, ok := tt.AccessByRole(ui.RoleToggleButton, label)
 		if !ok {
-			t.Fatalf("no toggle button %q in the accessibility tree", spec.label)
+			t.Fatalf("no toggle button %q in the accessibility tree", label)
 		}
 		x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
 		// Two clicks without a frame between them are one double click. The
@@ -37,27 +36,36 @@ func TestDrawingToolDoubleClickReturnsToPan(t *testing.T) {
 		tt.ClickAt(x, y)
 		tt.Frame()
 		if p.tool != toolPan {
-			t.Fatalf("double click %q left tool=%v, want pan", spec.label, p.tool)
+			t.Fatalf("double click %q left tool=%v, want pan", label, p.tool)
 		}
 	}
 
-	// A single click still selects a drawing tool.
+	// A single click on 線 still selects a drawing tool; its shared context bar
+	// then switches within the line family to the freehand mode.
 	p.setTool(toolPan)
 	tt.Frame()
+	if err := tt.Click("線"); err != nil {
+		t.Fatalf("single click 線: %v", err)
+	}
+	tt.Frame()
+	if p.tool != toolArrow && p.tool != toolPen && p.tool != toolRuler {
+		t.Fatalf("single click on 線 left tool=%v, want a line tool", p.tool)
+	}
 	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("single click フリー: %v", err)
+		t.Fatalf("single click context-bar フリー: %v", err)
 	}
 	tt.Frame()
 	if p.tool != toolPen {
-		t.Fatalf("single click left tool=%v, want pen", p.tool)
+		t.Fatalf("choosing フリー left tool=%v, want pen", p.tool)
 	}
 }
 
-// TestDrawingToolbarIsIconFirst keeps the color names and tool names out of the
-// painted rail faces: the color swatch speaks for itself and the tool is an
-// icon, while both keep an accessible name and tooltip. (Tester.Texts includes
-// accessible labels, so this checks the accessibility tree rather than trying
-// to distinguish painted text from a label.)
+// TestDrawingToolbarIsIconFirst keeps the rail's controls icon-first: the three
+// unified tools 移動 / 線 / 消しゴム are icon buttons, each with a clean
+// accessible name and a tooltip. The short captions painted under the icons are
+// decoration, not extra controls, so the accessibility tree still exposes one
+// toggle per tool. The colour swatch likewise speaks for itself and keeps an
+// accessible name for every palette colour in its popover.
 func TestDrawingToolbarIsIconFirst(t *testing.T) {
 	a := newTestApp(t)
 	item := firstVLRR(t, a)
@@ -67,9 +75,9 @@ func TestDrawingToolbarIsIconFirst(t *testing.T) {
 	tt := ui.NewTester(a.View, 1100, 780)
 	tt.Frame()
 
-	for _, spec := range tacticalTools {
-		if _, ok := tt.AccessByRole(ui.RoleToggleButton, spec.label); !ok {
-			t.Errorf("the %q tool has no accessible name", spec.label)
+	for _, label := range []string{"移動", "線", "消しゴム"} {
+		if _, ok := tt.AccessByRole(ui.RoleToggleButton, label); !ok {
+			t.Errorf("the %q tool has no accessible name", label)
 		}
 	}
 	// The rail carries one swatch, the current colour, and every colour of the

@@ -72,11 +72,34 @@ func (a *App) toolRail(c *ui.Context, p *replaySession) {
 			a.toolRailFold(c, true)
 			return
 		}
+		// Captions are a comfort label, not a control: keep them on normal
+		// windows, but give the 960×600 floor back the 42 px they would cost
+		// so the zoom and fold controls at the bottom never get pushed out.
+		_, contentH := c.Size()
+		showCaptions := contentH >= 720
+		lineCaption := "線"
+		switch p.tool {
+		case toolArrow:
+			lineCaption = "直線"
+		case toolPen:
+			lineCaption = "フリー"
+		case toolRuler:
+			lineCaption = "定規"
+		}
 		ui.Text(c, "ツール").FontSize(fontSizeMeta).Bold().
 			TextColor(ui.Hex(colorTextMuted)).Tooltip("作戦ツールバー")
 		a.toolRailToolButton(c, p, tacticalTools[0])
+		if showCaptions {
+			toolRailCaption(c, "移動", p.tool == toolPan)
+		}
 		a.toolRailUnifiedLineButton(c, p)
+		if showCaptions {
+			toolRailCaption(c, lineCaption, p.tool == toolArrow || p.tool == toolPen || p.tool == toolRuler)
+		}
 		a.toolRailToolButton(c, p, tacticalTools[4])
+		if showCaptions {
+			toolRailCaption(c, "消しゴム", p.tool == toolEraser)
+		}
 		toolRailDivider(c)
 		a.toolRailHistory(c, p)
 		a.toolRailDestructive(c, p)
@@ -88,6 +111,27 @@ func (a *App) toolRail(c *ui.Context, p *replaySession) {
 		// group above them changes.
 		a.toolRailView(c, p)
 		a.toolRailFold(c, false)
+	})
+}
+
+// toolRailCaption paints the plain-language name under a rail icon. It is a
+// paint-only 14px band, not a control: the 44×44 button above keeps its
+// accessible name and hit target, while a first-time viewer can read "移動 /
+// 線 / 消しゴム" without hovering. The active tool's caption wears the same accent
+// as its button so the label and selected state agree.
+func toolRailCaption(c *ui.Context, text string, active bool) {
+	width := float32(toolRailWidth - spaceXS*2)
+	color := ui.Hex(colorTextMuted)
+	if active {
+		color = ui.Hex(colorAccentStrong)
+	}
+	ui.Box(c).Width(width).Height(14).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+		size := float32(11)
+		if len([]rune(text)) >= 4 {
+			size = 9
+		}
+		tw := labelWidth(text, size)
+		pt.Text(r.X+(r.W-tw)/2, r.Y+(r.H-size)/2-1, text, size, color)
 	})
 }
 
@@ -341,6 +385,8 @@ func (a *App) toolRailUnifiedLineButton(c *ui.Context, p *replaySession) {
 		Role(ui.RoleToggleButton).
 		Checked(active).
 		KeyShortcuts(0, ui.KeyA).
+		KeyShortcuts(0, ui.KeyD).
+		KeyShortcuts(0, ui.KeyM).
 		TextColor(ui.Hex(colorTextMuted))
 	button.Children(func() {
 		ui.Icon(c, icon).Size(toolRailIconSize, toolRailIconSize)

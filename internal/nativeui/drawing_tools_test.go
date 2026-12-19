@@ -205,9 +205,14 @@ func TestFreehandThinningKeepsShapeAndEnds(t *testing.T) {
 	}
 }
 
-// TestRenamedToolsKeepShortcuts switches the tools by the rail's new names and
-// by the shortcuts that were always theirs: A still selects the straight tool
-// and D the freehand one.
+// TestRenamedToolsKeepShortcuts switches the tools the way the current UI
+// offers them and by the shortcuts that were always theirs: A selects the
+// straight tool, D toggles the freehand tool from 移動 (a second D returns to
+// 移動), and S switches straight↔freehand inside the line family. The five
+// tools now share the rail's three toggles (移動 / 線 / 消しゴム); the 直線 and
+// フリー names live on the shared context bar that 線 opens, so the accessible
+// text a speech-input user says for those two modes is still 直線 / フリー
+// rather than a shortcut.
 func TestRenamedToolsKeepShortcuts(t *testing.T) {
 	a := newTestApp(t)
 	item := firstVLRR(t, a)
@@ -218,25 +223,60 @@ func TestRenamedToolsKeepShortcuts(t *testing.T) {
 	tt := ui.NewTester(a.View, 1100, 780)
 	tt.Frame()
 
-	// The rail names the straight and freehand tools 直線 and フリー.
-	for _, label := range []string{"フリー", "直線"} {
-		if _, ok := tt.AccessByRole(ui.RoleToggleButton, label); !ok {
-			t.Fatalf("no toggle button named %q; access: %+v", label, tt.AccessAll())
-		}
+	// The rail's one line toggle is named 線; the straight and freehand modes
+	// are not separate rail toggles anymore.
+	line, ok := tt.AccessByRole(ui.RoleToggleButton, "線")
+	if !ok {
+		t.Fatalf("no toggle button named 線; access: %+v", tt.AccessAll())
+	}
+	if line.Checked {
+		t.Error("線 starts checked")
 	}
 
-	tt.Key(0, ui.KeyA)
-	tt.Frame()
-	if p.tool != toolArrow {
-		t.Fatalf("A gave tool=%v, want the straight tool", p.tool)
-	}
+	// D is the freehand toggle from 移動: it chooses the pen, and a second D
+	// returns to 移動 (the left-hand "2nd press = Select" behaviour, #52).
 	tt.Key(0, ui.KeyD)
 	tt.Frame()
 	if p.tool != toolPen {
 		t.Fatalf("D gave tool=%v, want the freehand tool", p.tool)
 	}
+	if line, _ := tt.AccessByRole(ui.RoleToggleButton, "線"); !line.Checked {
+		t.Error("D did not check the line toggle")
+	}
+	tt.Key(0, ui.KeyD)
+	tt.Frame()
+	if p.tool != toolPan {
+		t.Fatalf("a second D gave tool=%v, want the pan/select tool", p.tool)
+	}
 
-	// The buttons choose the same tools under their new names.
+	// A selects the straight tool, and S switches inside the line family
+	// between 直線 and フリー without leaving the line toggle.
+	tt.Key(0, ui.KeyA)
+	tt.Frame()
+	if p.tool != toolArrow {
+		t.Fatalf("A gave tool=%v, want the straight tool", p.tool)
+	}
+	if line, _ := tt.AccessByRole(ui.RoleToggleButton, "線"); !line.Checked {
+		t.Error("A did not check the line toggle")
+	}
+	tt.Key(0, ui.KeyS)
+	tt.Frame()
+	if p.tool != toolPen {
+		t.Fatalf("S from 直線 gave tool=%v, want the freehand tool", p.tool)
+	}
+	tt.Key(0, ui.KeyS)
+	tt.Frame()
+	if p.tool != toolArrow {
+		t.Fatalf("S from フリー gave tool=%v, want the straight tool", p.tool)
+	}
+
+	// The line context bar's mode buttons choose the same tools under the
+	// names 直線 and フリー.
+	for _, label := range []string{"直線", "フリー"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
+			t.Fatalf("no context-bar button named %q; access: %+v", label, tt.AccessAll())
+		}
+	}
 	if err := tt.Click("直線"); err != nil {
 		t.Fatalf("click 直線: %v", err)
 	}

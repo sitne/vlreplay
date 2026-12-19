@@ -413,10 +413,7 @@ func TestSelectionEscapeToolSwitchAndDeleteKeys(t *testing.T) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
 	// Draw a pen stroke, then select it with the pan tool.
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-80, cy-40)
 	tt.Move(cx-20, cy)
 	tt.Move(cx+40, cy+40)
@@ -532,10 +529,7 @@ func TestPanToolDragMovesRealStrokeThroughTester(t *testing.T) {
 	tt.Frame()
 	r := p.mapBounds
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	if err := tt.Click("フリー"); err != nil {
-		t.Fatalf("click フリー: %v", err)
-	}
-	tt.Frame()
+	selectToolThroughUI(t, tt, p, toolPen)
 	tt.Press(cx-60, cy-30)
 	tt.Move(cx-10, cy)
 	tt.Move(cx+40, cy+30)

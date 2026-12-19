@@ -143,6 +143,7 @@ func (a *App) drawMapFrame(p *replaySession, pt *ui.Painter, r ui.Rect) {
 		// canvas's bottom-right corner, as renderer.ts's 13th layer.
 		if p.mapAsset != nil {
 			drawScaleBar(p, pt, vp, r)
+			drawMapLegend(p, pt, r)
 		}
 	})
 }
@@ -335,7 +336,10 @@ func calloutSites(p *replaySession, vp mapViewport) []calloutSite {
 // a muted grey over a dark shadow, skipping labels that would overlap one
 // already drawn and callouts that place outside the drawn map square.
 func drawCalloutRegionNames(p *replaySession, pt *ui.Painter, vp mapViewport) {
-	if vp.size < 360 {
+	// 280 keeps region names on the map at the smallest split view where the
+	// canvas is still readable (about 320 px), instead of dropping to zero
+	// labels exactly when the smaller window needs them most.
+	if vp.size < 280 {
 		return
 	}
 	size := float32(math.Max(10, math.Min(13, vp.size*0.016)))

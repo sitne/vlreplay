@@ -221,16 +221,16 @@ func (a *App) applyBootStartup() {
 	}
 }
 
-// bootRestoreReplayID is the replay RestoreLastReplay would reopen: the last
-// screen was the replay screen and its replay is still in the library. It is
-// used instead of calling RestoreLastReplay so the startup open can go through
-// the asynchronous path once the window exists.
+// bootRestoreReplayID is the replay or saved board RestoreLastReplay would
+// reopen while it still exists. It is used instead of calling RestoreLastReplay
+// so the startup open can go through the asynchronous path once the window
+// exists; a saved board opens directly through openReplayAsync's board branch.
 func (a *App) bootRestoreReplayID() string {
 	if a.rep != nil || a.lastScreen != screenReplay {
 		return ""
 	}
 	id := strings.TrimSpace(a.lastReplayID)
-	if id == "" || a.summary(id) == nil {
+	if id == "" || (a.summary(id) == nil && a.savedStratBoard(id) == nil) {
 		return ""
 	}
 	return id

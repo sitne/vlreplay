@@ -97,6 +97,9 @@ func (a *App) OpenStratBoard(board *tactical.StratBoard) {
 	}
 	keepMatch := a.workspace.match != nil && a.screen == screenReplay
 	a.openBoardDocument(board, keepMatch)
+	if a.rep != nil {
+		a.recordReplayOpened(a.rep.id)
+	}
 }
 
 // newStratBoardSession builds the board document's in-memory session. It has
@@ -1336,15 +1339,24 @@ func (a *App) stratBoardModal(c *ui.Context) {
 								c.Invalidate()
 							}
 							if a.stratPicker.deleteID == sb.ID {
+								confirm := "削除しますか？（元に戻せません）"
+								if a.stratBoardOpenInWorkspace(sb.ID) {
+									confirm = "開いているタブも閉じます（元に戻せません）"
+								}
+								ui.Text(c, confirm).FontSize(fontSizeMeta).
+									TextColor(ui.Hex(colorDanger))
 								if ui.Button(c.Key("strat-del-ok-"+sb.ID), "本当に削除").
 									MinHeight(hitSize).
 									Background(ui.Hex(colorDanger).Alpha(0.22)).
 									Border(1, ui.Hex(colorDanger)).TextColor(ui.Hex(colorDanger)).Clicked() {
-									if err := a.stratBoardStore().Delete(sb.ID); err != nil {
+									if err := a.deleteStratBoard(c, sb.ID); err != nil {
 										a.stratPicker.err = err.Error()
+										a.notifyError("戦術ボードを削除できませんでした", err.Error())
 									} else {
 										a.stratPicker.deleteID = ""
+										a.stratPicker.err = ""
 										a.refreshStratBoards()
+										a.notifySuccess("戦術ボードを削除しました", sb.Title)
 									}
 									c.Invalidate()
 								}

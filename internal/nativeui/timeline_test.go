@@ -579,43 +579,27 @@ func TestTimelineOneScrubBar(t *testing.T) {
 		t.Errorf("the %q label at %+v is not right of the bar %+v", length, end, bar)
 	}
 
-	// The current time is painted beside the playhead, and it is the only
-	// accent on the track: a band never takes the playhead's colour.
+	// The current time is painted beside the playhead in the theme's accent
+	// (colorAccent — the War Room plum today, not a hardcoded amber), and it is
+	// the only accent on the track: a band never takes the playhead's colour.
 	frame := tt.Image()
 	if frame == nil {
 		t.Fatal("no frame image")
 	}
 	track := roundBarTrack(bar)
 	thumbX := bar.X + float32(g.fracOf(p.tMs))*bar.W
-	isAmber := func(r, g, b int) bool { return r > 180 && g > 110 && g < 220 && b < 120 }
+	accent := ui.Hex(colorAccent)
 	pillLane := image.Rect(int(thumbX), int(track.Y-3),
 		int(thumbX+52), int(track.Y+track.H+3))
-	if got := countColorIf(frame, pillLane, isAmber); got < 5 {
+	if got := countNearColor(frame, pillLane, accent, 24); got < 5 {
 		t.Errorf("the playhead's clock shows %d accent pixels beside the thumb, want the time pill", got)
 	}
 	// Left of the playhead's pill the track is bands only.
 	leftOfPill := image.Rect(int(track.X), int(track.Y),
 		int(thumbX-36), int(track.Y+track.H)).Intersect(frame.Bounds())
-	if got := countColorIf(frame, leftOfPill, isAmber); got > 0 {
+	if got := countNearColor(frame, leftOfPill, accent, 24); got > 0 {
 		t.Errorf("the played bands show %d accent pixels, want the accent on the playhead and the pointer only", got)
 	}
-}
-
-func countColorIf(img *image.RGBA, r image.Rectangle, match func(r, g, b int) bool) int {
-	if img == nil {
-		return 0
-	}
-	r = r.Intersect(img.Bounds())
-	count := 0
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			i := img.PixOffset(x, y)
-			if match(int(img.Pix[i]), int(img.Pix[i+1]), int(img.Pix[i+2])) {
-				count++
-			}
-		}
-	}
-	return count
 }
 
 // TestTimelineRoundTilesPixel checks the tile row paints the win-side colours,

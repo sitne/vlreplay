@@ -72,6 +72,7 @@ def sample_7ch_batch(batch_size: int, size: int, num_agents: int = 10, sigma: fl
             slot = p.slot % num_agents
             _draw_gaussian(hm[slot], cx, cy, sigma)
             ix, iy = min(size - 1, max(0, int(round(cx)))), min(size - 1, max(0, int(round(cy))))
+            hm[slot, iy, ix] = 1.0
             ring_cls = RING_SPECTATED_WHITE if p.ring_type == "spectated_white" else (RING_ATK if p.team == "atk" else RING_DEF)
             ring[iy, ix] = ring_cls
             vec[0, iy, ix] = math.cos(p.view_angle_rad)
@@ -240,8 +241,9 @@ def main(argv: list[str] | None = None) -> int:
         output_names=list(OUTPUT_ORDER),
         opset_version=17,
         dynamic_axes={"input_7ch": {0: "batch", 2: "height", 3: "width"}},
+        dynamo=False,
     )
-    print(f"Exported ONNX model to {args.out}")
+    print(f"Exported single-file ONNX model to {args.out}")
     return 0
 
 

@@ -17,6 +17,7 @@
 | **新 2ch step 200** | **0.767 / 0.732 / 0.749** | **0.849 / 0.770 / 0.807** | 0.963 / 0.984 |
 | **新 2ch step 300** | 0.715 / 0.662 / 0.688 | 0.926 / 0.777 / 0.845 | 0.934 / 0.979 |
 | **新 2ch step 600（現 `v1`・Colab T4）** | **0.732 / 0.671 / 0.7005**（team 1.00, n=117） | **0.901 / 0.887 / 0.8937**（team 1.00, n=207） | 1.00 / 1.00 |
+| **新 2ch step 600・Sunset クリーン未知** | — | — | **0.538 / 0.727 / 0.6183**（team 0.993, n=136） |
 
 - 旧モデルの `agent_heatmaps` 最大値平均は 0.155〜0.286、ピークは枠外ノイズ中心。
   新モデルは `frame_max` 平均 **0.938 / 0.961**（27/30フレームで >0.9）。
@@ -24,6 +25,37 @@
   **合成→実のドメインギャップ**が残課題。
 - 入力解像度を変えると step600 は loud 160px で F1 **0.7357**（P .677 / R .806）、prx は 128px の .894 が最良。
   210pxは両方とも悪化（.581 / .543）。本番は128px想定。
+
+### ただし loud / prx は「完全な未知」ではない（重要）
+
+- 学習の合成フレームは、実クリップ `output/v2frames/{loud,prx}` の **背景ドナー（インペイント済み）と
+  ヘッダ帯** を再利用しています（`render_real.build_donors` / `_load_headers`）。ラベルはコピーしていませんが、
+  評価クリップの背景・HUDは学習時に見ています。→ loud/prx の数値は**やや楽観的**。
+- 検証（`--val`）は合成シード `900000+` のみで、checkpoint選択も合成val基準。実クリップは評価にのみ使用。
+- 実クリップのGTは既存YOLO検出の疑似GT（人手ラベルではない）。
+
+### Sunset クリーン未知検証（2026-12-19）
+
+学習ドナー・学習VODに一切使っていない公式VOD
+（`https://youtu.be/hNUePU-HZmo` — VCT Game Changers Champions São Paulo, Lower Round 4 Map 1 Sunset,
+KRU Blaze vs MIBR GC, Sliggy VODS, 56:00, 1080p60）のRound 6、buy終了後のライブ区間
+**612–641秒の30フレーム**を1fpsで抽出し、ミニマップを420×420（crop origin 38,38）で切り出して評価しました。
+
+- ミニマップ変換は x0≈41 / y0≈41 / size≈415 / rot_k=1（Splitと同じ標準レイアウト、Sliggyの配信オーバーレイは
+  ミニマップを覆っていません）。ORB整列は27/30フレーム、残り3フレームは中央値transformで補完。
+- **step600 @128px, thr0.30: P 0.5379 / R 0.7268 / F1 0.6183**、team accuracy **0.9926**（n=136）。
+  GTは205検出・平均6.83人/フレーム。閾値sweepでも F1 は 0.547〜0.618 が最良で、0.30がピーク。
+- 旧7chモデルは同じSunsetフレームで F1 **0.005**（最良）／ほぼ0。改善自体はクリーンな未知でも成立。
+- loud/prx の F1 0.70 / 0.89 から **Sunsetは0.63へ低下**。ラベル漏洩はないものの背景ドナー重複が
+  数値を押し上げていた可能性が濃厚で、これが現時点の「未知VODの実力」に近い数字です。
+- 失敗の内訳: TP149 / FP128 / FN56。FPのうち121個はGTから20px超に離れた「other」で、オーバーレイで見ると
+  **ティール色のアビリティ/カメラ系グリフ** と **赤リング/ビーム周辺の重複ピーク** が主因。
+  再現率0.727は維持できているが precision 0.538 が課題。
+- （参考: buyフェーズを含む600–629秒で採ったときは P .508 / R .826 / F1 .629。ライブ区間のほうが再現率は低い）
+- 証拠: `output/test-vod-hNUe/eval_sunset_live/`、その `overlays/`、
+  同梱: `ml/synth_minimap/artifacts/sunset_clean_f001.png` / `sunset_clean_metrics.json`。
+- 同じVODのRound 6は既存v2tで `extract` → `export-viewer` → 横並び比較動画まで通しました
+  （`output/vod-v2-replay/sunset-r6-30fps/`、`output/test-vod-hNUe/report.md`）。右パネルはv2tであり2chではない。
 - 実clipの評価詳細・FP/FN監査・オーバーレイ: `output/v2-synth/metrics_real*.json`, `output/v2-synth/overlays/`,
   `output/v2-synth/audit/`, `output/v2-synth/report.md`（ローカル成果物、git管理外）。
 
@@ -105,6 +137,8 @@ colab stop -s v2train
 
 ## 既知の失敗・残課題
 
+- **未知の実VODでは precision が低い**: Sunsetクリーン検証で P 0.538（再現率0.727、F1 0.618）。FPは
+  ティールのアビリティグリフと赤リング/ビーム周辺の重複。背景ドナー重複のない実クリップでこの低下が確認された。
 - **赤（ATK）の再現率が低い**: 真の赤リング色で集計すると loud 0.247 / prx 0.533（DEFは0.877/0.958）。
   赤アイコンは密集し、赤ビーム/スパイクと重なる。合成の最小間隔15.5pxに対し実clipは9.6px間隔も存在。
 - **loud の systematic FP**: Cサイト(93.5,221.5)に定格Chamberの右14.5px、ティールビーム上に第2ピーク

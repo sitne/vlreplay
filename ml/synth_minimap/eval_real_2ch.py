@@ -53,7 +53,7 @@ from postproc import (
     summarize_scores,
 )
 
-CLIPS = {"loud": "lotus", "prx": "fracture"}
+CLIPS = {"loud": "lotus", "prx": "fracture", "sunset": "sunset"}
 OLD_MODELS = ["models/minimap_7ch_assets.onnx", "models/minimap_7ch_vod.onnx", "models/minimap_7ch.onnx"]
 PRIMARY_THR = 0.30
 TOL = 10.0
@@ -544,7 +544,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache-dir", type=Path, default=Path("output/v2-synth/cache"))
     ap.add_argument("--overlay-frames", nargs="*", type=int, default=[0, 9, 19, 29])
     ap.add_argument("--skip-overlays", action="store_true")
+    ap.add_argument("--clips", nargs="*", default=None, help="subset of CLIPS to evaluate (default: all)")
     args = ap.parse_args(argv)
+    clip_names = list(args.clips) if args.clips else list(CLIPS)
+    unknown = [c for c in clip_names if c not in CLIPS]
+    if unknown:
+        raise SystemExit(f"unknown clips: {unknown} (known: {sorted(CLIPS)})")
 
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -561,9 +566,9 @@ def main(argv: list[str] | None = None) -> int:
         "tolerance_px": TOL,
         "clips": {},
     }
-    gts_all = {clip: load_gt(clip) for clip in CLIPS}
+    gts_all = {clip: load_gt(clip) for clip in clip_names}
 
-    for clip, map_name in CLIPS.items():
+    for clip, map_name in [(c, CLIPS[c]) for c in clip_names]:
         gts = gts_all[clip]
         clip_res: dict[str, Any] = {"gt": gt_summary(gts), "map": map_name, "new_by_size": {}, "old_rectify": {}, "old_legacy": {}}
         per_size: dict[int, dict[str, Any]] = {}
@@ -595,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     # overlays
     overlay_paths: list[str] = []
     if not args.skip_overlays:
-        for clip in CLIPS:
+        for clip in clip_names:
             cr = results["clips"][clip]
             ds0 = build_real_inputs(clip, maps[CLIPS[clip]], args.primary_size, args.cache_dir, Path(args.frames_dir) if args.frames_dir else None)
             new_res = dict(cr["new_by_size"][str(args.primary_size)])
@@ -604,14 +609,14 @@ def main(argv: list[str] | None = None) -> int:
             overlay_paths += make_overlays(clip, ds0, gts_all[clip], cr.pop("_primary_outs"), new_res, old_outs, out_dir / "overlays", list(args.overlay_frames))
     results["overlays"] = overlay_paths
     # drop private numpy arrays before JSON serialisation (kept when --skip-overlays)
-    for clip in CLIPS:
+    for clip in clip_names:
         for k in ("_primary_outs", "_old_assets_outs", "_peaks"):
             results["clips"][clip].pop(k, None)
 
     (out_dir / "metrics_real.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     print(f"[eval] wrote {out_dir / 'metrics_real.json'} and {len(overlay_paths)} overlay images in {time.time()-t_start:.1f}s")
     # console summary
-    for clip in CLIPS:
+    for clip in clip_names:
         cr = results["clips"][clip]
         print(f"=== {clip} ({cr['map']}) GT: {cr['gt']['agent_dets']} agents, {cr['gt']['spike_dets']} spikes, teams {cr['gt']['yolo_team_labels']}")
         print(f"  align: {cr.get('align')}")

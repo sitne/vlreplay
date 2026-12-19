@@ -15,11 +15,14 @@ v2 の小型 ONNX モデル（`models/minimap_7ch_*.onnx`）はまだ実VODで�
 | **`output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps.mp4`** | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.5s（1696 frames @30fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
 | `output/vod-v2-replay/v2t_split_r3_compare.mp4`（軽量版） | 同上 | 102.1s（1021 frames @10fps） | 同上 |
 | `output/vod-v2-replay/v2t_lotus_r6_compare.mp4`（軽量版） | 同上 | 56.6s（566 frames @10fps） | 同上 |
+| **`output/vod-v2-replay/sunset-r6-30fps/sunset-r6-30fps.mp4`**（未知VODテスト） | VCT Game Changers Champions · KRU Blaze vs MIBR GC · SUNSET · Round 6 | 105.0s（3151 frames @30fps） | `https://youtu.be/hNUePU-HZmo` 10:07.8–11:52.8 |
 
 - どちらも **1760×1000 / H.264 / yuv420p / 音声なし**（元のVODファイルに音声トラックが無いため）。
   30fps版は元VODの動きをそのまま30fpsでキャプチャした本編、10fps版は軽量な確認用です。
 - コンタクトシート: `output/vod-v2-replay/split-r3-30fps/split-r3-30fps_contact.png`,
   `output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps_contact.png`（10fps版: `output/vod-v2-replay/v2t_*_contact.png`）
+- 未知VODテスト版: `output/vod-v2-replay/sunset-r6-30fps/sunset-r6-30fps_contact.png`
+  （リポジトリ同梱: `ml/replay_video/artifacts/sunset_r6_contact.jpg`）
 - リポジトリ同梱の縮小版: `ml/replay_video/artifacts/split_r3_contact.jpg`, `ml/replay_video/artifacts/lotus_r6_contact.jpg`
 - 元VOD・リプレイJSONは親プロジェクト `..\v2t` にあります:
   - `outputs/loop/full3/912_m1_split_full.json` + `.timing.json`（23ラウンド）
@@ -180,6 +183,27 @@ C:\Python313\python.exe ml\replay_video\render_compare.py `
   動画ツール（切り抜き・合成・時刻）の問題ではなく、リプレイJSON側の既知の限界。
 - 詳細: `output/review-video/report.md`（作業ログ・拡大画像・オーバーレイは `output/review-video/`）。
   30fps版は同じキャプチャ・同じ時刻グリッドの高fps版で、内容は同一。
+
+## 未知VODテスト: Sunset R6（2026-12-19 追加）
+
+学習にも合成ドナーにも使っていない公式VOD（[youtu.be/hNUePU-HZmo](https://youtu.be/hNUePU-HZmo)、
+VCT Game Changers Champions São Paulo Lower Round 4 / Map 1 Sunset / KRU Blaze vs MIBR GC /
+Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2t経路を最初から通しました。
+
+- `v2t extract --map sunset --rounds 6` → replay/timing 生成。Sliggyの小窓はミニマップを覆っておらず、
+  ミニマップ変換 (41,41,415,rot0) を検出。`v2t validate` は 762 snapshots で
+  wall_jump 1件（antG/Omen, 20.1m/1s）以外は違反なし（warps 0 / OOB 0 / revive 0 / transform mismatch 0）。
+- `make_match_video.py --fps 30` → **1760×1000 / 30fps / 105.03s** の比較動画。
+  VOD 10:07.8–11:52.8。+0:50 で `ATK 4 v 3 DEF`、+1:44 で `ATK 1 v 2 DEF`・`SPIKE 5.3s`、
+  直後のdefuseと整合。6カットの目視確認のみで、全フレームの独立QAは未実施。
+- 同じVODのSunsetライブ区間30フレームで、新2chモデル単体の**クリーン未知評価**も実施:
+  **P 0.538 / R 0.727 / F1 0.618 / team acc 0.993**（@128px, YOLO疑似GT）。
+  loud/prx の 0.70 / 0.89 は評価クリップの背景を合成ドナーに使っていたため楽観的で、
+  Sunsetの0.62が現時点の未知VODでの実力に近い。旧7chは同条件でF1 0.005。
+  FPはティール系アビリティグリフと赤リング周辺の重複が主因（precisionが課題）。
+- 詳細レポート: `output/test-vod-hNUe/report.md`、証拠: `output/test-vod-hNUe/eval_sunset_live/`、
+  `ml/synth_minimap/README_REAL_2CH.md`。
+  右パネルは既存v2tの出力であり、新2chモデルはまだ動画生成に使っていません。
 
 ## コスト・時間（この環境の実測）
 

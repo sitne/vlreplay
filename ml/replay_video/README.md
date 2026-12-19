@@ -11,11 +11,15 @@ v2 の小型 ONNX モデル（`models/minimap_7ch_*.onnx`）はまだ実VODで�
 
 | 動画 | 試合 / マップ / ラウンド | 長さ | ソースVODの範囲 |
 |---|---|---|---|
-| `output/vod-v2-replay/v2t_split_r3_compare.mp4` | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.1s（1021 frames @10fps） | `YcLq36MpeWY.mp4` 03:25.5–05:07.5 |
-| `output/vod-v2-replay/v2t_lotus_r6_compare.mp4` | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.6s（566 frames @10fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
+| **`output/vod-v2-replay/split-r3-30fps/split-r3-30fps.mp4`** | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.0s（3061 frames @30fps） | `YcLq36MpeWY.mp4` 03:25.5–05:07.5 |
+| **`output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps.mp4`** | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.5s（1696 frames @30fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
+| `output/vod-v2-replay/v2t_split_r3_compare.mp4`（軽量版） | 同上 | 102.1s（1021 frames @10fps） | 同上 |
+| `output/vod-v2-replay/v2t_lotus_r6_compare.mp4`（軽量版） | 同上 | 56.6s（566 frames @10fps） | 同上 |
 
-- どちらも **1760×1000 / H.264 / yuv420p / 10fps / 音声なし**（元のVODファイルに音声トラックが無いため）。
-- コンタクトシート: `output/vod-v2-replay/v2t_split_r3_contact.png`, `output/vod-v2-replay/v2t_lotus_r6_contact.png`
+- どちらも **1760×1000 / H.264 / yuv420p / 音声なし**（元のVODファイルに音声トラックが無いため）。
+  30fps版は元VODの動きをそのまま30fpsでキャプチャした本編、10fps版は軽量な確認用です。
+- コンタクトシート: `output/vod-v2-replay/split-r3-30fps/split-r3-30fps_contact.png`,
+  `output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps_contact.png`（10fps版: `output/vod-v2-replay/v2t_*_contact.png`）
 - リポジトリ同梱の縮小版: `ml/replay_video/artifacts/split_r3_contact.jpg`, `ml/replay_video/artifacts/lotus_r6_contact.jpg`
 - 元VOD・リプレイJSONは親プロジェクト `..\v2t` にあります:
   - `outputs/loop/full3/912_m1_split_full.json` + `.timing.json`（23ラウンド）
@@ -28,7 +32,7 @@ v2 の小型 ONNX モデル（`models/minimap_7ch_*.onnx`）はまだ実VODで�
 v2t フル試合 VOD (1080p60)
   └─ 既存 v2t extract → replay JSON（1秒ごとの全選手座標・視線・アビリティ・キル）
        └─ v2t export-viewer → 単一HTMLの2Dビューア
-            └─ Playwright(Chromium) で指定ラウンドを10fps連続キャプチャ（右パネル）
+            └─ Playwright(Chromium) で指定ラウンドを10/30fps連続キャプチャ（右パネル）
 
 同じ VOD（元ファイル）────────────────────────────────────────────
   └─ ffmpeg で同じ絶対時刻・同じfpsでミニマップ領域を固定クロップ（左パネル）
@@ -161,12 +165,27 @@ C:\Python313\python.exe ml\replay_video\render_compare.py `
     utility の見た目は一致しないため、細かいスモーク形状を比較する用途には向かない。
   - 元VODでは観戦者や発話者でミニマップ上の表示が重なる/省略される瞬間がある。ビューアは追跡結果から
     10人を個別に描くため、重なりが解消されて見えることがある。
-  - 1fps のクリップではなく 10fps の元VODフレームを直接使っているため、動きの滑らかさも実用十分。
+  - 1fps のクリップではなく元VODのフレームを直接使い、30fps版では30fpsで動きを確認できる。
+
+### 独立レビュー（別エージェントによる全フレーム検証）
+
+`video-review` が10fps版2本を元VODから独立に切り出したミニマップと突き合わせ、HUD/フッターをOCR・目視で確認:
+
+- **時刻・ラウンド・VODクロック・HUD: 一致**。開始/終了、0.5秒刻みのサンプル、スパイクのカウントダウン切替、
+  アライブ数遷移（Split 5v5→4v5→3v5→2v4→2v2→1v2→0v1、Lotus 5v3→1v2 等）にズレなし。
+- **フレーム整合性: 問題なし**。全フレームデコード可、黒/グリッチ/取り残しなし。Split終盤の静止は元VOD側も静止。
+- **実バグ1件（Medium）**: Split R3 の **t=40.3〜42.0秒（VOD 04:05.8〜04:07.5）** に、2Dリプレイの
+  **JAWGEMO** アイコンが元ミニマップでは誰もいない床（右下Aロビーのクラスタから約70px離れた位置）に描かれる。
+  HUDは`ATK 5 v 5 DEF`、他の9人は元アイコンと一致しているため、v2t側の追跡/重なり対応の誤り。
+  動画ツール（切り抜き・合成・時刻）の問題ではなく、リプレイJSON側の既知の限界。
+- 詳細: `output/review-video/report.md`（作業ログ・拡大画像・オーバーレイは `output/review-video/`）。
+  30fps版は同じキャプチャ・同じ時刻グリッドの高fps版で、内容は同一。
 
 ## コスト・時間（この環境の実測）
 
-- 右パネル: 1021 frame の Playwright キャプチャ = **37.9秒**（1000×1000、10fps、Split R3）。
-- 合成: 1021 frame の Pillow 合成 + x264エンコード = 約1〜2分（1760×1000）。
+- 右パネル: 10fps版 1021 frame の Playwright キャプチャ = **37.9秒**、30fps版 3061 frame = **122.1秒**
+  （1000×1000、Split R3）。
+- 合成・エンコード: 10fps版 1021 frame で約1〜2分、30fps版 3061 frame で約6分（1760×1000）。
 - 推論・抽出はすべてローカル（v2t は RTX 3070 の CUDA+NVDEC、README実測で約17.4秒/ラウンド）。
   動画生成で**API課金は0円**。2 VOD/日でも追加コストは電気代・ストレージ程度。
 - v2t の既存 `extract` を回す場合は 1試合あたり数分（既存出力がある場合は export-viewer だけで可）。
@@ -174,16 +193,20 @@ C:\Python313\python.exe ml\replay_video\render_compare.py `
 ## これは v2 小型モデルの完成ではない
 
 - `models/minimap_7ch_assets.onnx` / `minimap_7ch_vod.onnx` を実クリップに当てると、
-  `agent_heatmaps` の最大値平均は 0.15〜0.26 で、`PeakThreshold=0.3` を超えるスロットは **0**。
-  CLI 出力の `players` も空のまま（2026-12-19 時点）。
+  `agent_heatmaps` の最大値平均は 0.15〜0.26 で、`PeakThreshold=0.3` を超えるピークは実質なく、
+  CLI 出力の `players` は 2本とも **全フレーム空**（2026-12-19 時点、`v2-baseline-*.jsonl`）。
 - したがってこの動画の右パネルは v2 の7chモデルではなく、**既存の v2t（YOLO + 追跡 + 補正）** の結果です。
-  「公式VCTをまず確実に」は既存経路で動画まで到達できました。v2 の安価な小型モデルは別途、
-  実アセット合成データでの再学習・検証が必要です（`ml/synth_minimap/` と `output/v2-synth/` 参照）。
+  「公式VCTをまず確実に」は既存経路で動画まで到達できました。
+- **その後、実アセット合成データ + 2chチームヒートマップで小型モデルを再学習**しました（2026-12-19）。
+  step600（Colab T4）の実クリップ評価は loud **F1 0.7005** / prx **F1 0.8937**（@128px, thr0.30,
+  YOLO疑似GT・10px）、チーム一致率 1.00（対応が取れた組）。旧7chはF1 0.02前後だったので大幅改善ですが、
+  **Goのv2 CLIへの接続は未実装**で、赤(ATK)の再現率が低い・loudに定在FPがある等、まだ本番投入前です。
+  詳細: `ml/synth_minimap/README_REAL_2CH.md`、`output/v2-synth/report.md`。
 
 ## 残課題
 
-1. **v2 7ch モデルの精度**: スロット割当・出力ヘッドの見直し、実アセット合成データでの再学習、
-   実VODドメインでの評価。
+1. **v2 小型モデルのGo接続**: 2ch `team_heatmap` を `perceive`/`solver` に接続（`Peak.Class` はチーム、
+   選手IDは顔マッチ等で別途）。赤(ATK)再現率・loudの定在FP・実clipでのチェックポイント選択も要改善。
 2. **コンパクトHUD区間**: 放送のチームコムス/リプレイ挿入ではミニマップが縮小・移動する。
    親 v2t の `MinimapNormalizer` 相当を左パネルの抽出にも入れるか、区間を避ける。
 3. **ラウンド境界/タイムベース**: 今回は `roundT0Sec` と `freezetimeEndT` を手で渡した。

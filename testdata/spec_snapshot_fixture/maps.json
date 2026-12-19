@@ -1,0 +1,108 @@
+{
+  "maps": [
+    {
+      "slug": "ascent",
+      "display_name": "Ascent",
+      "uuid": "7eaecc1b-4337-bbf6-6ab9-04b8f06b3319",
+      "asset_path": "/Game/Maps/Ascent/Ascent",
+      "coordinates": "45°26'BF\"N,12°20'Q\"E",
+      "minimap_path": "maps/ascent/minimap.png",
+      "transform": {
+        "x_multiplier": 7e-05,
+        "y_multiplier": -7e-05,
+        "x_add": 0.813895,
+        "y_add": 0.573242
+      },
+      "callouts": [
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            6153.585,
+            -6626.2114,
+            0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -2344.065,
+            -7548.511,
+            0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "site_a",
+          "kind": "site",
+          "label": "A Site",
+          "site": "A",
+          "position": [
+            6153.585,
+            -6626.2114,
+            0
+          ],
+          "radius": 900
+        }
+      ]
+    },
+    {
+      "slug": "bind",
+      "display_name": "Bind",
+      "uuid": "2c9d57ec-4431-9c5e-2939-8f9ef6dd5cba",
+      "asset_path": "/Game/Maps/Duality/Duality",
+      "coordinates": "34°2'A\"N,6°51'Z\"W",
+      "minimap_path": "maps/bind/minimap.png",
+      "transform": {
+        "x_multiplier": 5.9e-05,
+        "y_multiplier": -5.9e-05,
+        "x_add": 0.576941,
+        "y_add": 0.967566
+      },
+      "callouts": [
+        {
+          "region_name": "Lamps",
+          "super_region_name": "A",
+          "location": [
+            10935,
+            3050,
+            420
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "tp_a_in",
+          "kind": "teleporter",
+          "label": "A Short TP",
+          "site": "A",
+          "link_id": "tp_ab",
+          "target_id": "tp_b_out",
+          "one_way": true,
+          "position": [
+            6850,
+            250,
+            200
+          ],
+          "radius": 180
+        },
+        {
+          "id": "tp_b_out",
+          "kind": "teleporter",
+          "label": "B Long Exit",
+          "site": "B",
+          "link_id": "tp_ab",
+          "one_way": true,
+          "position": [
+            2200,
+            -4900,
+            200
+          ],
+          "radius": 180
+        }
+      ]
+    }
+  ]
+}

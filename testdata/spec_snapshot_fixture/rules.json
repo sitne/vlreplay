@@ -1,0 +1,18 @@
+{
+  "spike": {
+    "plant_time_sec": 4,
+    "defuse_time_sec": 7,
+    "defuse_half_sec": 3.5,
+    "detonate_time_sec": 45,
+    "blast_radius": 2800,
+    "kill_radius": 2000
+  },
+  "game": {
+    "round_time_sec": 100,
+    "buy_time_sec": 30,
+    "post_round_time_sec": 7,
+    "regulation_rounds": 24,
+    "max_rounds": 0,
+    "overtime_round_cap": 0
+  }
+}

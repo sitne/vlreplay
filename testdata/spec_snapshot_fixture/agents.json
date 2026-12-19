@@ -1,0 +1,42 @@
+{
+  "agents": [
+    {
+      "slug": "omen",
+      "display_name": "Omen",
+      "uuid": "8e253930-4c05-31dd-1b6c-968525494517",
+      "role": "Controller",
+      "description": "A phantom of a memory.",
+      "icon_path": "agents/omen/icon.png",
+      "abilities": [
+        {
+          "slot": "E",
+          "display_name": "Dark Cover",
+          "description": "Cast a shadow orb.",
+          "icon_path": "",
+          "cost": 150,
+          "max_charges": 2,
+          "cooldown_sec": 30.0
+        }
+      ]
+    },
+    {
+      "slug": "jett",
+      "display_name": "Jett",
+      "uuid": "add6443a-41bd-e414-f6ad-e58d267f4e95",
+      "role": "Duelist",
+      "description": "Agile duelist.",
+      "icon_path": "agents/jett/icon.png",
+      "abilities": [
+        {
+          "slot": "E",
+          "display_name": "Tailwind",
+          "description": "Dash swiftly.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 1,
+          "cooldown_sec": 0.0
+        }
+      ]
+    }
+  ]
+}

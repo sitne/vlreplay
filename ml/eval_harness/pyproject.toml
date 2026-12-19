@@ -1,0 +1,19 @@
+[project]
+name = "eval-harness"
+version = "0.1.0"
+description = "Quantitative tracking and perception evaluation harness (EVAL-001)."
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+scipy = ["scipy>=1.11"]
+dev = ["pytest>=8.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]

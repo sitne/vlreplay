@@ -1,0 +1,7033 @@
+{
+  "maps": [
+    {
+      "slug": "abyss",
+      "display_name": "Abyss",
+      "uuid": "NewEnumerator13",
+      "asset_path": "ShooterGame/Content/Maps/Infinity/Infinity_PrimaryAsset",
+      "coordinates": "70° 50' AJ\" N, 9° 00' VX\" W",
+      "minimap_path": "https://cdn.source.gs/valorant/img/abyss-minimap-915fa2-1024.webp",
+      "transform": {
+        "x_multiplier": 8.1e-05,
+        "y_multiplier": -8.1e-05,
+        "x_add": 0.5,
+        "y_add": 0.5
+      },
+      "callouts": [
+        {
+          "region_name": "Bridge",
+          "super_region_name": "A",
+          "location": [
+            5700.0,
+            -375.0,
+            900.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            2800.0,
+            -2450.0,
+            1075.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            3250.0,
+            3400.0,
+            975.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            3800.0,
+            1650.0,
+            975.0
+          ]
+        },
+        {
+          "region_name": "Secret",
+          "super_region_name": "A",
+          "location": [
+            3775.0,
+            -3850.0,
+            1025.0
+          ]
+        },
+        {
+          "region_name": "Security",
+          "super_region_name": "A",
+          "location": [
+            4900.0,
+            -2975.0,
+            950.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            4300.0,
+            -200.0,
+            800.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "A",
+          "location": [
+            3025.0,
+            -125.0,
+            1350.0
+          ]
+        },
+        {
+          "region_name": "Vent",
+          "super_region_name": "A",
+          "location": [
+            1700.0,
+            -325.0,
+            1325.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            950.0,
+            4950.0,
+            850.0
+          ]
+        },
+        {
+          "region_name": "Danger",
+          "super_region_name": "B",
+          "location": [
+            -5850.0,
+            700.0,
+            625.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            -2000.0,
+            -2350.0,
+            925.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            -3650.0,
+            4025.0,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            -4450.0,
+            1525.0,
+            525.0
+          ]
+        },
+        {
+          "region_name": "Nest",
+          "super_region_name": "B",
+          "location": [
+            -4975.0,
+            2150.0,
+            900.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -4425.0,
+            -1175.0,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            -3925.0,
+            -2500.0,
+            1100.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            950.0,
+            -5275.0,
+            1125.0
+          ]
+        },
+        {
+          "region_name": "Bend",
+          "super_region_name": "Mid",
+          "location": [
+            -1700.0,
+            1075.0,
+            950.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            -400.0,
+            575.0,
+            975.0
+          ]
+        },
+        {
+          "region_name": "Catwalk",
+          "super_region_name": "Mid",
+          "location": [
+            600.0,
+            525.0,
+            1300.0
+          ]
+        },
+        {
+          "region_name": "Library",
+          "super_region_name": "Mid",
+          "location": [
+            -325.0,
+            -600.0,
+            975.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            775.0,
+            -2375.0,
+            1075.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "BP_RopeAscender2_3",
+          "kind": "rope",
+          "label": "BP_RopeAscender2_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            600.0,
+            -645.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender4",
+          "kind": "rope",
+          "label": "BP_RopeAscender4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3649.9,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender5_0",
+          "kind": "rope",
+          "label": "BP_RopeAscender5_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2249.9,
+            1400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender6",
+          "kind": "rope",
+          "label": "BP_RopeAscender6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -249.9,
+            4000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A_0",
+          "kind": "site",
+          "label": "BombDestination_A_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5700.0,
+            -1100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5677.4,
+            -1380.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4458.7,
+            -1387.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_1",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1152.1,
+            5397.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_2",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1002.1,
+            5397.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_3",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            5400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_4",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            702.1,
+            5397.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_5",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            552.1,
+            5397.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_1",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            700.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_2",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_4",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1150.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_6",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1300.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_7",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1000.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "ascent",
+      "display_name": "Ascent",
+      "uuid": "NewEnumerator2",
+      "asset_path": "ShooterGame/Content/Maps/Ascent/Ascent_PrimaryAsset",
+      "coordinates": "45°26'BF'N,12°20'Q'E",
+      "minimap_path": "https://cdn.source.gs/valorant/img/ascent-minimap-96f5da-1024.webp",
+      "transform": {
+        "x_multiplier": 7e-05,
+        "y_multiplier": -7e-05,
+        "x_add": 0.813895,
+        "y_add": 0.573242
+      },
+      "callouts": [
+        {
+          "region_name": "Garden",
+          "super_region_name": "A",
+          "location": [
+            3773.7,
+            -7551.4,
+            570.4
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            4489.0,
+            -3014.1,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            5321.6,
+            -4710.1,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Rafters",
+          "super_region_name": "A",
+          "location": [
+            6129.9,
+            -8210.0,
+            806.1
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            6153.6,
+            -6626.2,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Tree",
+          "super_region_name": "A",
+          "location": [
+            3980.9,
+            -5938.8,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "A",
+          "location": [
+            4023.0,
+            -8180.7,
+            803.0
+          ]
+        },
+        {
+          "region_name": "Wine",
+          "super_region_name": "A",
+          "location": [
+            7358.7,
+            -4689.3,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            60.0,
+            50.0,
+            190.0
+          ]
+        },
+        {
+          "region_name": "Boat House",
+          "super_region_name": "B",
+          "location": [
+            -4484.8,
+            -7763.4,
+            -105.1
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            -1490.6,
+            -1390.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            -1983.7,
+            -5840.8,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -2344.1,
+            -7548.5,
+            99.3
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            1995.2,
+            -9744.9,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            1122.2,
+            -5951.7,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Catwalk",
+          "super_region_name": "Mid",
+          "location": [
+            2315.8,
+            -4127.3,
+            415.8
+          ]
+        },
+        {
+          "region_name": "Courtyard",
+          "super_region_name": "Mid",
+          "location": [
+            1222.7,
+            -4586.6,
+            200.1
+          ]
+        },
+        {
+          "region_name": "Cubby",
+          "super_region_name": "Mid",
+          "location": [
+            3387.3,
+            -5129.8,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "Mid",
+          "location": [
+            -632.1,
+            -4280.3,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Market",
+          "super_region_name": "Mid",
+          "location": [
+            1089.1,
+            -7363.2,
+            307.0
+          ]
+        },
+        {
+          "region_name": "Pizza",
+          "super_region_name": "Mid",
+          "location": [
+            1801.6,
+            -7262.2,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            2753.9,
+            -2129.6,
+            400.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TreasureBoxSpawner",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2500.0,
+            -6190.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TreasureBoxSpawner2",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4425.0,
+            -4700.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline8",
+          "kind": "site",
+          "label": "Bomb_Site_Outline8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3151.9,
+            -7775.8,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_4",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6099.9,
+            -7199.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6079.0,
+            -6927.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2942.0,
+            -7617.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_2",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5878.0,
+            -7110.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3535.0,
+            -8090.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            38.1,
+            251.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2159.5,
+            -9931.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1666.1,
+            -9931.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1470.1,
+            -9931.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1908.3,
+            -10155.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            374.7,
+            237.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            203.8,
+            91.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -137.9,
+            105.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -346.1,
+            205.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2392.0,
+            -9931.3,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "bind",
+      "display_name": "Bind",
+      "uuid": "NewEnumerator0",
+      "asset_path": "ShooterGame/Content/Maps/Duality/Duality_PrimaryAsset",
+      "coordinates": "34°2'A'N,6°51'Z'W",
+      "minimap_path": "https://cdn.source.gs/valorant/img/bind-minimap-64a7c9-1024.webp",
+      "transform": {
+        "x_multiplier": 5.9e-05,
+        "y_multiplier": -5.9e-05,
+        "x_add": 0.576941,
+        "y_add": 0.967566
+      },
+      "callouts": [
+        {
+          "region_name": "Bath",
+          "super_region_name": "A",
+          "location": [
+            9106.5,
+            4449.7,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Cubby",
+          "super_region_name": "A",
+          "location": [
+            8605.2,
+            174.9,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Exit",
+          "super_region_name": "A",
+          "location": [
+            7550.4,
+            5874.5,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Lamps",
+          "super_region_name": "A",
+          "location": [
+            10649.5,
+            79.9,
+            204.4
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            6365.6,
+            -1007.0,
+            200.1
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            6113.2,
+            3158.8,
+            102.3
+          ]
+        },
+        {
+          "region_name": "Short",
+          "super_region_name": "A",
+          "location": [
+            7983.3,
+            804.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            10747.9,
+            2664.4,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Teleporter",
+          "super_region_name": "A",
+          "location": [
+            9432.3,
+            489.9,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "A",
+          "location": [
+            12872.6,
+            2556.8,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Cave",
+          "super_region_name": "AttackerSide",
+          "location": [
+            3920.4,
+            256.9,
+            102.1
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            161.6,
+            77.5,
+            -189.9
+          ]
+        },
+        {
+          "region_name": "Elbow",
+          "super_region_name": "B",
+          "location": [
+            11212.9,
+            -7095.3,
+            303.8
+          ]
+        },
+        {
+          "region_name": "Exit",
+          "super_region_name": "B",
+          "location": [
+            8921.4,
+            -1763.2,
+            506.0
+          ]
+        },
+        {
+          "region_name": "Fountain",
+          "super_region_name": "B",
+          "location": [
+            5737.1,
+            -5390.4,
+            106.6
+          ]
+        },
+        {
+          "region_name": "Garden",
+          "super_region_name": "B",
+          "location": [
+            9144.1,
+            -5598.1,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "B",
+          "location": [
+            12981.9,
+            -4941.8,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            6361.6,
+            -2621.2,
+            301.0
+          ]
+        },
+        {
+          "region_name": "Long",
+          "super_region_name": "B",
+          "location": [
+            7666.7,
+            -6512.8,
+            267.9
+          ]
+        },
+        {
+          "region_name": "Short",
+          "super_region_name": "B",
+          "location": [
+            7424.1,
+            -3056.5,
+            361.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            11108.1,
+            -4831.5,
+            366.9
+          ]
+        },
+        {
+          "region_name": "Teleporter",
+          "super_region_name": "B",
+          "location": [
+            9027.8,
+            -7223.8,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "B",
+          "location": [
+            8826.8,
+            -4309.4,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            14641.9,
+            -1017.7,
+            100.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TimedDoorEvac3",
+          "kind": "door",
+          "label": "TimedDoorEvac3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7647.0,
+            5055.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TimedDoorEvac_822",
+          "kind": "door",
+          "label": "TimedDoorEvac_822",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8918.2,
+            -2468.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline10",
+          "kind": "site",
+          "label": "Bomb_Site_Outline10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11650.3,
+            -4800.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_6",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10794.5,
+            2500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_2",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11200.0,
+            2300.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            14592.8,
+            -1450.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1425.0,
+            425.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1550.0,
+            225.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1425.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1425.0,
+            -225.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            14577.1,
+            -580.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            14461.7,
+            -823.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            14370.5,
+            -1045.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            14477.7,
+            -1248.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1425.0,
+            650.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation_3",
+          "kind": "spike",
+          "label": "BombSpawnLocation_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1250.0,
+            250.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TeleporterAttacker",
+          "kind": "teleporter",
+          "label": "TeleporterAttacker",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9050.0,
+            -7400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TeleporterDefender",
+          "kind": "teleporter",
+          "label": "TeleporterDefender",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9457.5,
+            400.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "breeze",
+      "display_name": "Breeze",
+      "uuid": "NewEnumerator8",
+      "asset_path": "ShooterGame/Content/Maps/FoxTrot/Foxtrot_PrimaryAsset",
+      "coordinates": "26°11'AG\"N 71°10'WY\"W",
+      "minimap_path": "https://cdn.source.gs/valorant/img/breeze-minimap-19a2ed-1024.webp",
+      "transform": {
+        "x_multiplier": 7e-05,
+        "y_multiplier": -7e-05,
+        "x_add": 0.465123,
+        "y_add": 0.833078
+      },
+      "callouts": [
+        {
+          "region_name": "Bridge",
+          "super_region_name": "A",
+          "location": [
+            8400.0,
+            3525.0,
+            1100.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            -1250.0,
+            3400.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Pyramids",
+          "super_region_name": "A",
+          "location": [
+            5200.0,
+            5450.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Ramp",
+          "super_region_name": "A",
+          "location": [
+            7300.0,
+            2725.0,
+            1100.0
+          ]
+        },
+        {
+          "region_name": "Shop",
+          "super_region_name": "A",
+          "location": [
+            2150.0,
+            4250.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            4825.0,
+            6325.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            -575.0,
+            -450.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Back",
+          "super_region_name": "B",
+          "location": [
+            7550.0,
+            -5675.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Elbow",
+          "super_region_name": "B",
+          "location": [
+            4675.0,
+            -2900.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            3550.0,
+            -4450.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            6450.0,
+            -5650.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Tunnel",
+          "super_region_name": "B",
+          "location": [
+            6450.0,
+            -1450.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Wall",
+          "super_region_name": "B",
+          "location": [
+            8550.0,
+            -3000.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "B",
+          "location": [
+            2225.0,
+            -4175.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Arches",
+          "super_region_name": "DefenderSide",
+          "location": [
+            9400.0,
+            -1300.0,
+            1100.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            8900.0,
+            3525.0,
+            1100.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            1575.0,
+            475.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Cannon",
+          "super_region_name": "Mid",
+          "location": [
+            2900.0,
+            -1850.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "Mid",
+          "location": [
+            4256.6,
+            2491.0,
+            212.8
+          ]
+        },
+        {
+          "region_name": "Nest",
+          "super_region_name": "Mid",
+          "location": [
+            8650.0,
+            275.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Pillar",
+          "super_region_name": "Mid",
+          "location": [
+            4175.0,
+            475.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            6175.0,
+            525.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Wood Doors",
+          "super_region_name": "Mid",
+          "location": [
+            4825.0,
+            2550.0,
+            500.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TimedDoorEvac_0",
+          "kind": "door",
+          "label": "TimedDoorEvac_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3900.0,
+            1750.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TreasureBoxSpawner",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3100.0,
+            4350.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TreasureBoxSpawner2",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5150.0,
+            -4650.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender12",
+          "kind": "rope",
+          "label": "BP_RopeAscender12",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8890.8,
+            4124.8,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7815.1,
+            -4785.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5558.0,
+            5333.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8171.0,
+            -4296.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_2",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5617.7,
+            6786.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8166.4,
+            -4213.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10148.2,
+            947.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -442.6,
+            268.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10397.2,
+            1207.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10196.5,
+            1590.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10436.1,
+            1827.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10252.5,
+            2101.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -458.3,
+            -812.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -218.7,
+            -610.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -442.7,
+            -276.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -231.5,
+            44.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation",
+          "kind": "spike",
+          "label": "BombSpawnLocation",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -500.0,
+            -300.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "corrode",
+      "display_name": "Corrode",
+      "uuid": "NewEnumerator14",
+      "asset_path": "ShooterGame/Content/Maps/Rook/Rook_PrimaryAsset",
+      "coordinates": "48° 38' FH\" N8, 1° 33' YV\" W8",
+      "minimap_path": "https://cdn.source.gs/valorant/img/corrode-minimap-9d029d-1024.webp",
+      "transform": {
+        "x_multiplier": 7e-05,
+        "y_multiplier": -7e-05,
+        "x_add": 0.526158,
+        "y_add": 0.5
+      },
+      "callouts": [
+        {
+          "region_name": "Crane",
+          "super_region_name": "A",
+          "location": [
+            4236.1,
+            -4045.0,
+            600.0
+          ]
+        },
+        {
+          "region_name": "Elbow",
+          "super_region_name": "A",
+          "location": [
+            5583.3,
+            -2074.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            1783.3,
+            -1049.5,
+            675.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            4333.3,
+            2600.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            5933.3,
+            1225.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Pocket",
+          "super_region_name": "A",
+          "location": [
+            5583.3,
+            -799.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            3458.3,
+            -1824.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Yard",
+          "super_region_name": "A",
+          "location": [
+            4333.3,
+            -799.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            -25.0,
+            5675.0,
+            575.0
+          ]
+        },
+        {
+          "region_name": "Arch",
+          "super_region_name": "B",
+          "location": [
+            -3098.6,
+            -4399.5,
+            600.0
+          ]
+        },
+        {
+          "region_name": "Elbow",
+          "super_region_name": "B",
+          "location": [
+            -5591.7,
+            -2924.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            -1291.7,
+            -1824.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            -1666.7,
+            2775.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            -2716.7,
+            750.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -2716.7,
+            -1174.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            -3516.7,
+            -2924.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            8.3,
+            -5749.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            133.3,
+            175.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Stairs",
+          "super_region_name": "Mid",
+          "location": [
+            133.3,
+            -1474.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            133.3,
+            -1824.5,
+            700.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "Mid",
+          "location": [
+            133.3,
+            -3099.5,
+            700.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TreasureBoxSpawner_A",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner_A",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4400.0,
+            1200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TreasureBoxSpawner_B",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner_B",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2800.0,
+            -200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3225.3,
+            -1200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5100.0,
+            -2400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4400.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3450.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4400.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3450.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4400.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3900.0,
+            -1800.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4400.0,
+            -1900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3900.0,
+            -1800.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_10",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            402.1,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_6",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -397.9,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_7",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            202.1,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_8",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            5997.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_9",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -197.9,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_10",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_3",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -400.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_5",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -200.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_8",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            200.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_9",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            400.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -200.0,
+            5625.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -400.0,
+            -5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -400.0,
+            5625.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            5625.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            200.0,
+            5625.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            400.0,
+            5625.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            200.0,
+            -5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            400.0,
+            -5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            -5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -200.0,
+            -5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_10",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            402.1,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_6",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -397.9,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_7",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            202.1,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_8",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            5997.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_AttackerSpawn_9",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_AttackerSpawn_9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -197.9,
+            5994.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_10",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            0.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_3",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -400.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_5",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -200.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_8",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            200.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "ShooterTeamStart_DefenderSpawn_9",
+          "kind": "spawn",
+          "label": "ShooterTeamStart_DefenderSpawn_9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            400.0,
+            -6000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation",
+          "kind": "spike",
+          "label": "BombSpawnLocation",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -24.2,
+            5288.9,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "fracture",
+      "display_name": "Fracture",
+      "uuid": "NewEnumerator9",
+      "asset_path": "ShooterGame/Content/Maps/Canyon/Canyon_PrimaryAsset",
+      "coordinates": "35°48'BI\"N 106°08'YQ\"W",
+      "minimap_path": "https://cdn.source.gs/valorant/img/fracture-minimap-5e5aaa-1024.webp",
+      "transform": {
+        "x_multiplier": 7.8e-05,
+        "y_multiplier": -7.8e-05,
+        "x_add": 0.556952,
+        "y_add": 1.155886
+      },
+      "callouts": [
+        {
+          "region_name": "Dish",
+          "super_region_name": "A",
+          "location": [
+            11296.7,
+            1391.7,
+            622.6
+          ]
+        },
+        {
+          "region_name": "Door",
+          "super_region_name": "A",
+          "location": [
+            5807.9,
+            1940.5,
+            602.0
+          ]
+        },
+        {
+          "region_name": "Drop",
+          "super_region_name": "A",
+          "location": [
+            9306.8,
+            2826.2,
+            850.0
+          ]
+        },
+        {
+          "region_name": "Gate",
+          "super_region_name": "A",
+          "location": [
+            12962.0,
+            1565.0,
+            450.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "A",
+          "location": [
+            5063.5,
+            2057.7,
+            600.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            8578.0,
+            1302.0,
+            650.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            5878.8,
+            3451.0,
+            550.0
+          ]
+        },
+        {
+          "region_name": "Rope",
+          "super_region_name": "A",
+          "location": [
+            6638.8,
+            1052.6,
+            493.1
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            8125.8,
+            3373.8,
+            550.0
+          ]
+        },
+        {
+          "region_name": "Bridge",
+          "super_region_name": "AttackerSide",
+          "location": [
+            13204.0,
+            -756.0,
+            253.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            4345.6,
+            -948.5,
+            307.2
+          ]
+        },
+        {
+          "region_name": "Arcade",
+          "super_region_name": "B",
+          "location": [
+            10181.0,
+            -4179.0,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Bench",
+          "super_region_name": "B",
+          "location": [
+            11473.0,
+            -2897.0,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Canteen",
+          "super_region_name": "B",
+          "location": [
+            7111.0,
+            -3138.0,
+            547.0
+          ]
+        },
+        {
+          "region_name": "Generator",
+          "super_region_name": "B",
+          "location": [
+            8362.0,
+            -3380.0,
+            550.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            9198.0,
+            -2741.0,
+            650.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            5967.0,
+            -5343.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            8178.0,
+            -5942.0,
+            747.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            9155.0,
+            -5601.0,
+            1000.0
+          ]
+        },
+        {
+          "region_name": "Tree",
+          "super_region_name": "B",
+          "location": [
+            4965.0,
+            -4109.0,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Tunnel",
+          "super_region_name": "B",
+          "location": [
+            7402.0,
+            -4058.0,
+            109.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            9156.0,
+            -677.0,
+            650.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TimedDoorEvac_0",
+          "kind": "door",
+          "label": "TimedDoorEvac_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5785.4,
+            1891.8,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender_Auto3_1",
+          "kind": "rope",
+          "label": "BP_RopeAscender_Auto3_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            12273.9,
+            -928.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender_Auto_3",
+          "kind": "rope",
+          "label": "BP_RopeAscender_Auto_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5235.2,
+            -497.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender2",
+          "kind": "rope",
+          "label": "BP_RopeAscender2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10076.8,
+            -5180.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender3",
+          "kind": "rope",
+          "label": "BP_RopeAscender3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6651.9,
+            739.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7849.4,
+            3871.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline3",
+          "kind": "site",
+          "label": "Bomb_Site_Outline3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7599.1,
+            -5700.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline4",
+          "kind": "site",
+          "label": "Bomb_Site_Outline4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7849.4,
+            3871.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7599.1,
+            -5700.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_2",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8335.0,
+            4225.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8300.0,
+            -5695.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4225.0,
+            -1050.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9075.0,
+            -1300.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4225.0,
+            -1250.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4225.0,
+            -550.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4225.0,
+            -800.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4225.0,
+            -350.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9075.0,
+            -300.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9075.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9075.0,
+            -900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9075.0,
+            -550.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter2",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10935.1,
+            -919.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter3",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6559.4,
+            -73.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter4",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6559.4,
+            -1327.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter5",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5405.6,
+            -646.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter6",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10465.2,
+            -1327.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter7",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10465.2,
+            244.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter8",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10465.2,
+            -673.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter9",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11529.0,
+            -673.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombOffMapTeleporter_2",
+          "kind": "teleporter",
+          "label": "BombOffMapTeleporter_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5980.2,
+            -919.7,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "haven",
+      "display_name": "Haven",
+      "uuid": "NewEnumerator1",
+      "asset_path": "ShooterGame/Content/Maps/Triad/Triad_PrimaryAsset",
+      "coordinates": "27°28'A'N,89°38'WZ'E",
+      "minimap_path": "https://cdn.source.gs/valorant/img/haven-minimap-34cecd-1024.webp",
+      "transform": {
+        "x_multiplier": 7.5e-05,
+        "y_multiplier": -7.5e-05,
+        "x_add": 1.09345,
+        "y_add": 0.642728
+      },
+      "callouts": [
+        {
+          "region_name": "Garden",
+          "super_region_name": "A",
+          "location": [
+            3100.3,
+            -4683.6,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            4244.4,
+            -10715.7,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            3438.5,
+            -6260.4,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Long",
+          "super_region_name": "A",
+          "location": [
+            6209.7,
+            -6901.1,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Sewer",
+          "super_region_name": "A",
+          "location": [
+            3452.9,
+            -7915.7,
+            0.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            6309.3,
+            -9225.7,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "A",
+          "location": [
+            6721.4,
+            -10472.5,
+            900.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            1741.8,
+            -2642.8,
+            278.3
+          ]
+        },
+        {
+          "region_name": "Back",
+          "super_region_name": "B",
+          "location": [
+            1966.2,
+            -10664.8,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            1884.7,
+            -9231.3,
+            700.1
+          ]
+        },
+        {
+          "region_name": "Cubby",
+          "super_region_name": "C",
+          "location": [
+            -2119.8,
+            -6561.6,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Garage",
+          "super_region_name": "C",
+          "location": [
+            180.1,
+            -7999.6,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "C",
+          "location": [
+            -87.8,
+            -10004.4,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "C",
+          "location": [
+            -1642.2,
+            -5720.3,
+            100.9
+          ]
+        },
+        {
+          "region_name": "Long",
+          "super_region_name": "C",
+          "location": [
+            -3356.8,
+            -5990.9,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "C",
+          "location": [
+            -2378.1,
+            -9010.6,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "C",
+          "location": [
+            -10.1,
+            -8993.2,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            2946.3,
+            -12714.7,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Courtyard",
+          "super_region_name": "Mid",
+          "location": [
+            1822.1,
+            -6712.7,
+            94.9
+          ]
+        },
+        {
+          "region_name": "Doors",
+          "super_region_name": "Mid",
+          "location": [
+            151.1,
+            -6262.9,
+            95.4
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "Mid",
+          "location": [
+            1950.2,
+            -5567.9,
+            300.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "EnergyOrbSpawner2_5",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner2_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2700.0,
+            -5200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "EnergyOrbSpawner_2",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6800.0,
+            -7100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline18",
+          "kind": "site",
+          "label": "Bomb_Site_Outline18",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1900.9,
+            -9305.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline26",
+          "kind": "site",
+          "label": "Bomb_Site_Outline26",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6634.8,
+            -9534.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2690.2,
+            -9687.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6808.0,
+            -9517.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1508.0,
+            -8980.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_C",
+          "kind": "site",
+          "label": "BombDestination_C",
+          "site": "C",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2392.0,
+            -9817.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_3",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6950.0,
+            -9750.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1950.0,
+            -9850.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteC_2",
+          "kind": "siteLabel",
+          "label": "C",
+          "site": "C",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2350.0,
+            -9800.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3641.3,
+            -12889.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1149.2,
+            -2765.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1393.7,
+            -2765.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1662.8,
+            -2765.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1951.9,
+            -2642.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2850.0,
+            -12889.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3074.9,
+            -12889.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3276.7,
+            -13022.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3456.2,
+            -12889.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            892.5,
+            -2655.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation",
+          "kind": "spike",
+          "label": "BombSpawnLocation",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1506.9,
+            -2331.1,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "icebox",
+      "display_name": "Icebox",
+      "uuid": "NewEnumerator6",
+      "asset_path": "ShooterGame/Content/Maps/Port/Port_PrimaryAsset",
+      "coordinates": "76°44' A\"N 149°30' Z\"E",
+      "minimap_path": "https://cdn.source.gs/valorant/img/icebox-minimap-b99a2b-1024.webp",
+      "transform": {
+        "x_multiplier": 7.2e-05,
+        "y_multiplier": -7.2e-05,
+        "x_add": 0.460214,
+        "y_add": 0.304687
+      },
+      "callouts": [
+        {
+          "region_name": "Belt",
+          "super_region_name": "A",
+          "location": [
+            -7200.0,
+            -850.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Nest",
+          "super_region_name": "A",
+          "location": [
+            -6650.0,
+            900.0,
+            1675.0
+          ]
+        },
+        {
+          "region_name": "Pipes",
+          "super_region_name": "A",
+          "location": [
+            -6150.0,
+            450.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Rafters",
+          "super_region_name": "A",
+          "location": [
+            -6450.0,
+            4250.0,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Screen",
+          "super_region_name": "A",
+          "location": [
+            -5100.0,
+            3325.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            -6400.0,
+            3200.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            -3925.0,
+            -4450.0,
+            600.0
+          ]
+        },
+        {
+          "region_name": "Back",
+          "super_region_name": "B",
+          "location": [
+            251.0,
+            4269.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Cubby",
+          "super_region_name": "B",
+          "location": [
+            1050.0,
+            -975.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Fence",
+          "super_region_name": "B",
+          "location": [
+            363.0,
+            3595.0,
+            72.0
+          ]
+        },
+        {
+          "region_name": "Garage",
+          "super_region_name": "B",
+          "location": [
+            -1250.0,
+            -1425.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Green",
+          "super_region_name": "B",
+          "location": [
+            -450.0,
+            -700.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "B",
+          "location": [
+            300.0,
+            3050.0,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Hut",
+          "super_region_name": "B",
+          "location": [
+            -1425.0,
+            4400.0,
+            450.0
+          ]
+        },
+        {
+          "region_name": "Kitchen",
+          "super_region_name": "B",
+          "location": [
+            -2221.4,
+            3403.6,
+            479.4
+          ]
+        },
+        {
+          "region_name": "Orange",
+          "super_region_name": "B",
+          "location": [
+            -632.0,
+            1700.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            1725.0,
+            2575.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Snow Pile",
+          "super_region_name": "B",
+          "location": [
+            -1775.0,
+            2500.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Snowman",
+          "super_region_name": "B",
+          "location": [
+            2250.0,
+            3960.3,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Tube",
+          "super_region_name": "B",
+          "location": [
+            -2300.0,
+            1275.0,
+            462.5
+          ]
+        },
+        {
+          "region_name": "Yellow",
+          "super_region_name": "B",
+          "location": [
+            2050.0,
+            -25.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            -3750.0,
+            7075.0,
+            329.5
+          ]
+        },
+        {
+          "region_name": "Blue",
+          "super_region_name": "Mid",
+          "location": [
+            -2825.0,
+            975.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Boiler",
+          "super_region_name": "Mid",
+          "location": [
+            -3375.0,
+            2925.0,
+            270.8
+          ]
+        },
+        {
+          "region_name": "Pallet",
+          "super_region_name": "Mid",
+          "location": [
+            -4450.0,
+            1775.0,
+            100.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "EnergyOrbSpawner2",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -7175.0,
+            1700.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "EnergyOrbSpawner_2",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -400.0,
+            -550.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender12",
+          "kind": "rope",
+          "label": "BP_RopeAscender12",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1507.8,
+            1866.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender14",
+          "kind": "rope",
+          "label": "BP_RopeAscender14",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -6049.0,
+            3577.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender15",
+          "kind": "rope",
+          "label": "BP_RopeAscender15",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -7349.0,
+            3577.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender16",
+          "kind": "rope",
+          "label": "BP_RopeAscender16",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -6099.0,
+            877.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender7",
+          "kind": "rope",
+          "label": "BP_RopeAscender7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -7024.0,
+            2193.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_OutlineA",
+          "kind": "site",
+          "label": "Bomb_Site_OutlineA",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -6175.0,
+            3500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_OutlineB",
+          "kind": "site",
+          "label": "Bomb_Site_OutlineB",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1150.0,
+            2150.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A_0",
+          "kind": "site",
+          "label": "BombDestination_A_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            858.0,
+            1683.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B2",
+          "kind": "site",
+          "label": "BombDestination_B2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -7642.0,
+            3983.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3035.7,
+            6422.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4483.8,
+            -4354.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3248.1,
+            6518.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3464.6,
+            6387.8,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3650.0,
+            6512.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3861.7,
+            6427.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3403.0,
+            -4370.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3604.6,
+            -4130.6,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3944.6,
+            -4134.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4259.5,
+            -4143.5,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation_2",
+          "kind": "spike",
+          "label": "BombSpawnLocation_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -3925.0,
+            -4485.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "lotus",
+      "display_name": "Lotus",
+      "uuid": "NewEnumerator11",
+      "asset_path": "ShooterGame/Content/Maps/Jam/Jam_PrimaryAsset",
+      "coordinates": "14°07'AD.4\"N8 74°53'XY\"E8",
+      "minimap_path": "https://cdn.source.gs/valorant/img/lotus-minimap-4be19d-1024.webp",
+      "transform": {
+        "x_multiplier": 7.2e-05,
+        "y_multiplier": -7.2e-05,
+        "x_add": 0.454789,
+        "y_add": 0.917752
+      },
+      "callouts": [
+        {
+          "region_name": "Door",
+          "super_region_name": "A",
+          "location": [
+            5608.8,
+            5203.9,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Drop",
+          "super_region_name": "A",
+          "location": [
+            9516.4,
+            6092.9,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Hut",
+          "super_region_name": "A",
+          "location": [
+            7917.5,
+            5557.3,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            6011.1,
+            2087.7,
+            167.2
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            2686.0,
+            2927.2,
+            232.7
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            5288.3,
+            4159.8,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Root",
+          "super_region_name": "A",
+          "location": [
+            4401.1,
+            3294.2,
+            232.7
+          ]
+        },
+        {
+          "region_name": "Rubble",
+          "super_region_name": "A",
+          "location": [
+            4401.1,
+            4918.2,
+            232.7
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            7735.5,
+            5557.3,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Stairs",
+          "super_region_name": "A",
+          "location": [
+            8257.9,
+            3860.9,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "A",
+          "location": [
+            9260.3,
+            5045.6,
+            80.4
+          ]
+        },
+        {
+          "region_name": "Tree",
+          "super_region_name": "A",
+          "location": [
+            6149.5,
+            5557.3,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            1401.3,
+            777.3,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            4876.8,
+            -47.9,
+            167.2
+          ]
+        },
+        {
+          "region_name": "Pillars",
+          "super_region_name": "B",
+          "location": [
+            3565.4,
+            668.2,
+            167.2
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            6368.0,
+            668.2,
+            167.2
+          ]
+        },
+        {
+          "region_name": "Upper",
+          "super_region_name": "B",
+          "location": [
+            7682.9,
+            1517.4,
+            167.2
+          ]
+        },
+        {
+          "region_name": "Bend",
+          "super_region_name": "C",
+          "location": [
+            5657.5,
+            -5281.4,
+            80.4
+          ]
+        },
+        {
+          "region_name": "Door",
+          "super_region_name": "C",
+          "location": [
+            4818.7,
+            -1752.8,
+            232.6
+          ]
+        },
+        {
+          "region_name": "Gravel",
+          "super_region_name": "C",
+          "location": [
+            8936.9,
+            -1752.3,
+            80.4
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "C",
+          "location": [
+            7902.1,
+            -4265.9,
+            80.4
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "C",
+          "location": [
+            7504.1,
+            -1377.9,
+            71.6
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "C",
+          "location": [
+            1403.6,
+            -1576.6,
+            100.2
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "C",
+          "location": [
+            5311.3,
+            -3148.2,
+            74.6
+          ]
+        },
+        {
+          "region_name": "Mound",
+          "super_region_name": "C",
+          "location": [
+            3863.7,
+            -1576.6,
+            125.1
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "C",
+          "location": [
+            6676.7,
+            -4265.9,
+            80.4
+          ]
+        },
+        {
+          "region_name": "Waterfall",
+          "super_region_name": "C",
+          "location": [
+            6719.8,
+            -1994.3,
+            71.6
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            9686.8,
+            1697.8,
+            80.4
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "EnergyOrbSpawner2",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3700.0,
+            -3000.8,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "EnergyOrbSpawner3",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5983.2,
+            4504.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender2",
+          "kind": "rope",
+          "label": "BP_RopeAscender2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8728.6,
+            4979.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_C_1",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_C_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9027.0,
+            5243.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_OutlineDU2",
+          "kind": "site",
+          "label": "Bomb_Site_OutlineDU2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7397.6,
+            484.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_OutlineDU3",
+          "kind": "site",
+          "label": "Bomb_Site_OutlineDU3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6990.6,
+            -4687.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8497.7,
+            5643.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B_0",
+          "kind": "site",
+          "label": "BombDestination_B_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7217.0,
+            267.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_C_1",
+          "kind": "site",
+          "label": "BombDestination_C_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6107.8,
+            -4342.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8575.9,
+            5550.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6650.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteC",
+          "kind": "siteLabel",
+          "label": "C",
+          "site": "C",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6343.1,
+            -4373.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation",
+          "kind": "spike",
+          "label": "BombSpawnLocation",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1175.0,
+            800.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "pearl",
+      "display_name": "Pearl",
+      "uuid": "NewEnumerator10",
+      "asset_path": "ShooterGame/Content/Maps/Pitt/Pitt_PrimaryAsset",
+      "coordinates": "38°42'ED\"N8 9°08'XS\"W8",
+      "minimap_path": "https://cdn.source.gs/valorant/img/pearl-minimap-c8a139-1024.webp",
+      "transform": {
+        "x_multiplier": 7.8e-05,
+        "y_multiplier": -7.8e-05,
+        "x_add": 0.480469,
+        "y_add": 0.916016
+      },
+      "callouts": [
+        {
+          "region_name": "Art",
+          "super_region_name": "A",
+          "location": [
+            4562.0,
+            3406.9,
+            265.2
+          ]
+        },
+        {
+          "region_name": "Dugout",
+          "super_region_name": "A",
+          "location": [
+            7660.7,
+            5854.1,
+            308.5
+          ]
+        },
+        {
+          "region_name": "Flowers",
+          "super_region_name": "A",
+          "location": [
+            9264.0,
+            2507.3,
+            497.4
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            6055.2,
+            3782.7,
+            265.1
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            6368.6,
+            3825.0,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Restaurant",
+          "super_region_name": "A",
+          "location": [
+            4430.5,
+            2813.1,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Secret",
+          "super_region_name": "A",
+          "location": [
+            10458.1,
+            3831.5,
+            300.9
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            6613.8,
+            5569.5,
+            308.5
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            -550.0,
+            -600.0,
+            1000.0
+          ]
+        },
+        {
+          "region_name": "Club",
+          "super_region_name": "B",
+          "location": [
+            800.0,
+            -1450.0,
+            475.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "B",
+          "location": [
+            7495.6,
+            -4954.1,
+            250.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            4503.4,
+            -591.6,
+            265.2
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            4050.0,
+            -4375.0,
+            250.0
+          ]
+        },
+        {
+          "region_name": "Ramp",
+          "super_region_name": "B",
+          "location": [
+            1750.0,
+            -3800.0,
+            250.0
+          ]
+        },
+        {
+          "region_name": "Screen",
+          "super_region_name": "B",
+          "location": [
+            6260.4,
+            -5000.9,
+            250.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            5800.0,
+            -2850.0,
+            250.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            8533.4,
+            -2851.4,
+            761.9
+          ]
+        },
+        {
+          "region_name": "Tunnel",
+          "super_region_name": "B",
+          "location": [
+            8973.2,
+            -2155.1,
+            497.4
+          ]
+        },
+        {
+          "region_name": "Records",
+          "super_region_name": "DefenderSide",
+          "location": [
+            8973.2,
+            -1470.3,
+            497.4
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            11092.5,
+            378.8,
+            397.4
+          ]
+        },
+        {
+          "region_name": "Water",
+          "super_region_name": "DefenderSide",
+          "location": [
+            7808.0,
+            1800.0,
+            367.7
+          ]
+        },
+        {
+          "region_name": "Connector",
+          "super_region_name": "Mid",
+          "location": [
+            6047.0,
+            1800.0,
+            497.4
+          ]
+        },
+        {
+          "region_name": "Doors",
+          "super_region_name": "Mid",
+          "location": [
+            4701.2,
+            597.2,
+            687.3
+          ]
+        },
+        {
+          "region_name": "Plaza",
+          "super_region_name": "Mid",
+          "location": [
+            2750.0,
+            -325.0,
+            775.0
+          ]
+        },
+        {
+          "region_name": "Shops",
+          "super_region_name": "Mid",
+          "location": [
+            800.0,
+            -1450.0,
+            775.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            2075.0,
+            725.0,
+            1000.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "EnergyOrbSpawner4",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            4775.0,
+            5500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "EnergyOrbSpawner_2",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2600.0,
+            -5000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline3",
+          "kind": "site",
+          "label": "Bomb_Site_Outline3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6911.2,
+            4043.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline4_5",
+          "kind": "site",
+          "label": "Bomb_Site_Outline4_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5852.3,
+            -4405.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A2",
+          "kind": "site",
+          "label": "BombDestination_A2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7483.0,
+            4733.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6324.7,
+            -4034.4,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_2",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7300.0,
+            4850.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6600.0,
+            -4000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation",
+          "kind": "spike",
+          "label": "BombSpawnLocation",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            312.4,
+            577.3,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "split",
+      "display_name": "Split",
+      "uuid": "NewEnumerator7",
+      "asset_path": "ShooterGame/Content/Maps/Bonsai/Bonsai_PrimaryAsset",
+      "coordinates": "35°41'CD'N,139°41'WX'E",
+      "minimap_path": "https://cdn.source.gs/valorant/img/split-minimap-7815f1-1024.webp",
+      "transform": {
+        "x_multiplier": 7.8e-05,
+        "y_multiplier": -7.8e-05,
+        "x_add": 0.842188,
+        "y_add": 0.697578
+      },
+      "callouts": [
+        {
+          "region_name": "Back",
+          "super_region_name": "A",
+          "location": [
+            7345.0,
+            -7858.0,
+            0.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            6814.2,
+            -2457.7,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            6280.0,
+            -4492.8,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Rafters",
+          "super_region_name": "A",
+          "location": [
+            5434.7,
+            -6258.4,
+            550.0
+          ]
+        },
+        {
+          "region_name": "Ramps",
+          "super_region_name": "A",
+          "location": [
+            4330.0,
+            -4750.0,
+            590.0
+          ]
+        },
+        {
+          "region_name": "Screens",
+          "super_region_name": "A",
+          "location": [
+            5648.7,
+            -8868.6,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Sewer",
+          "super_region_name": "A",
+          "location": [
+            4862.6,
+            -2367.3,
+            59.3
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            6588.7,
+            -6761.1,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "A",
+          "location": [
+            4636.8,
+            -6748.2,
+            650.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            1902.0,
+            59.6,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Alley",
+          "super_region_name": "B",
+          "location": [
+            -1158.0,
+            -8066.3,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Back",
+          "super_region_name": "B",
+          "location": [
+            -3107.2,
+            -7417.3,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Garage",
+          "super_region_name": "B",
+          "location": [
+            -2190.8,
+            -3848.0,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            -27.7,
+            -2369.8,
+            350.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            -1271.6,
+            -1983.6,
+            300.0
+          ]
+        },
+        {
+          "region_name": "Rafters",
+          "super_region_name": "B",
+          "location": [
+            -637.1,
+            -6070.6,
+            922.3
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -2167.2,
+            -6264.8,
+            400.0
+          ]
+        },
+        {
+          "region_name": "Stairs",
+          "super_region_name": "B",
+          "location": [
+            1061.5,
+            -6761.0,
+            840.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            168.9,
+            -5290.2,
+            900.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            2142.4,
+            -8965.0,
+            500.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            1922.7,
+            -2899.5,
+            450.0
+          ]
+        },
+        {
+          "region_name": "Mail",
+          "super_region_name": "Mid",
+          "location": [
+            1155.3,
+            -4808.6,
+            800.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            2022.0,
+            -4596.9,
+            650.0
+          ]
+        },
+        {
+          "region_name": "Vent",
+          "super_region_name": "Mid",
+          "location": [
+            3155.2,
+            -5338.5,
+            650.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "TreasureBoxSpawner3",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6208.0,
+            -4450.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "TreasureBoxSpawner4",
+          "kind": "orb",
+          "label": "TreasureBoxSpawner4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -2700.0,
+            -3850.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender10",
+          "kind": "rope",
+          "label": "BP_RopeAscender10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6106.0,
+            -2868.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender4",
+          "kind": "rope",
+          "label": "BP_RopeAscender4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -243.3,
+            -5403.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender5",
+          "kind": "rope",
+          "label": "BP_RopeAscender5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3246.0,
+            -5253.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender6",
+          "kind": "rope",
+          "label": "BP_RopeAscender6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3246.0,
+            -5503.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender7",
+          "kind": "rope",
+          "label": "BP_RopeAscender7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3621.0,
+            -6198.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender8",
+          "kind": "rope",
+          "label": "BP_RopeAscender8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            3621.0,
+            -5948.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender9",
+          "kind": "rope",
+          "label": "BP_RopeAscender9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6106.0,
+            -3128.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline7_10",
+          "kind": "site",
+          "label": "Bomb_Site_Outline7_10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7656.9,
+            -6497.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -1539.1,
+            -6610.2,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A",
+          "kind": "site",
+          "label": "BombDestination_A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7668.0,
+            -6212.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_B",
+          "kind": "site",
+          "label": "BombDestination_B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -1695.0,
+            -6716.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1836.7,
+            -8800.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2100.0,
+            100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1950.0,
+            100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1800.0,
+            100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1650.0,
+            100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2487.4,
+            -8739.9,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2300.0,
+            -8600.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2125.0,
+            -8500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1950.0,
+            -8600.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            2250.0,
+            100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation4",
+          "kind": "spike",
+          "label": "BombSpawnLocation4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1950.0,
+            400.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "summit",
+      "display_name": "Summit",
+      "uuid": "NewEnumerator15",
+      "asset_path": "ShooterGame/Content/Maps/Plummet/Plummet_PrimaryAsset",
+      "coordinates": "29° 18' FC\" N, 110° 25' ZQ\" E",
+      "minimap_path": "https://cdn.source.gs/valorant/img/summit-minimap-1fc9dd-1024.webp",
+      "transform": {
+        "x_multiplier": 7.5e-05,
+        "y_multiplier": -7.5e-05,
+        "x_add": 0.047401,
+        "y_add": 0.978891
+      },
+      "callouts": [
+        {
+          "region_name": "Art",
+          "super_region_name": "A",
+          "location": [
+            9525.0,
+            9925.0,
+            350.0
+          ]
+        },
+        {
+          "region_name": "Cave",
+          "super_region_name": "A",
+          "location": [
+            9525.0,
+            12125.0,
+            350.0
+          ]
+        },
+        {
+          "region_name": "Garden",
+          "super_region_name": "A",
+          "location": [
+            7675.0,
+            9925.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Hall",
+          "super_region_name": "A",
+          "location": [
+            9525.0,
+            8600.0,
+            350.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            8250.0,
+            8050.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            3175.0,
+            8625.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            5500.0,
+            8625.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            7675.0,
+            11600.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            1100.0,
+            -100.0,
+            200.0
+          ]
+        },
+        {
+          "region_name": "Drop",
+          "super_region_name": "B",
+          "location": [
+            9850.0,
+            75.0,
+            325.0
+          ]
+        },
+        {
+          "region_name": "Gym",
+          "super_region_name": "B",
+          "location": [
+            10525.0,
+            3100.0,
+            675.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "B",
+          "location": [
+            7500.0,
+            3775.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            5125.0,
+            3225.0,
+            100.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            6500.0,
+            1850.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            8550.0,
+            1375.0,
+            325.0
+          ]
+        },
+        {
+          "region_name": "Tower",
+          "super_region_name": "B",
+          "location": [
+            10175.0,
+            1450.0,
+            675.0
+          ]
+        },
+        {
+          "region_name": "Trophy",
+          "super_region_name": "B",
+          "location": [
+            9075.0,
+            3675.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            12075.0,
+            6175.0,
+            675.0
+          ]
+        },
+        {
+          "region_name": "Bend",
+          "super_region_name": "Mid",
+          "location": [
+            6475.0,
+            7850.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            7500.0,
+            5825.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Fountain",
+          "super_region_name": "Mid",
+          "location": [
+            5675.0,
+            6175.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Tiles",
+          "super_region_name": "Mid",
+          "location": [
+            4960.9,
+            4233.6,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            4025.0,
+            6525.0,
+            425.0
+          ]
+        },
+        {
+          "region_name": "Window",
+          "super_region_name": "Mid",
+          "location": [
+            8700.0,
+            5825.0,
+            675.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "EnergyOrbSpawner2_0",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner2_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5700.0,
+            9700.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "EnergyOrbSpawner_1",
+          "kind": "orb",
+          "label": "EnergyOrbSpawner_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6300.0,
+            1100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BP_RopeAscender2_0",
+          "kind": "rope",
+          "label": "BP_RopeAscender2_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            10014.9,
+            2099.7,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_C_0",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_C_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9000.0,
+            500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_C_1",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_C_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9000.0,
+            500.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_C_2",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_C_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6900.0,
+            10900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline_C_3",
+          "kind": "site",
+          "label": "Bomb_Site_Outline_C_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6900.0,
+            10900.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination2_1",
+          "kind": "site",
+          "label": "BombDestination2_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            7825.0,
+            750.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombDestination_A2_2",
+          "kind": "site",
+          "label": "BombDestination_A2_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            8408.0,
+            11458.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA_0",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            6900.0,
+            11275.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_1",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            9000.0,
+            1000.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_0",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            6175.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            5575.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            5875.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            6025.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            6100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            6550.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            5950.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            6400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            11950.0,
+            6250.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint_9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint_9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            850.0,
+            5725.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "BombSpawnLocation_0",
+          "kind": "spike",
+          "label": "BombSpawnLocation_0",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1039.0,
+            5900.0,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "sunset",
+      "display_name": "Sunset",
+      "uuid": "NewEnumerator12",
+      "asset_path": "ShooterGame/Content/Maps/Juliett/Juliett_PrimaryAsset",
+      "coordinates": "34° 2′ C″ N, 118° 12′ YT″ W",
+      "minimap_path": "https://cdn.source.gs/valorant/img/sunset-minimap-62eb17-1024.webp",
+      "transform": {
+        "x_multiplier": 7.8e-05,
+        "y_multiplier": -7.8e-05,
+        "x_add": 0.5,
+        "y_add": 0.515625
+      },
+      "callouts": [
+        {
+          "region_name": "Alley",
+          "super_region_name": "A",
+          "location": [
+            3400.0,
+            3600.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Elbow",
+          "super_region_name": "A",
+          "location": [
+            200.0,
+            4200.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Link",
+          "super_region_name": "A",
+          "location": [
+            2200.0,
+            3000.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "A",
+          "location": [
+            -1800.0,
+            2000.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "A",
+          "location": [
+            -400.0,
+            2200.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "A",
+          "location": [
+            1000.0,
+            3200.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "AttackerSide",
+          "location": [
+            -6025.0,
+            -400.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Boba",
+          "super_region_name": "B",
+          "location": [
+            2200.0,
+            -4800.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Lobby",
+          "super_region_name": "B",
+          "location": [
+            -3400.0,
+            -2600.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Main",
+          "super_region_name": "B",
+          "location": [
+            -2000.0,
+            -5650.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Market",
+          "super_region_name": "B",
+          "location": [
+            -200.0,
+            -3400.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Site",
+          "super_region_name": "B",
+          "location": [
+            -600.0,
+            -5850.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Spawn",
+          "super_region_name": "DefenderSide",
+          "location": [
+            3805.5,
+            -1989.1,
+            -198.5
+          ]
+        },
+        {
+          "region_name": "Bottom",
+          "super_region_name": "Mid",
+          "location": [
+            -1800.0,
+            -2025.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Courtyard",
+          "super_region_name": "Mid",
+          "location": [
+            -600.0,
+            -1200.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Tiles",
+          "super_region_name": "Mid",
+          "location": [
+            -1800.0,
+            400.0,
+            -200.0
+          ]
+        },
+        {
+          "region_name": "Top",
+          "super_region_name": "Mid",
+          "location": [
+            2000.0,
+            -2000.0,
+            -200.0
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": "Bomb_Site_Outline4",
+          "kind": "site",
+          "label": "Bomb_Site_Outline4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            992.0,
+            -4597.1,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "Bomb_Site_Outline5",
+          "kind": "site",
+          "label": "Bomb_Site_Outline5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            995.3,
+            3388.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteA",
+          "kind": "siteLabel",
+          "label": "A",
+          "site": "A",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1800.0,
+            4100.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "MinimapSiteB_2",
+          "kind": "siteLabel",
+          "label": "B",
+          "site": "B",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            1450.0,
+            -5225.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint1",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint1",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5200.0,
+            400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint10",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint10",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4691.5,
+            915.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint2",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint2",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5200.0,
+            200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint3",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint3",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5200.0,
+            0.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint4",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint4",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5200.0,
+            -200.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint5",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint5",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            5200.0,
+            -400.0,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint6",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint6",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4691.5,
+            115.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint7",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint7",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4691.5,
+            315.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint8",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint8",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4691.5,
+            515.3,
+            0.0
+          ],
+          "radius": 0.0
+        },
+        {
+          "id": "RoundStartRewardSpawnPoint9",
+          "kind": "spawn",
+          "label": "RoundStartRewardSpawnPoint9",
+          "site": "",
+          "link_id": "",
+          "target_id": "",
+          "one_way": false,
+          "position": [
+            -4691.5,
+            715.3,
+            0.0
+          ],
+          "radius": 0.0
+        }
+      ]
+    }
+  ]
+}

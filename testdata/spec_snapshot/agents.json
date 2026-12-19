@@ -1,0 +1,1474 @@
+{
+  "agents": [
+    {
+      "slug": "astra",
+      "display_name": "Astra",
+      "uuid": "NewEnumerator15",
+      "role": "Controller",
+      "description": "Ghanaian Agent Astra harnesses the energies of the cosmos to reshape battlefields to her whim. With full command of her astral form and a talent for deep strategic foresight, she's always eons ahead of her enemy's next move.",
+      "icon_path": "https://cdn.source.gs/valorant/img/rift-icon-1542da.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Nova Pulse",
+          "description": "ACTIVATE a <whitebold>Star</> to detonate it, <debuffred>concussing</> all players hit.",
+          "icon_path": "https://cdn.source.gs/valorant/img/rift-q-74b5e1-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 60.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Nebula",
+          "description": "ACTIVATE a <whitebold>Star</> to transform it into a smoke.",
+          "icon_path": "https://cdn.source.gs/valorant/img/rift-e-4e3d29-128.webp",
+          "cost": 0,
+          "max_charges": 2,
+          "cooldown_sec": 35.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Gravity Well",
+          "description": "ACTIVATE a <whitebold>Star</> to create a zone that <debuffred>pulls</> all players to the center, exploding and applying <debuffred>vulnerable</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/rift-c-53a418-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 60.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Cosmic Divide",
+          "description": "ENTER <whitebold>Astral Form</>. ALT FIRE to EQUIP <whitebold>Cosmic Divide</>. FIRE to set, pivot and FIRE again to create an indestructible wall that blocks audio.",
+          "icon_path": "https://cdn.source.gs/valorant/img/rift-x-c422f0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Astral Form",
+          "description": "ACTIVATE ULTIMATE to ENTER <whitebold>Astral Form</>. FIRE to cast <whitebold>Stars</>. \n\nINTERACT to recall a <whitebold>Star</>. Recalling a <whitebold>Star</> forms a brief smoke.",
+          "icon_path": "https://cdn.source.gs/valorant/img/rift-p-b9c0a3-128.webp",
+          "cost": 150,
+          "max_charges": 5,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "breach",
+      "display_name": "Breach",
+      "uuid": "NewEnumerator7",
+      "role": "Initiator",
+      "description": "The bionic Swede Breach fires powerful, targeted kinetic blasts to aggressively clear a path through enemy ground. The damage and disruption he inflicts ensures no fight is ever fair.",
+      "icon_path": "https://cdn.source.gs/valorant/img/breach-icon-110763.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Flashpoint",
+          "description": "EQUIP a <whitebold>Flashpoint</>. FIRE to send it through a wall, exploding to <debuffred>flash</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/breach-q-d53fba-128.webp",
+          "cost": 250,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Fault Line",
+          "description": "EQUIP <whitebold>Fault Line</>. HOLD FIRE to increase distance. RELEASE to detonate a zone that <debuffred>concusses</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/breach-e-d8a897-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 50.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Aftershock",
+          "description": "EQUIP <whitebold>Aftershock</>. FIRE to send a zone through a wall, exploding to repeatedly deal <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/breach-c-b2d843-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Rolling Thunder",
+          "description": "EQUIP <whitebold>Rolling Thunder</>. FIRE to send forward a wave that <debuffred>concusses</> and <debuffred>knocks up</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/breach-x-6139b3-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "brimstone",
+      "display_name": "Brimstone",
+      "uuid": "NewEnumerator1",
+      "role": "Controller",
+      "description": "Joining from the U.S.A., Brimstone's orbital arsenal ensures his squad always has the advantage. His ability to deliver utility precisely and safely make him the unmatched boots-on-the-ground commander.",
+      "icon_path": "https://cdn.source.gs/valorant/img/sarge-icon-d0c670.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Incendiary",
+          "description": "EQUIP <whitebold>Incendiary</>. FIRE to launch. On landing, create a zone that deals <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sarge-q-64809c-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Sky Smoke",
+          "description": "EQUIP a tactical map. FIRE to set smoke locations. ALT FIRE to cast smokes.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sarge-e-32a314-128.webp",
+          "cost": 100,
+          "max_charges": 3,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Stim Beacon",
+          "description": "INSTANTLY throw a <whitebold>Stim Beacon</>. On landing, create a zone that grants <teal>combat stim</> and <teal>haste</> to allies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sarge-c-fd6040-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Orbital Strike",
+          "description": "EQUIP a tactical map. FIRE to cast an <whitebold>Orbital Strike</> at a location, dealing high <debuffred>damage</> over time to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sarge-x-8b8770-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "chamber",
+      "display_name": "Chamber",
+      "uuid": "NewEnumerator17",
+      "role": "Sentinel",
+      "description": "Well-dressed and well-armed, French weapons designer Chamber expels aggressors with deadly precision. He leverages his custom arsenal to hold the line and pick off enemies from afar, with a contingency built for every plan.",
+      "icon_path": "https://cdn.source.gs/valorant/img/deadeye-icon-df9b7d.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Headhunter",
+          "description": "EQUIP <whitebold>Headhunter</>. FIRE to shoot. ALT FIRE to aim down sights.",
+          "icon_path": "https://cdn.source.gs/valorant/img/deadeye-q-12d174-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Rendezvous",
+          "description": "EQUIP a destructible <whitebold>Rendezvous</>. FIRE to place. While in range, REACTIVATE to instantly teleport to it.\n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/deadeye-e-eb354f-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 30.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Trademark",
+          "description": "EQUIP a destructible <whitebold>Trademark</>. FIRE to place. Triggers on nearby visible enemies in range, creating a zone that <debuffred>slows</> all players.\n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/deadeye-c-41ad8b-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Tour De Force",
+          "description": "ACTIVATE to access a sniper rifle that deals <debuffred>lethal damage</> with direct hits to the upper body.\n\nFIRE to shoot. ALT FIRE to aim down sights. On kills, create a zone that <debuffred>slows</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/deadeye-x-1af9a5-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "clove",
+      "display_name": "Clove",
+      "uuid": "NewEnumerator24",
+      "role": "Controller",
+      "description": "Scottish troublemaker Clove makes mischief for enemies in both the heat of combat and the cold of death. The young immortal keeps foes guessing, even from beyond the grave, their return to the living only ever a moment away.",
+      "icon_path": "https://cdn.source.gs/valorant/img/smonk-icon-2b0299.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Meddle",
+          "description": "EQUIP <whitebold>Meddle</>. FIRE to throw. Explodes on landing, <debuffred>decaying</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/smonk-q-aeea59-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Ruse",
+          "description": "EQUIP a tactical map. FIRE to set smoke locations. ALT FIRE to cast smokes.\n\nWhile dead, Clove can access <whitebold>Ruse</> to cast brief smokes.",
+          "icon_path": "https://cdn.source.gs/valorant/img/smonk-e-bb797a-128.webp",
+          "cost": 150,
+          "max_charges": 2,
+          "cooldown_sec": 40.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Pick-me-up",
+          "description": "ACTIVATE on a targeted dead enemy that you damaged or killed to gain <teal>haste</> and <teal>overheal</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/smonk-c-5b55cf-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Not Dead Yet",
+          "description": "On death, ACTIVATE to channel a <teal>self-resurrect</>. During the channel, Clove is <teal>intangible</>. REACTIVATE to end the channel early. Once resurrected, secure a kill or damaging assist to stay alive.",
+          "icon_path": "https://cdn.source.gs/valorant/img/smonk-x-bf4214-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "cypher",
+      "display_name": "Cypher",
+      "uuid": "NewEnumerator2",
+      "role": "Sentinel",
+      "description": "The Moroccan information broker, Cypher is a one-man surveillance network who keeps tabs on the enemy's every move. No secret is safe. No maneuver goes unseen. Cypher is always watching.",
+      "icon_path": "https://cdn.source.gs/valorant/img/gumshoe-icon-25ac60.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Cyber Cage",
+          "description": "INSTANTLY throw a <whitebold>Cyber Cage</>. INTERACT to create a vision-blocking cylinder that plays an audio cue when enemies come in contact.\n\nCan be picked up during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/gumshoe-q-8d915f-128.webp",
+          "cost": 100,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Spycam",
+          "description": "EQUIP a destructible <whitebold>Spycam</>. FIRE to place. <whitebold>Spycam</> <teal>stealths</> after placement. REACTIVATE to control it. FIRE to shoot a dart that <debuffred>snapshots</> enemies hit until they remove it.\n\nCan be picked up.",
+          "icon_path": "https://cdn.source.gs/valorant/img/gumshoe-e-57e08b-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 15.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Trapwire",
+          "description": "EQUIP a destructible <whitebold>Trapwire</>. FIRE to place a wire between surfaces. <whitebold>Trapwire</> <teal>stealths</> after placement. Triggers when enemies come in contact, <debuffred>tethering</> enemies, and after a delay, <debuffred>revealing</> them if <whitebold>Trapwire</> is not destroyed.\n\nCan be picked up.",
+          "icon_path": "https://cdn.source.gs/valorant/img/gumshoe-c-70f752-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Neural Theft",
+          "description": "ACTIVATE on a targeted dead enemy. After a delay, <debuffred>snapshot</> living enemies twice.",
+          "icon_path": "https://cdn.source.gs/valorant/img/gumshoe-x-6994fe-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "deadlock",
+      "display_name": "Deadlock",
+      "uuid": "NewEnumerator22",
+      "role": "Sentinel",
+      "description": "Norwegian operative Deadlock deploys an array of cutting-edge nanowire to secure the battlefield from even the most lethal assault. No one escapes her vigilant watch, nor survives her unyielding ferocity.",
+      "icon_path": "https://cdn.source.gs/valorant/img/cable-icon-1911ed.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Sonic Sensor",
+          "description": "EQUIP a destructible <whitebold>Sonic Sensor</>. FIRE to place. Triggers on nearby detected enemy noise, creating a zone that <debuffred>concusses</> all players. <whitebold>Sonic Sensor</> <teal>stealths</> after placement.\n\nCan be picked up.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cable-q-077fbe-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "GravNet",
+          "description": "EQUIP <whitebold>GravNet</>. FIRE to throw. ALT FIRE to lob. Explodes on landing, forcing all players to <debuffred>crouch</> and move <debuffred>slowly</> until they remove the net.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cable-e-07c5c3-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Barrier Mesh",
+          "description": "EQUIP <whitebold>Barrier Mesh</>. FIRE to throw. On landing, create destructible markers that fortify after a delay. These markers form barriers that block player movement.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cable-c-1d2776-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Annihilation",
+          "description": "EQUIP <whitebold>Annihilation</>. FIRE to launch a zone, forcing the first enemy caught into a destructible cocoon that pulls them along a path for <debuffred>lethal damage</> unless the cocoon is destroyed.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cable-x-5902b2-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "fade",
+      "display_name": "Fade",
+      "uuid": "NewEnumerator19",
+      "role": "Initiator",
+      "description": "Turkish bounty hunter Fade unleashes the power of raw nightmare to seize enemy secrets. Attuned with terror itself, she hunts down targets and reveals their deepest fears - before crushing them in the dark.",
+      "icon_path": "https://cdn.source.gs/valorant/img/bountyhunter-icon-41a8b7.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Seize",
+          "description": "EQUIP <whitebold>Seize</>. FIRE to throw. REACTIVATE to drop early. On landing, <debuffred>deafen</>, <debuffred>decay</>, and <debuffred>tether</> enemies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/bountyhunter-q-95b271-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Haunt",
+          "description": "EQUIP a destructible <whitebold>Haunt</>. FIRE to throw. REACTIVATE to drop early. On landing, <debuffred>mark</> and <debuffred>reveal</> enemies in range and line of sight.",
+          "icon_path": "https://cdn.source.gs/valorant/img/bountyhunter-e-f10456-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 50.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Prowler",
+          "description": "EQUIP a destructible <whitebold>Prowler</>. FIRE to send it forward. HOLD FIRE to steer towards your crosshair. <debuffred>Chases</> the first enemy or <whitebold>Terror Trail</> it sees, <debuffred>nearsighting</> on impact.",
+          "icon_path": "https://cdn.source.gs/valorant/img/bountyhunter-c-e795de-128.webp",
+          "cost": 250,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Nightfall",
+          "description": "EQUIP <whitebold>Nightfall</>. FIRE to send forward a wave that <debuffred>deafens</>, <debuffred>decays</>, and <debuffred>marks</> enemies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/bountyhunter-x-e7a255-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Terror Trails",
+          "description": "<debuffred>Marked</> enemies have their location tracked by <whitebold>Terror Trails</>.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "gekko",
+      "display_name": "Gekko",
+      "uuid": "NewEnumerator21",
+      "role": "Initiator",
+      "description": "Gekko the Angeleno leads a tight-knit crew of calamitous creatures. His buddies bound forward, scattering enemies out of the way, with Gekko chasing them down to regroup and go again.",
+      "icon_path": "https://cdn.source.gs/valorant/img/aggrobot-icon-848e22.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Wingman",
+          "description": "EQUIP a destructible <whitebold>Wingman</>. FIRE to send it forward. <debuffred>Chases</> the first enemy it sees, <debuffred>concussing</> on impact. ALT FIRE to have <whitebold>Wingman</> plant or defuse at a targeted bomb site.\n\nReverts to a <whitebold>Globule</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/aggrobot-q-8e565a-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 15.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Dizzy",
+          "description": "EQUIP a destructible <whitebold>Dizzy</>. FIRE to throw. Fires plasma at enemies in line of sight, <debuffred>blinding</> them.\n\nReverts to a <whitebold>Globule</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/aggrobot-e-425ff5-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Mosh Pit",
+          "description": "EQUIP <whitebold>Mosh</>. FIRE to throw. ALT FIRE to lob. On landing, create a zone that deals low <debuffred>damage</> over time before exploding, dealing high <debuffred>damage</> to all players.\n\nReverts to a <whitebold>Globule</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/aggrobot-c-98ae85-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 15.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Thrash",
+          "description": "EQUIP a destructible <whitebold>Thrash</>. FIRE to take control. FIRE again to lunge and explode, <debuffred>detaining</> all players. FIRE while lunging to explode early.\n\nReverts to a <whitebold>Globule</> only once.",
+          "icon_path": "https://cdn.source.gs/valorant/img/aggrobot-x-66f4fa-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Globule",
+          "description": "Gekko’s abilities transform into a <whitebold>Globule</> after use.\n\nINTERACT to reclaim nearby <whitebold>Globules</> to gain another charge after a short cooldown.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "harbor",
+      "display_name": "Harbor",
+      "uuid": "NewEnumerator20",
+      "role": "Controller",
+      "description": "Hailing from India’s coast, Harbor storms the field wielding ancient technology with dominion over water. He unleashes frothing rapids and crushing waves to shield his allies, or pummel those that oppose him.",
+      "icon_path": "https://cdn.source.gs/valorant/img/mage-icon-260c82.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "High Tide",
+          "description": "EQUIP <whitebold>High Tide</>. FIRE to send forward a vision-blocking wall that <debuffred>slows</> all players who come in contact. HOLD FIRE to steer towards your crosshair. ALT FIRE to stop early.",
+          "icon_path": "https://cdn.source.gs/valorant/img/mage-q-d9047a-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Cove",
+          "description": "ENTER The Deep. REACTIVATE to cast a smoke. HOLD FIRE/ALT FIRE to adjust distance. RELOAD to toggle view. After casting, REACTIVATE to transform the smoke into a destructible shield.",
+          "icon_path": "https://cdn.source.gs/valorant/img/mage-e-c64303-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 30.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Storm Surge",
+          "description": "EQUIP <whitebold>Storm Surge</>. FIRE to throw. Explodes on landing, <debuffred>nearsighting</> and <debuffred>slowing</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/mage-c-0c77a0-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Reckoning",
+          "description": "EQUIP <whitebold>Reckoning</>. FIRE to push forward a vision-blocking wall that <debuffred>nearsights</> and <debuffred>slows</> all players who come in contact. REACTIVATE to stop the wall early.",
+          "icon_path": "https://cdn.source.gs/valorant/img/mage-x-369d20-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "hush",
+      "display_name": "Hush",
+      "uuid": "NewEnumerator31",
+      "role": "Duelist",
+      "description": "Chinese operative Hush uses her telekinesis to close the most classified cases. Fighting with precision and finesse, she redirects her combat utility in midair to disrupt and displace the enemy team before suspending them helplessly for the killing blow.",
+      "icon_path": "https://cdn.source.gs/valorant/img/paprika-icon-049497.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Flashbulb",
+          "description": "EQUIP <whitebold>Flashbulb</>. FIRE to throw. ALT FIRE to prepare it instead. REACTIVATE to direct it towards your crosshair. Explodes on any surface or after a delay, <debuffred>flashing</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/paprika-q-7e7ebd-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Displacement",
+          "description": "EQUIP <whitebold>Displacement</>. FIRE to throw. ALT FIRE to prepare it instead. REACTIVATE to direct it towards your crosshair. Explodes on any surface or after a delay, <debuffred>pulling</> all players towards the center and <debuffred>concussing</> them if they collide with any surface or another player.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/paprika-e-01e3e0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Flow",
+          "description": "INSTANTLY create an anchor. If Hush is in the air, briefly levitate in place. After a delay, propel towards it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/paprika-c-02dc0a-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Suspension",
+          "description": "INSTANTLY prepare <whitebold>Suspension</>. FIRE to send it forward, steering with your crosshair. REACTIVATE or press FIRE again to detonate, <debuffred>levitating</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/paprika-x-835f8e-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Telekinesis",
+          "description": "Hush can pick up weapons, the Spike, and INTERACT with switches from an increased range.",
+          "icon_path": "https://cdn.source.gs/valorant/img/paprika-p-d41d0f-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "iso",
+      "display_name": "Iso",
+      "uuid": "NewEnumerator23",
+      "role": "Duelist",
+      "description": "Chinese fixer for hire Iso falls into a flow state to dismantle the opposition. Reconfiguring ambient energy into bulletproof protection, he advances with focus towards his next duel to the death.",
+      "icon_path": "https://cdn.source.gs/valorant/img/sequoia-icon-caa0c8.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Undercut",
+          "description": "EQUIP <whitebold>Undercut</>. FIRE to send it forward. Applies <debuffred>suppress</> and <debuffred>vulnerable</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sequoia-q-c9e829-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Double Tap",
+          "description": "INSTANTLY channel <whitebold>Focus</>. Gain a shield that blocks one instance of damage.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sequoia-e-e36711-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Contingency",
+          "description": "EQUIP <whitebold>Contingency</>. FIRE to push forward an indestructible vision-blocking wall. ALT FIRE for a slower wall.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sequoia-c-272450-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Kill Contract",
+          "description": "EQUIP <whitebold>Kill Contract</>. FIRE to send forward a zone that pulls you and the first enemy hit into a duel.\n\nChannel <whitebold>Focus</> at the start of a duel.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sequoia-x-905ca6-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Focus",
+          "description": "While <whitebold>Focused</>, reload faster and spawn destructible energy orbs from dead enemies Iso has damaged or killed.\n\nWhen an energy orb is shot, grant a shield that blocks one instance of damage and refresh <whitebold>Focus</>.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "jett",
+      "display_name": "Jett",
+      "uuid": "NewEnumerator0",
+      "role": "Duelist",
+      "description": "Representing her home country of South Korea, Jett's agile and evasive fighting style lets her take risks no one else can. She runs circles around every skirmish, cutting enemies up before they even know what hit them.",
+      "icon_path": "https://cdn.source.gs/valorant/img/wushu-icon-82a9a0.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Updraft",
+          "description": "INSTANTLY propel high into the air.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wushu-q-88e161-128.webp",
+          "cost": 150,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Tailwind",
+          "description": "INSTANTLY prepare a dash. REACTIVATE to dash forward or in your movement direction.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wushu-e-fb32c0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Cloudburst",
+          "description": "INSTANTLY throw a cloud. Forms into a brief smoke on any surface or after a delay. HOLD ACTIVATE to steer towards your crosshair.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wushu-c-4a43b9-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Blade Storm",
+          "description": "INSTANTLY access five accurate throwing knives that deal <debuffred>lethal damage</> with direct hits to the head.\n\nFIRE to shoot. On kills, refresh your knives. ALT FIRE to throw all remaining knives without a refresh.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wushu-x-8a1a14-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Drift",
+          "description": "HOLD JUMP while falling to <teal>glide</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wushu-p-d6c31b-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "kayo",
+      "display_name": "KAYO",
+      "uuid": "NewEnumerator16",
+      "role": "Initiator",
+      "description": "KAY/O is a machine of war built for a single purpose: neutralizing radiants. His power to Suppress enemy abilities dismantles his opponents' capacity to fight back, securing him and his allies the ultimate edge.",
+      "icon_path": "https://cdn.source.gs/valorant/img/grenadier-icon-02a2a6.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "FLASH/drive",
+          "description": "EQUIP a <whitebold>FLASH/drive</>. FIRE to throw. ALT FIRE to lob. After a delay, explode, <debuffred>flashing</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/grenadier-q-449e38-128.webp",
+          "cost": 250,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "ZERO/point",
+          "description": "EQUIP a destructible <whitebold>ZERO/point</>. FIRE to throw. Pulses on any surface, <debuffred>suppressing</> enemies within range.",
+          "icon_path": "https://cdn.source.gs/valorant/img/grenadier-e-5e8005-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 50.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "FRAG/ment",
+          "description": "EQUIP <whitebold>FRAG/ment</>. FIRE to throw. ALT FIRE to lob. Explodes on landing, repeatedly dealing pulses of <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/grenadier-c-9bf1c3-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "NULL/cmd",
+          "description": "INSTANTLY gain <teal>overloaded</> and repeatedly send out a pulse that <debuffred>suppresses</> enemies within range.\n\n<teal>Overloaded</> grants <teal>combat stim</>. Upon taking <debuffred>lethal damage</>, KAY/O is downed and can be re-stabilized.",
+          "icon_path": "https://cdn.source.gs/valorant/img/grenadier-x-492cc2-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "killjoy",
+      "display_name": "Killjoy",
+      "uuid": "NewEnumerator12",
+      "role": "Sentinel",
+      "description": "The genius of Germany, Killjoy effortlessly secures key battlefield positions with her arsenal of inventions. If their damage doesn't take her enemies out, the debuff her robots provide will make short work of them.",
+      "icon_path": "https://cdn.source.gs/valorant/img/killjoy-icon-57fda4.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "ALARMBOT",
+          "description": "EQUIP a destructible <whitebold>Alarmbot</>. FIRE to place. <whitebold>Alarmbot</> <teal>stealths</> after placement. Triggers on nearby visible enemies in range. <debuffred>Chases</> the first enemy it sees, exploding and applying <debuffred>vulnerable</>.\n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/killjoy-q-033f34-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "TURRET",
+          "description": "EQUIP a destructible <whitebold>Turret</>. While equipped, REACTIVATE to flip the direction or HOLD ALT FIRE to rotate. FIRE to place. Shoots at enemies in line of sight.\n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/killjoy-e-b3db39-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Nanoswarm",
+          "description": "EQUIP a destructible <whitebold>Nanoswarm</>. FIRE to throw. ALT FIRE to lob. <whitebold>Nanoswarm</> <teal>stealths</> after landing. INTERACT to create a zone that deals <debuffred>damage</> to all players.\n\nCan be picked up during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/killjoy-c-c36d59-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Lockdown",
+          "description": "EQUIP a destructible <whitebold>Lockdown</>. FIRE to prepare a zone. After a delay, <debuffred>detain</> enemies within range.",
+          "icon_path": "https://cdn.source.gs/valorant/img/killjoy-x-180371-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "miks",
+      "display_name": "Miks",
+      "uuid": "NewEnumerator30",
+      "role": "Controller",
+      "description": "Straight from Croatia, Miks takes the stage channeling pure sound energy. With his infectious passion and sonic powers, he rallies his squad to move as one as they set the tempo on the battlefield together.",
+      "icon_path": "https://cdn.source.gs/valorant/img/iris-icon-9a1eff.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Harmonize",
+          "description": "EQUIP <whitebold>Harmonize</>. FIRE on a targeted ally to grant <teal>combat stim</> and <teal>haste</> to them and yourself. On kills while active, refresh the <teal>buff</> if both <whitebold>Harmonized</> players are still alive. ALT FIRE to self-cast with no refresh.",
+          "icon_path": "https://cdn.source.gs/valorant/img/iris-q-f4ca8d-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Waveform",
+          "description": "EQUIP a tactical map. FIRE to set smoke locations. ALT FIRE to cast smokes.",
+          "icon_path": "https://cdn.source.gs/valorant/img/iris-e-ee37e1-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 40.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "M-pulse",
+          "description": "EQUIP a destructible <whitebold>M-Pulse</>. ALT FIRE to toggle between <debuffred>concuss</> or <teal>heal</>. FIRE to throw. Repeatedly pulses on landing, applying the selected effect on all players within range.",
+          "icon_path": "https://cdn.source.gs/valorant/img/iris-c-4acaa2-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Bassquake",
+          "description": "EQUIP <whitebold>Bassquake</>. FIRE to send forward a zone that <debuffred>deafens</>, <debuffred>knocks back</>, and <debuffred>slows</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/iris-x-cfc1da-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "neon",
+      "display_name": "Neon",
+      "uuid": "NewEnumerator18",
+      "role": "Duelist",
+      "description": "Filipino Agent Neon surges forward at shocking speeds, discharging bursts of bioelectric radiance as fast as her body generates it. She races ahead to catch enemies off guard then strikes them down quicker than lightning.",
+      "icon_path": "https://cdn.source.gs/valorant/img/sprinter-icon-f78d01.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Relay Bolt",
+          "description": "INSTANTLY throw a bolt that bounces once. Explodes on each surface, <debuffred>concussing</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sprinter-q-05c270-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "High Gear",
+          "description": "INSTANTLY consume fuel to gain <teal>haste</>. REACTIVATE to cancel. ALT FIRE to slide forward or in your movement direction.\n\nSlide resets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sprinter-e-d8823c-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Fast Lane",
+          "description": "INSTANTLY launch two vision-blocking walls that extend until they hit a surface.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sprinter-c-1bb01f-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Overdrive",
+          "description": "INSTANTLY refresh <whitebold>High Gear</>. Access an accurate lightning beam that can be used while activating <whitebold>High Gear</>.\n\nFIRE to shoot. On kills, fully recharge fuel.",
+          "icon_path": "https://cdn.source.gs/valorant/img/sprinter-x-46816f-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Battery",
+          "description": "Passively recharge fuel over time.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "omen",
+      "display_name": "Omen",
+      "uuid": "NewEnumerator9",
+      "role": "Controller",
+      "description": "A phantom of a memory, Omen hunts in the shadows. He renders enemies blind, teleports across the field, then lets paranoia take hold as his foe scrambles to uncover where he might strike next.",
+      "icon_path": "https://cdn.source.gs/valorant/img/wraith-icon-f2500a.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Paranoia",
+          "description": "EQUIP <whitebold>Paranoia</>. FIRE to send it forward. Applies <debuffred>nearsight</> and <debuffred>deafens</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wraith-q-c8d19b-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Dark Cover",
+          "description": "ENTER Shadow Vision. REACTIVATE to cast a smoke. HOLD FIRE/ALT FIRE to adjust distance. RELOAD to toggle view.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wraith-e-2e7c7b-128.webp",
+          "cost": 150,
+          "max_charges": 2,
+          "cooldown_sec": 40.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Shrouded Step",
+          "description": "EQUIP a <whitebold>Shrouded Step</>. FIRE to briefly channel, then teleport to a targeted location.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wraith-c-e83ab0-128.webp",
+          "cost": 100,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "From the Shadows",
+          "description": "EQUIP a tactical map. FIRE to begin a teleport to a selected location. While teleporting, Omen appears as a destructible shade at the destination. REACTIVATE to cancel.",
+          "icon_path": "https://cdn.source.gs/valorant/img/wraith-x-5e71f3-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "phoenix",
+      "display_name": "Phoenix",
+      "uuid": "NewEnumerator5",
+      "role": "Duelist",
+      "description": "Hailing from the U.K., Phoenix's star power shines through in his fighting style, igniting the battlefield with flash and flare. Whether he's got backup or not, he's rushing in to fight on his own terms.",
+      "icon_path": "https://cdn.source.gs/valorant/img/phoenix-icon-09494b.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Hot Hands",
+          "description": "EQUIP <whitebold>Hot Hands</>. FIRE to throw. ALT FIRE to lob. On landing, create a <whitebold>fire</> zone that deals <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/phoenix-q-3bbfee-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Curveball",
+          "description": "EQUIP a <whitebold>Curveball</>. FIRE to curve left, ALT FIRE to curve right. After a delay, explode, <debuffred>flashing</> all players looking at it.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/phoenix-e-3ecb33-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Blaze",
+          "description": "EQUIP <whitebold>Blaze</>. FIRE to send forward a vision-blocking <whitebold>fire</> wall that deals <debuffred>damage</> to all players. HOLD FIRE to steer towards your crosshair.",
+          "icon_path": "https://cdn.source.gs/valorant/img/phoenix-c-8d323e-128.webp",
+          "cost": 150,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Run it Back",
+          "description": "INSTANTLY place a marker at your location. Upon taking <debuffred>lethal damage</> or when <whitebold>Run it Back</> expires, return to the marker with full health and the amount of armor you had when the ability was activated.",
+          "icon_path": "https://cdn.source.gs/valorant/img/phoenix-x-eb5f78-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Inner Fire",
+          "description": "Phoenix <teal>heals</> while standing in his own <whitebold>fire</> instead of taking damage.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "raze",
+      "display_name": "Raze",
+      "uuid": "NewEnumerator10",
+      "role": "Duelist",
+      "description": "Raze explodes out of Brazil with her big personality and big guns. With her blunt-force-trauma playstyle, she excels at flushing entrenched enemies and clearing tight spaces with a generous dose of \"boom.\"",
+      "icon_path": "https://cdn.source.gs/valorant/img/clay-icon-c20773.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Blast Pack",
+          "description": "INSTANTLY throw a destructible <whitebold>Blast Pack</> that sticks to surfaces and fully arms after a delay. REACTIVATE to detonate, <debuffred>knocking away</> anything hit.\n\nIf fully armed, <whitebold>Blast Pack</> will also deal <debuffred>damage</> to enemies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/clay-q-3a2b13-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Paint Shells",
+          "description": "EQUIP <whitebold>Paint Shells</>. FIRE to throw. ALT FIRE to lob. After a delay, explode, dealing <debuffred>damage</> and creating sub-munitions, each also dealing <debuffred>damage</> to all players.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/clay-e-5163f0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Boom Bot",
+          "description": "EQUIP a destructible <whitebold>Boom Bot</>. FIRE to send it forward. <debuffred>Chases</> the first enemy it sees, exploding and dealing <debuffred>damage</> to enemies on impact.",
+          "icon_path": "https://cdn.source.gs/valorant/img/clay-c-60985f-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Showstopper",
+          "description": "INSTANTLY prepare <whitebold>Showstopper</>. FIRE to launch. Explodes on any surface, dealing high <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/clay-x-fbbcaf-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "reyna",
+      "display_name": "Reyna",
+      "uuid": "NewEnumerator11",
+      "role": "Duelist",
+      "description": "Forged in the heart of Mexico, Reyna dominates single combat, popping off with each kill she scores. Her capability is only limited by her raw skill, making her sharply dependent on performance.",
+      "icon_path": "https://cdn.source.gs/valorant/img/vampire-icon-52c685.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Devour",
+          "description": "INSTANTLY consume a <whitebold>Soul Orb</> to <teal>heal</>. Excess healing is converted into <teal>overheal</>.\n\nWhile ULTIMATE is active, <whitebold>Devour</> auto-casts.",
+          "icon_path": "https://cdn.source.gs/valorant/img/vampire-q-1434ba-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Dismiss",
+          "description": "INSTANTLY consume a <whitebold>Soul Orb</> to briefly become <teal>intangible</>. REACTIVATE to cancel early.\n\nWhile ULTIMATE is active, also gain <teal>invisibility</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/vampire-e-15ec3f-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Leer",
+          "description": "EQUIP a destructible <whitebold>Leer</>. FIRE to send. After a delay, form, <debuffred>nearsighting</> enemies looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/vampire-c-db39be-128.webp",
+          "cost": 250,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Empress",
+          "description": "INSTANTLY gain <teal>empress</>.\n\n<teal>Empress</> grants <teal>combat stim</>, endless <whitebold>Soul Orb</> consumption, and permanent <teal>overheal</>.",
+          "icon_path": "https://cdn.source.gs/valorant/img/vampire-x-d72252-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Vitality",
+          "description": "Spawn a <whitebold>Soul Orb</> from dead enemies Reyna has damaged or killed.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "sage",
+      "display_name": "Sage",
+      "uuid": "NewEnumerator4",
+      "role": "Sentinel",
+      "description": "The bastion of China, Sage creates safety for herself and her team wherever she goes. Able to revive fallen friends and stave off forceful assaults, she provides a calm center to a hellish battlefield.",
+      "icon_path": "https://cdn.source.gs/valorant/img/thorne-icon-e59904.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Slow Orb",
+          "description": "EQUIP a <whitebold>Slow Orb</>. FIRE to throw. On landing, create a zone that <debuffred>slows</> all players and plays an audio cue when enemies run through it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/thorne-q-b44e57-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Healing Orb",
+          "description": "EQUIP <whitebold>Healing Orb</>. FIRE on a damaged ally to grant <teal>healing</>. ALT FIRE to self-cast.",
+          "icon_path": "https://cdn.source.gs/valorant/img/thorne-e-735658-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 45.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Barrier Orb",
+          "description": "EQUIP a destructible <whitebold>Barrier Orb</>. While equipped, REACTIVATE to pivot the wall or HOLD ALT FIRE to rotate. FIRE to place a destructible wall that fortifies after a delay.",
+          "icon_path": "https://cdn.source.gs/valorant/img/thorne-c-4e508d-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Resurrection",
+          "description": "EQUIP <whitebold>Resurrection</>. FIRE on a targeted dead ally to <teal>resurrect</> them.",
+          "icon_path": "https://cdn.source.gs/valorant/img/thorne-x-a94cee-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "skye",
+      "display_name": "Skye",
+      "uuid": "NewEnumerator13",
+      "role": "Initiator",
+      "description": "Hailing from Australia, Skye and her band of beasts trailblaze the way through hostile territory. With her creations hampering the enemy, and her power to heal others, the team is strongest and safest by Skye's side.",
+      "icon_path": "https://cdn.source.gs/valorant/img/guide-icon-ff63a5.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Trailblazer",
+          "description": "EQUIP a destructible <whitebold>Trailblazer</>. FIRE to take control. FIRE again to lunge and explode, <debuffred>concussing</> all players and dealing <debuffred>damage</> to enemies on direct hits.",
+          "icon_path": "https://cdn.source.gs/valorant/img/guide-q-93af91-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Guiding Light",
+          "description": "EQUIP a <whitebold>Guiding Light</>. FIRE to send it forward. HOLD FIRE to steer towards your crosshair. REACTIVATE to detonate, <debuffred>flashing</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/guide-e-209a3b-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 50.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Regrowth",
+          "description": "EQUIP <whitebold>Regrowth</>. HOLD FIRE to <teal>heal</> allies in range and line of sight. Uses a limited healing pool.\n\nCannot heal self.",
+          "icon_path": "https://cdn.source.gs/valorant/img/guide-c-d6ecd1-128.webp",
+          "cost": 150,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Seekers",
+          "description": "EQUIP destructible <whitebold>Seekers</>. FIRE to send out up to three <whitebold>Seekers</>. <debuffred>Chases</> the three closest enemies, <debuffred>nearsighting</> and <debuffred>slowing</> on impact.",
+          "icon_path": "https://cdn.source.gs/valorant/img/guide-x-ce90eb-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "sova",
+      "display_name": "Sova",
+      "uuid": "NewEnumerator3",
+      "role": "Initiator",
+      "description": "Born from the eternal winter of Russia's tundra, Sova tracks, finds, and eliminates enemies with ruthless efficiency and precision. His custom bow and incredible scouting abilities ensure that even if you run, you cannot hide.",
+      "icon_path": "https://cdn.source.gs/valorant/img/hunter-icon-b4de18.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Shock Bolt",
+          "description": "EQUIP a <whitebold>Shock Bolt</>. FIRE to shoot a bolt that explodes on any surface, dealing <debuffred>damage</> to all players. HOLD FIRE to increase the bolt’s velocity. ALT FIRE to add up to two bounces.",
+          "icon_path": "https://cdn.source.gs/valorant/img/hunter-q-5a10ea-128.webp",
+          "cost": 150,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Recon Bolt",
+          "description": "EQUIP a destructible <whitebold>Recon Bolt</>. FIRE to shoot a bolt that repeatedly <debuffred>reveals</> nearby enemies in range and line of sight. HOLD FIRE to increase the bolt’s velocity. ALT FIRE to add up to two bounces.",
+          "icon_path": "https://cdn.source.gs/valorant/img/hunter-e-63a1a2-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 50.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Owl Drone",
+          "description": "EQUIP a destructible <whitebold>Owl Drone</>. FIRE to take control. FIRE again to shoot a dart that repeatedly <debuffred>reveals</> enemies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/hunter-c-e9ba25-128.webp",
+          "cost": 400,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Hunter's Fury",
+          "description": "EQUIP <whitebold>Hunter’s Fury</>. FIRE to shoot a zone that deals <debuffred>damage</>. Can be fired up to two more times.\n\nEnemies hit are <debuffred>revealed</> to Sova.",
+          "icon_path": "https://cdn.source.gs/valorant/img/hunter-x-9cb5b0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "tejo",
+      "display_name": "Tejo",
+      "uuid": "NewEnumerator26",
+      "role": "Initiator",
+      "description": "A veteran intelligence consultant from Colombia, Tejo’s ballistic guidance system pressures the enemy to relinquish their ground - or their lives. His targeted strikes keep opponents off balance and under his heel.",
+      "icon_path": "https://cdn.source.gs/valorant/img/cashew-icon-7df9c6.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Special Delivery",
+          "description": "EQUIP <whitebold>Special Delivery</>. FIRE to launch. ALT FIRE to launch with a bounce. Explodes on any surface, <debuffred>concussing</> and <debuffred>damaging</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cashew-q-effe86-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Guided Salvo",
+          "description": "EQUIP a tactical map. FIRE to set locations. ALT FIRE to launch missiles that travel to and repeatedly pulse, dealing <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cashew-e-3cd07e-128.webp",
+          "cost": 150,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Stealth Drone",
+          "description": "EQUIP a destructible <whitebold>Stealth Drone</>. FIRE to take control. FIRE again to <debuffred>reveal</> and <debuffred>suppress</> nearby enemies in range and line of sight.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cashew-c-b41689-128.webp",
+          "cost": 400,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Armageddon",
+          "description": "EQUIP a tactical map. FIRE to set, pivot and FIRE again to cast a wave that deals high <debuffred>damage</> to all players. ALT FIRE to cancel targeting.",
+          "icon_path": "https://cdn.source.gs/valorant/img/cashew-x-34700b-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "veto",
+      "display_name": "Veto",
+      "uuid": "NewEnumerator29",
+      "role": "Sentinel",
+      "description": "Empowered by an unstoppable DNA mutation, Senegalese enforcer Veto defies the rules of engagement by nullifying his opponent's powers and technology. On Veto's battlefield, gunplay is your only guarantee.",
+      "icon_path": "https://cdn.source.gs/valorant/img/pine-icon-e0f77f.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Chokehold",
+          "description": "EQUIP a destructible <whitebold>Chokehold</>. FIRE to throw. <whitebold>Chokehold</> <teal>stealths</> after landing. Triggers on nearby visible enemies in range, <debuffred>deafening</>, <debuffred>decaying</>, and <debuffred>tethering</> enemies.\n\nCan be recalled during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pine-q-b1cc2c-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Interceptor",
+          "description": "EQUIP a destructible <whitebold>Interceptor</>. FIRE to place. REACTIVATE to activate. While active, destroy any enemy utility that can be shot or would bounce off players in range and line of sight.\n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pine-e-3425c8-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Crosscut",
+          "description": "EQUIP a destructible <whitebold>Crosscut</>. FIRE to place. While in range, INTERACT to teleport to it.\n\nCan be recalled during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pine-c-9bda7d-128.webp",
+          "cost": 200,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Evolution",
+          "description": "INSTANTLY gain <teal>evolution</>.\n\n<teal>Evolution</> grants <teal>combat stim</>, continuous <teal>healing</>, and <teal>immunity</> to all debuffs and damage, except weapons.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pine-x-71722b-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "viper",
+      "display_name": "Viper",
+      "uuid": "NewEnumerator6",
+      "role": "Controller",
+      "description": "The American Chemist, Viper deploys an array of poisonous chemical devices to control the battlefield and choke the enemy's vision. If the toxins don't kill her prey, her mindgames surely will.",
+      "icon_path": "https://cdn.source.gs/valorant/img/pandemic-icon-b70ce4.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Poison Cloud",
+          "description": "EQUIP <whitebold>Poison Cloud</>. FIRE to throw. ALT FIRE to lob. REACTIVATE to consume fuel to create a <whitebold>toxic</> smoke that <debuffred>decays</> enemies.\n\nCan be picked up during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pandemic-q-23abbb-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Toxic Screen",
+          "description": "EQUIP <whitebold>Toxic Screen</>. FIRE to send forward and place a line of emitters. REACTIVATE to consume fuel to create a <whitebold>toxic</> vision-blocking wall that <debuffred>decays</> enemies.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pandemic-e-95dde8-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Snake Bite",
+          "description": "EQUIP <whitebold>Snake Bite</>. FIRE to launch. On landing, create a zone that grants <debuffred>vulnerable</> and deals low <debuffred>damage</> to all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pandemic-c-8ccd16-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Viper's Pit",
+          "description": "EQUIP <whitebold>Viper’s Pit</>. FIRE to form a large <whitebold>toxic</> vision-blocking cloud that <debuffred>decays</> enemies inside.\n\nHOLD ACTIVATE to cancel the cloud.",
+          "icon_path": "https://cdn.source.gs/valorant/img/pandemic-x-a40cfc-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Passive",
+          "display_name": "Toxin",
+          "description": "Viper’s <whitebold>Toxin</> continuously inflicts <debuffred>decay</> when enemies come in contact. Passively recharge fuel over time.",
+          "icon_path": "",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "vyse",
+      "display_name": "Vyse",
+      "uuid": "NewEnumerator25",
+      "role": "Sentinel",
+      "description": "Metallic mastermind Vyse unleashes liquid metal to isolate, trap, and disarm her enemies. Through cunning and manipulation, she forces all who oppose her to fear the battlefield itself.",
+      "icon_path": "https://cdn.source.gs/valorant/img/nox-icon-a3f0b8.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Shear",
+          "description": "EQUIP <whitebold>Shear</>. FIRE to place. <whitebold>Shear</> <teal>stealths</> after placement. Triggers when enemies walk on it, and after a delay, create a brief indestructible wall.\n\nCan be recalled during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/nox-q-fe7e02-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 20.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Arc Rose",
+          "description": "EQUIP a destructible <whitebold>Arc Rose</>. FIRE to place. ALT FIRE to place it through a wall. REACTIVATE to <debuffred>flash</> all players looking at it. \n\nCan be recalled.",
+          "icon_path": "https://cdn.source.gs/valorant/img/nox-e-a7e7e0-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 20.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Razorvine",
+          "description": "EQUIP a destructible <whitebold>Razorvine</>. FIRE to throw. <whitebold>Razorvine</> <teal>stealths</> after landing. INTERACT to create a zone that <debuffred>slows</> and deals <debuffred>damage</> when players move through it.\n\nCan be recalled during BUY PHASE.",
+          "icon_path": "https://cdn.source.gs/valorant/img/nox-c-0f3fb2-128.webp",
+          "cost": 150,
+          "max_charges": 2,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Steel Garden",
+          "description": "EQUIP <whitebold>Steel Garden</>. FIRE to prepare a zone. After a delay, <debuffred>jam</> enemy primary weapons within range.",
+          "icon_path": "https://cdn.source.gs/valorant/img/nox-x-8e63f6-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "waylay",
+      "display_name": "Waylay",
+      "uuid": "NewEnumerator27",
+      "role": "Duelist",
+      "description": "Thailand's prismatic radiant Waylay transforms into light itself as she darts across the battlefield, striking down her targets through shards of light before flitting back to safety, all in the blink of an eye.",
+      "icon_path": "https://cdn.source.gs/valorant/img/terra-icon-42d2b0.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "Lightspeed",
+          "description": "EQUIP <whitebold>Lightspeed</>. FIRE to dash forward twice. ALT FIRE to dash forward once.\n\nOnly the first dash can launch upward.",
+          "icon_path": "https://cdn.source.gs/valorant/img/terra-q-c3f2f0-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "Refract",
+          "description": "INSTANTLY place a marker at your location. REACTIVATE to travel to it. While traveling, Waylay is <teal>immune</> but cannot see enemies.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/terra-e-4ee0d5-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "Saturate",
+          "description": "EQUIP <whitebold>Saturate</>. FIRE to throw. Explodes on landing, <debuffred>hindering</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/terra-c-7632ef-128.webp",
+          "cost": 300,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "Convergent Paths",
+          "description": "EQUIP <whitebold>Convergent Paths</>. FIRE to gain <teal>haste</> and send forward a zone that <debuffred>hinders</> all players.",
+          "icon_path": "https://cdn.source.gs/valorant/img/terra-x-a9b0de-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    },
+    {
+      "slug": "yoru",
+      "display_name": "Yoru",
+      "uuid": "NewEnumerator14",
+      "role": "Duelist",
+      "description": "Japanese native Yoru rips holes straight through reality to infiltrate enemy lines unseen. Using deception and aggression in equal measure, he gets the drop on each target before they know where to look.",
+      "icon_path": "https://cdn.source.gs/valorant/img/stealth-icon-832b99.webp",
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "display_name": "BLINDSIDE",
+          "description": "EQUIP <whitebold>Blindside</>. FIRE to throw. After bouncing off a surface, explode, <debuffred>flashing</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/stealth-q-c8e76b-128.webp",
+          "cost": 250,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ability2",
+          "display_name": "GATECRASH",
+          "description": "EQUIP a <whitebold>Gatecrash</>. FIRE to send it forward. ALT FIRE to place. REACTIVATE to teleport to it. INTERACT to fake a teleport.\n\nResets every two kills.",
+          "icon_path": "https://cdn.source.gs/valorant/img/stealth-e-1ba7fe-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Grenade",
+          "display_name": "FAKEOUT",
+          "description": "EQUIP <whitebold>Fakeout</>. FIRE to send a destructible clone forward. ALT FIRE to place a marker at your location. INTERACT to transform the marker into a clone.\n\nClones continuously walk forward and will turn toward the first enemy that shoots it, <debuffred>flashing</> all players looking at it.",
+          "icon_path": "https://cdn.source.gs/valorant/img/stealth-c-49d835-128.webp",
+          "cost": 200,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        },
+        {
+          "slot": "Ultimate",
+          "display_name": "DIMENSIONAL DRIFT",
+          "description": "EQUIP <whitebold>Dimensional Drift</>. FIRE to become <teal>intangible</> and <teal>invisible</>. <whitebold>Gatecrash</> is accessible during this state. REACTIVATE to exit early.",
+          "icon_path": "https://cdn.source.gs/valorant/img/stealth-x-71c091-128.webp",
+          "cost": 0,
+          "max_charges": 0,
+          "cooldown_sec": 0.0
+        }
+      ]
+    }
+  ]
+}

@@ -215,9 +215,20 @@ Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2
 - kogni のイベント認識は高精度: ランダム20試合・50マップ・1080ラウンドで **round 1080/1080 (100%)、
   kill 7477/7480 (99.96%)** が公式値と一致。ラウンドごとの confidence と plant/defuse の source 付き。
 - 我々の v2t 抽出との直接比較（3ラウンド）: キル **23/25**（Split 9/9, Lotus 8/8, Sunset 6/8）、
-  一致分の killer/victim は 23/23 正しい。**時刻は v2t が平均 +1.08s（最大 +2.41s）遅い**。
-  Lotus R6 はラウンド開始アンカーが約1.7s早く、終了も約1.7s遅い。v2t は plant の planter/site と defuse を
-  出さず（planter は `actorId: None`）、Sunset の終盤キル2件（waved→tok1o, waved→antG）を取りこぼす。
+  一致分の killer/victim は 23/23 正しい。
+- **キルの絶対時刻・ラウンド終了は kogni とほぼ一致**（キル時刻で位置合わせした残差は平均 +0.1s、
+  最大 1.3s。ラウンド終了差は −0.45/+0.26/−0.12s）。以前「v2tが1〜2秒遅い」と書いたのは、
+  v2t の `buyEndSec`（1:39遷移−1.0s＝バリア解除相当）と kogni の `combatStart`（≒1:39表示）という
+  **異なる開始アンカーを比較した見かけの差**だった。開始アンカーは kogni より 0.35〜1.43s 早い。
+- 差の本体は次の3点:
+  1. **Sunset R6 の終盤キル2件欠落（waved→tok1o, waved→antG）は、SliggyのWebカメラによる
+     `_is_team_comms_overlay` の誤検出**。右中の暗いWebカメラ映像を TEAM COMMS パネルと誤認し、
+     6フレームで killfeed OCR をスキップ＋サイドバー生死を固定＋overlay直後の死亡遷移を抑制。
+     実測: tok1o のキルフィードは1フレームしか見えず、antG は一度も見えず、サイドバー死亡が
+     2.5〜6.2s遅れ、resume抑制で消えた。**overlay判定を無効にして再抽出すると 8/8 キル**（検証済み）。
+     公式VCTの単独配信（Split/Lotus）では発生しないコストリーム特有のバグ。
+  2. **plant の planter/site と defuse は未実装**（plant は `actorId: None` 固定、defuseイベント無し）。
+  3. **ult武器アイコンの誤認**（Sova `hunters-fury` → `phantom`）と、1fpsサンプリングによる最大1sの量子化。
 - **ただし公開データに選手座標は無い**（position/trajectory/track は0件）。kogni の Pro 向け2Dリプレイ窓は
   `/api/vod-review/round-tracks` から座標を取るが未認証では **401** で、データも VOD のミニマップ認識ではなく
   kogni のリプレイ/パーサー系。→ **「VODミニマップから毎秒の位置」は引き続き自前CVが担当**。

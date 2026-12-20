@@ -232,6 +232,21 @@ Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2
 - **ただし公開データに選手座標は無い**（position/trajectory/track は0件）。kogni の Pro 向け2Dリプレイ窓は
   `/api/vod-review/round-tracks` から座標を取るが未認証では **401** で、データも VOD のミニマップ認識ではなく
   kogni のリプレイ/パーサー系。→ **「VODミニマップから毎秒の位置」は引き続き自前CVが担当**。
+- **kogniの2Dリプレイは動画認識ではなく「マッチリプレイ（ゲームデータ）」**: features に
+  "Every player, utility and kill of the round on the tactical map, **from the match replay**"、
+  "Attach the match replay, or let Sidekick capture it"、`twod.js` に「built from the App's replay core」。
+  `replay2d.js` のトラックは `t/u/v/jump/sup/bend/death/abilities` の連続データで `kind:"pro"`。
+  位置の一致率が高いのはCVではなく**正解データを再生している**から。VOD LABの動画認識は
+  ラウンド/キル/キャストのタイムライン同期のみ。**2Dの精度を我々のCVと直接比較するのは土俵が違う**。
+- 我々の内訳: 本番の v2t（NCCポートレート＋リング＋多フレーム追跡、YOLOではない）は rib.gg 評価で
+  Split全23R **Recall 98.8% / 位置誤差中央値 6.83px**、Lotus **99.8% / 7.11px**（RMSE 118/84px と
+  少数の追跡外れあり。独立QAの Split R3 JAWGEMO 70pxずれがその例）。未見Sunset 30フレームの
+  YOLO疑似GT比較では **Recall 86.8% / 中央値 3.05px / エージェント一致97.2% / チーム一致100%**
+  （Precision 0.625 は疑似GTが10人中6〜8人しか見えていないため過小評価）。
+  **低いのは新2chモデル（同条件で P 0.538 / R 0.727 / F1 0.618）** のほうで、単一フレーム・
+  128px・チーム2chのみ（IDなし）・合成のみ学習・YOLO疑似GTラベル・実ドナー2本・step600/1seed が理由。
+  → 本番は v2t NCC+追跡を維持し、2chは研究用。2Dをゲームデータに置き換えられるならそれが最速
+  （kogni Pro 2Dトラックの利用可否は要確認）。詳細: `output/test-vod-hNUe/kogni-2d-replay-source.md`。
 - 他の選択肢: Valoscribe（OSS, CV+OCRでイベント・選手状態、ミニマップ位置なし、1080p固定・20–40分/マップ・
   71マップ中62が検証通過）、valab.gg（`.vrf` リプレイファイル解析でVODではない）、
   Apify VOD timeline API（$180/1000本、ラウンド単位）。

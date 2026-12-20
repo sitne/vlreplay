@@ -205,6 +205,29 @@ Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2
   `ml/synth_minimap/README_REAL_2CH.md`。
   右パネルは既存v2tの出力であり、新2chモデルはまだ動画生成に使っていません。
 
+## 外部VOD解析（kogni.pro VOD LAB）との比較（2026-12-20 追加）
+
+[kogni.pro](https://kogni.pro/vods.html) の公開 VOD LAB データ（`https://kogni.pro/vod-review/data/match-<vlrId>.json`、
+無料・静的JSON）を取得して確認しました。2026-12-20時点で **1045試合 / 42イベント / 56,012ラウンド**
+（2025-09-12〜2026-12-19）をカバーし、**我々の3テストVODすべて**（`vlr-734311` Split G2-LEV、
+`vlr-742485` Lotus GEN-T1、`vlr-773443` Sunset KRU-MIBR GC）が含まれます。
+
+- kogni のイベント認識は高精度: ランダム20試合・50マップ・1080ラウンドで **round 1080/1080 (100%)、
+  kill 7477/7480 (99.96%)** が公式値と一致。ラウンドごとの confidence と plant/defuse の source 付き。
+- 我々の v2t 抽出との直接比較（3ラウンド）: キル **23/25**（Split 9/9, Lotus 8/8, Sunset 6/8）、
+  一致分の killer/victim は 23/23 正しい。**時刻は v2t が平均 +1.08s（最大 +2.41s）遅い**。
+  Lotus R6 はラウンド開始アンカーが約1.7s早く、終了も約1.7s遅い。v2t は plant の planter/site と defuse を
+  出さず（planter は `actorId: None`）、Sunset の終盤キル2件（waved→tok1o, waved→antG）を取りこぼす。
+- **ただし公開データに選手座標は無い**（position/trajectory/track は0件）。kogni の Pro 向け2Dリプレイ窓は
+  `/api/vod-review/round-tracks` から座標を取るが未認証では **401** で、データも VOD のミニマップ認識ではなく
+  kogni のリプレイ/パーサー系。→ **「VODミニマップから毎秒の位置」は引き続き自前CVが担当**。
+- 他の選択肢: Valoscribe（OSS, CV+OCRでイベント・選手状態、ミニマップ位置なし、1080p固定・20–40分/マップ・
+  71マップ中62が検証通過）、valab.gg（`.vrf` リプレイファイル解析でVODではない）、
+  Apify VOD timeline API（$180/1000本、ラウンド単位）。
+- 提案: イベント/タイムラインは kogni 公開データを正解オラクルにして v2t を改善（カバー試合は置き換えも可）。
+  座標は自前2chモデルを継続。kogni Pro アカウントがあれば2Dトラックの利用可否を確認する価値あり。
+- 詳細: `output/test-vod-hNUe/kogni-comparison.md`、取得データ `output/test-vod-hNUe/kogni/`。
+
 ## コスト・時間（この環境の実測）
 
 - 右パネル: 10fps版 1021 frame の Playwright キャプチャ = **37.9秒**、30fps版 3061 frame = **122.1秒**

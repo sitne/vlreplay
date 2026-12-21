@@ -458,15 +458,15 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 - **追加マップ（kogniオラクル、最終コード）**:
   - **Abyss R2–4**: kills **21/21**（旧19/21）、weapon 20/21、plant 2/2、残差 +0.106 / max 0.740s（旧 +0.66/3.65s）。R2の武器差は kogni `Neon→valyn headhunter`（agent能力名として不整合） vs v2t `classic` の1件。
   - **Summit R2–4**: kills **25/25**（+ spike自己kill 1件は counted外）、weapon **25/25**（ability誤認修正後）、plant 2/2、残差 −0.030 / 0.762s、roundOK 3/3。
-  - **Haven R8/13/14/18**（新規未見VOD `VY1eH2ErSTQ` 51:01, C9 vs LOUD, kogni `vlr-596398`）: counted kills **25/25**（extra 3 = R14 spike爆発死）/ `--kill-scope all` で **28/28**、weapon 24/25（R18 classic→marshalのみ）、site 3/3、planter 2/4（R8/R13のC密集で誤帰属）、validate全0、roundOK 4/4。新銃 outlaw/bandit は一致。
+  - **Haven R8/13/14/18**（新規未見VOD `VY1eH2ErSTQ` 51:01, C9 vs LOUD, kogni `vlr-596398`）: counted kills **25/25**（extra 3 = R14 spike爆発死）/ `--kill-scope all` で **28/28**、weapon 24/25（R18 classic→marshalのみ）、**site match3 / not_implemented1**（R18なし）、**planter match1 / mismatch2 / not_implemented1**（R14のみmatch; R8/R13はC密集で誤帰属、R18はv2t無し）、validate全0、roundOK 4/4。新銃 outlaw/bandit は一致。
   - 全詳細: `extra-maps-v2t-eval.md`、`haven-7th-map-report.md`。
 - **Split 全23Rフルマッチ**（fresh scan, `split_all23_final_v3.json`、`863f460`+`6b610c2`+`ec4aec1`+`f5c5347`）:
   - 2D GT: **recall 96.89% / median 7.1233px / RMSE 53.5742px / alive 98.55%**（同一full3 23R: 96.95% / 7.23 / 74.24px。旧READMEの98.8/6.83/118.33は別抽出）。worst RMSE R5 222.7px（既知外れ値）。
   - events: **kills 148/149（R .993 / P .967 / F1 .980, missing 1, extra 5）**、weapon **146/148（98.7%）**（ability override前139/148）、exact 146/148、残差 +0.013 / max 1.386s。plant 17/17 present（site 17/17, planter 15/17, time 14/17）。**defuse 6/6 match**（scanfix前は 2 match/4 mismatch）。**round meta 23/23**（R17は `6b610c2` `timeExpired`、R6は `f5c5347` 43.5s境界のdetonationで解消）。**validate exit0・全項目0**（12,331 snapshots）。
   - `scan_rounds` 修正（`5a5931d`+`863f460`）: post-plantでcoarseがnon_gameになってもfine窓を延長（最大+50s/次ラウンド初回まで）し、HUDカットアウェイ（選手カム）時のみ次ラウンド `buyEndSec−36.5s` でfallback補正。**end mean −1.357→+0.035s**（R10 −7.05→−.05, R11 −6.48→−.48, R18 −6.62→+.39, R19 −11.67→+.33）。|diff|>0.8は R8 −3.56（次R9のbuyが異常に長くガード拒否）, R16 +1.05, R21 +1.60, R23 +2.13 のみ。詳細 `scan-end-fix-report.md`。
-  - 残差の主因: killer帰属ミス4（R4/R5/R10/R24）、extra8（代替4 + R8 micaela→melissa + R11/R18 none→waved + R17 spike自己kill）、weapon mismatch残2（R9 overdrive→phantom, R13 headhunter→classic; ability overrideで9件中7件解消）。kogni counted scopeでは spike自己killをextra扱い。
+  - 残差: **missing 1 = R8 `Neon→valyn phantom`（1379.211s）**、**extra 5 = R2 Neon→Neon / Blowz→Blowz、R5 JAWGEMO→Sato guardian、R6 kiNgg→kiNgg、R15 trent→Sato phantom**（spike自己kill等、kogni counted scope外）。weapon mismatch残2（R9 overdrive→phantom, R13 headhunter→classic; ability overrideで9件中7件解消）。
   - **Split R3（full final replay）**: kills 9/9、JAWGEMO 40.8s = (702,466)（GT 710,476）、42.0s = (702,466)（GT 705,473）。R3 2D: **recall 99.88% / median 7.84px / RMSE 15.95px**。
-- **Sunset 全24Rフルマッチ**（`sunset_all24_final_v3`、ability override+winType+scanfix2後; 詳細 `full-match-v2t-eval.md`）: kills **169/173（R .977 / P .955）**、weapon **165/169 (97.6%)**（初回153/169）、**defuse 9 match /1 mismatch**（初回7/3）、end mean **+0.318s**（初回−0.432）、round meta **23/24**（残R9のみ）。残: killer帰属4・extra8・weapon4・plant planter2/time1・R9 winType。
+- **Sunset 全24Rフルマッチ**（`sunset_all24_final_v3`、ability override+winType+scanfix2後; 詳細 `full-match-v2t-eval.md`）: kills **169/173（R .977 / P .955）**、weapon **165/169 (97.6%)**（初回153/169）、**defuse 9 match /1 mismatch**（初回7/3）、end mean **+0.318s**（初回−0.432）、round meta **23/24**（残R9のみ）。残: killer帰属4・extra8・weapon4・plant planter2（R16/R18）・time2（R9/R24）・未検出1（R4）・R9 winType。
 - **2ch v2 追加クリーン評価**: 上記7マップ平均 **.8412**（v1 .7308）。Havenは .12–.14 で最高 .811–.816 だが単一閾値 .16 を維持（記録のみ）。GC Summit .7426 は GC配信のテール二重丸グリフ/ビームFPが主因、Havenは左Cサイト密集 recall .770、Splitは白リングATK team .979。詳細 `model-2ch-report.md` §4.5。
 - **動画**: §「出力済み（2026-12-21 最終版）」参照。Sunset 8/8、Split JAWGEMO修正、Pearl 9/9（viewer tail-kill修正）、Lotus 8/8（旧7/8）。
 
@@ -476,7 +476,7 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 |---|---:|---|---|---|---|---:|---|
 | **Sunset**（KRU vs MIBR GC, co-stream） | 24 | **169/173**（R .977 / P .955 / F1 .966, miss4/extra8） | **165/169 (97.6%)** | **9 match/1 mismatch**（R24 −1.23s） | **23/24**（R9のみ） | +0.318s | 2D GT未評価; validate: wall_jump1（既知R6）+ zombie3（Phoenix復活のfalse positive） |
 | **Split**（G2 vs LEV） | 23 | **148/149**（R .993 / P .967 / F1 .980, miss1/extra5） | **146/148 (98.7%)** | **6/6 match** | **23/23** | +0.035s | 2D **96.89% / 7.1233px / RMSE 53.5742px**; validate全0; R6/R17 winType解消、R9/R13 weapon漏れ |
-| **Lotus**（GEN vs T1） | 18 | **117/119**（R .983 / P 1.000 / F1 .992, miss2/extra0） | 108/117 (92.3%) | 2 match/1未実装/15 absent | 16/18（R3/R4 winType） | +0.124s | validate 10,205 snapshots: zombie2（R4; 要調査）、他0。plant 7 match/4 mismatch/2未実装（R3 plant未検出） |
+| **Lotus**（GEN vs T1） | 18 | **117/119**（R .983 / P 1.000 / F1 .992, miss2/extra0） | 108/117 (92.3%) | 2 match/1未実装/15 absent | 16/18（R3/R4 winType） | +0.124s | validate 10,205 snapshots: zombie2（R4; 要調査）、他0。plant 7 match/4 mismatch/2未実装（R3 plant未検出、R5はkogni plant tがkogni endより+3.57s後のoracle側post-endアーティファクト疑い） |
 | **Pearl**（NRG vs C9） | 15 | **103/104**（R .990 / P .963 / F1 .976, miss1/extra4） | 96/101 (95.0%) | 15 both_absent | **15/15** | +0.140s | validate全0（8,236 snapshots）; plant **10/10 match**; R4 spike self-kill3はextra、R7 killer帰属、R2 headhunter誤上書き/R1漏れ |
 
 - **4フルマッチ計（80R）: kills 537/545（98.5% recall, missing8/extra17）、weapon 515/535 (96.3%)、round meta 77/80、round-end mean 約+0.16s**。
@@ -488,10 +488,10 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 
 1. **v2 小型モデルのGo接続**: 2ch `team_heatmap` を `perceive`/`solver` に接続（`Peak.Class` はチーム、
    選手IDは顔マッチ等で別途）。v2でF1は大きく改善したが、Go未接続。他VODでの閾値再校正・単一seedも残る。
-2. **1fps量子化**: キル残差 max 1.13s（Pearl）、plant max ±2s、tail killがdurationMs+1–2s（viewer修正済み）。2fps化・補間が候補。
-3. **round-end検出**: post-plant `non_game` でfine窓が切れる問題（task-16で修正中）。defuse時刻・end差・winTypeに影響。
+2. **1fps量子化**: curated 4Rのキル残差 max 1.13s（Pearl）、full-match max 5.202s（Sunset; killer帰属ミス含む）・2.153s（Lotus）・1.685s（Pearl）、plant max ±2s、tail killがdurationMs+1–2s（viewer修正済み）。2fps化・補間が候補。
+3. **round-end検出**: post-plant `non_game` でfine窓が切れる問題は `5a5931d`+`863f460` で修正済み（Haven 4R 全±1s、Split defuse 6/6・end mean +0.035s）。残: Split R8 (−3.56s; 次R9のbuyが異常に長くshiftガード拒否)、Sunset R24 (−1.23s)、Sunset R9 (end +4.2s→winType残差)。
 4. **2D追跡の残差**: Split R4 valynの既存decoy誤追跡、R3 valyn 17–25s、all23 worst RMSE R5 222.7px。viewer stale-hold仕様も別件。
-5. **イベント残差**: Haven R8/R13 planter（C密集）、R18 classic→marshal、Abyss R2 kogni headhunter不整合、Split all23 plant time 3件/R4・R12 planter、R17 winType、Lotus R3 plant検出漏れ（全41R中1）。
-6. **未検証マップ**: Bind / Corrode / Breeze / Ascent 等。Havenまでで7マップ（Split/Lotus/Sunset/Pearl/Abyss/Summit/Haven）。フルマッチ評価はSplit all23のみ。
+5. **イベント残差**: Haven R8/R13 planter（C密集）、R18 classic→marshal、Abyss R2 kogni headhunter不整合、Split R4/R12 planter・plant time R1/R10/R22、Lotus R3 plant未検出（R5はoracle post-endアーティファクト疑い）・R4 zombie kills、Sunset/Lotus/Pearlの残差は `full-match-v2t-eval.md` 参照。
+6. **未検証マップ**: Bind / Corrode / Breeze / Ascent 等。7マップ（Split/Lotus/Sunset/Pearl/Abyss/Summit/Haven）+ GC Summitまで。**full match評価は4試合80R**（Sunset all24, Split all23, Lotus all18, Pearl all15）。2ch v2のGo統合設計は `go-2ch-integration-design.md`。
 7. **kogni Pro 2Dトラックは未検証**（401・アカウント必要）。kogniの2Dはマッチリプレイ（ゲームデータ）由来でVOD CVとは別物。
 8. **音声**: ソースVODに音声があれば mux 対応（現在は無音VOD）。

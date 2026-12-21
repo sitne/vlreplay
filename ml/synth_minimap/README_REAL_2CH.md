@@ -7,8 +7,8 @@
 - 現行モデル: **`models/minimap_7ch_team2ch_v2.onnx`**（step1100、8,824,585 bytes、2.20M params、入力 7ch×128×128、動的HW）
 - 推奨運用: **入力 128px / 閾値 0.16（最適帯 0.15–0.18）/ cross-team NMS 8px**。v1 の 0.30 とは閾値の意味が違う点に注意（下記「閾値」）。
 - クリーン未知評価: **Sunset F1 0.8421**（v1 0.6208）、**Pearl F1 0.8935**（v1 0.7390）。loud/prx も 0.8756 / 0.9261（v1 0.7108 / 0.8990）。
-- 追加クリーン評価（2026-12-21 task-12, 128px）: **Abyss .9052 / Summit .8694 / GC Summit .7426 / Split .8364**（v2@.16, 平均 .8384）。
-  v1@.30 は .7864/.7753/.6811/.7870（平均 .7574）で、全4clipで v2 が上回る（下記「追加クリーン評価」）。
+- 追加クリーン評価（2026-12-21 task-12/task-15, 128px）: **Abyss .9052 / Summit .8694 / GC Summit .7426 / Split .8364 / Haven .7990**（v2@.16, 平均 .8305）。
+  v1@.30 は .7864/.7753/.6811/.7870/.7259（平均 .7511）で、**全5clipで v2 が上回る**（Haven +.073、下記「追加クリーン評価」）。
 - 旧 v1（`minimap_7ch_team2ch_v1*.onnx`）は残しています。
 
 ## 結果（同一プロトコル: YOLO疑似GT, 許容10px, cross-team NMS 8px, 128px）
@@ -57,11 +57,14 @@ loud / prx は背景ドナー・ヘッダ帯・decal 元として学習に使っ
   同一チャンネル NMS 10px で avg 0.8871 まで上がったが、TP 減少リスク（密集クラスタ）と誤差が小さく、
   一般則として安全な **cross-team NMS 8px のみ**を既定実装に採用。
 
-### 追加クリーン評価: Abyss / Summit / GC Summit / Split（2026-12-21 task-12）
+### 追加クリーン評価: Abyss / Summit / GC Summit / Split / Haven（2026-12-21 task-12, task-15）
 
 v2 の地図・配信元一般化を確認するため、学習・閾値調整に使っていない既存VODの未使用ライブ区間を追加評価しました
 （**v2 は .16 固定、比較は v1+xNMS @.30**、cross-team NMS 8px、128px、crop 420×420 origin 38,38）。
-Split は指定外ですがローカル未使用VOD `YcLq36MpeWY.mp4`（912-m1）を4本目として追加しました。学習・閾値調整・decal追加はしていません。
+Split は task-12 指定外ですがローカル未使用VOD `YcLq36MpeWY.mp4`（912-m1）を4本目に、Haven は task-15 で新規DLした
+`VY1eH2ErSTQ.mp4`（VCT 2026 Americas Kickoff W1 C9 vs LOUD Map 1, 51:01, 1080p60）を5本目として追加しました。
+Haven は地図アセットが 90° 回転（`rot_k=1`）ですが、`eval_real_2ch.py` の rotation-aware `_select_transforms` で ORB 30/30・rectify 正常です。
+学習・閾値調整・decal追加はしていません。
 
 | clip | VOD（`v2t/data/videos/`）/ map | ライブ区間 | GT agents/spikes | v1@.30 P/R/F1/team | **v2@.16 P/R/F1/team** |
 |---|---|---|---|---|---|
@@ -69,12 +72,21 @@ Split は指定外ですがローカル未使用VOD `YcLq36MpeWY.mp4`（912-m1�
 | summit | `GEPX9M5Qjbk.mp4` / summit | R4 390–419s | 200/34 | .6929/.8800/**.7753**/.9932 | **.8281/.9150/.8694**/.9932 |
 | gc_summit | `FWETt1Y-UZM.mp4` / summit | R3 240–269s | 176/29 | .6495/.7159/**.6811**/1.0 | **.6579/.8523/.7426**/1.0 |
 | split | `YcLq36MpeWY.mp4` / split (rot90) | R4 350–379s | 210/28 | .7240/.8619/**.7870**/.9792 | **.8211/.8524/.8364**/.9787 |
-| **4clip 平均** | | | | **.7574** | **.8384（+0.081）** |
+| **haven**（task-15） | `output/test-vod-hNUe/haven/VY1eH2ErSTQ.mp4` / haven (rot90) | R14 2180–2209s | 204/32 | .7313/.7206/**.7259**/1.0 | **.8307/.7696/.7990**/.9906 |
+| 4clip 平均 | | | | .7574 | .8384（+0.081） |
+| **5clip 平均（Haven込み）** | | | | **.7511** | **.8305（+0.079）** |
 
-- **全4clipで v2 が v1 を上回る**（+0.049〜+0.119）。Abyss はクリーン評価中の最高 **.9052**。Sunset/Pearl を含む6クリーン未知平均は
-  v2@.16 **.8482** vs v1@.30 .7316。
-- 閾値 sweep（128px, v2 平均）: .15 .8308 / **.16 .8384** / .18 .8448 / .20 **.8504** / .25 .8455 / .30 .8330。追加4clipは .18–.20 がやや高いが、
+- **全5clipで v2 が v1 を上回る**（+.049〜+.119）。Abyss はクリーン評価中の最高 **.9052**。Haven は **.7990（+.073）** で、
+  GC Summit（.7426）より上・Split（.8364）より下の5clip中4位。Sunset/Pearl を含む **7クリーン未知clip平均は v2@.16 .8412 vs v1@.30 .7308**（+.110）。
+- 閾値 sweep（128px, v2 平均）: .15 .8308 / **.16 .8384** / .18 .8448 / .20 **.8504** / .25 .8455 / .30 .8330（task-12 の4clip）。
   既存4clipは .16 が最大のため **推奨 .16 は変更しない**（再校正候補として記録）。160px は全4clipで 128px より低い。
+- **Haven は recall が相対的に低い（.770）**: FN 47件のうち **35件が左側 C サイトの赤リング ATK / 白リング unknown 集団（x<115）**。
+  GT local max < .15 の割合が 14.2%（Abyss 3.6% / Summit 7.0% / GC Summit 11.4% / Split 13.3%）で、Haven は紅リングが半透明マップ越しの
+  緑/紺背景・密集スタックで埋もれやすい。v2 の F1 は Haven では **.10–.14 で .811–.816**、.16 は .799（依然 v1 の最良 .744 を上回る）。
+  閾値は変更せず記録のみ。FP は 32件で、内訳は **赤ビーム終端/縁の静的 FP 11件**（(280.5,293.7) ATK×9 + (274,259)×2）、
+  C サイト密集の二次ピーク 7件、高スコア単発 3件（うち2件は実エージェントの YOLO GT 漏れ、1件は緑スモーク+青X上）、その他 11件。
+  team 誤りは 1/106 のみで、白/金リング+赤矢印の ATK を GT が teal と誤ラベルしたケース（v2 の ATK 判定が正しい）。
+  詳細: `output/test-vod-hNUe/haven-7th-map-report.md`（Haven 節）、`output/test-vod-hNUe/eval_v2_haven/`。
 - **GC Summit の precision .658 は配信元スタイル差**: GC配信はテール二重丸グリフ（カメラ/トラップワイヤー風）とビームが明瞭で、
   (340,172) DEF 12回・(255,150) DEF 6回などのグリフ/ビームFPが残る。v1 より TP 126→150・recall .716→.852 と改善し F1 は +.062。
   閾値 .25 で precision .767、.40 で .905（F1 は .74–.78 で平坦）。
@@ -83,7 +95,8 @@ Split は指定外ですがローカル未使用VOD `YcLq36MpeWY.mp4`（912-m1�
 - **eval ハーネス修正**: Abyss/Split の `rot_k=1`（90°回転マップ）で旧 `_select_transforms` が地図中心を `tx+512*scale` と計算していたため
   再構成アフィンが地図を画面外に出し、rectify が全ゼロ（frame_max .05, F1 0）になっていた。中心を `tx+512*(c-s), ty+512*(s+c)` として
   raw ORB アフィンを使うよう修正（モデル・学習データは不変、既存キャッシュの Sunset/Pearl 数値も不変）。詳細は
-  `output/test-vod-hNUe/model-2ch-report.md` §4.5、メタデータ `output/test-vod-hNUe/eval_v2_extra/manifest.json`。
+  `output/test-vod-hNUe/model-2ch-report.md` §4.5、メタデータ `output/test-vod-hNUe/eval_v2_extra/manifest.json`、
+  Haven は `output/test-vod-hNUe/eval_v2_haven/manifest.json`。
 
 ### 入力解像度 128 vs 160（v2）
 
@@ -254,7 +267,7 @@ $env:V2T_ASSETS_DIR = "C:\path\to\v2t\data\assets"
 ```
 
 - `eval_real_2ch.py` のオプション: `--primary-thr`（詳細指標・overlay の閾値。既定 0.30）, `--cross-team-nms-px`（既定 8.0、0 で旧デコード）,
-  `--clips` は `loud prx sunset pearl abyss summit gc_summit split`。sweep は `THRESHOLDS_NEW`（0.10–0.60）を全クリップで出力。
+  `--clips` は `loud prx sunset pearl abyss summit gc_summit split haven`。sweep は `THRESHOLDS_NEW`（0.10–0.60）を全クリップで出力。
 - キャッシュ `real_{clip}_{size}.npz` はクリップ別に元々 `output/test-vod-hNUe/eval_cache_live`（sunset）,
   `output/test-vod-hNUe/pearl/eval_cache`（pearl）, `output/v2-synth/cache`（loud/prx）にあります。
   1つの `--cache-dir` にまとめる場合はコピーするか、未ヒット分は `--frames-dir output/v2frames` から ORB で再構築されます。
@@ -283,6 +296,27 @@ $extra = "abyss","summit","gc_summit","split"
 - クリップの VOD/区間/transform/GT/align は `output/test-vod-hNUe/eval_v2_extra/manifest.json`、集計は `summary.json`、
   診断画像は `eval_v2_extra/diag/` に保存。`output/v2frames/` と `output/yolo-det-*.json` はローカル成果物（git管理外）。
 
+Haven（7つ目の未見マップ, task-15）の clean 評価:
+
+```powershell
+# VOD: output/test-vod-hNUe/haven/VY1eH2ErSTQ.mp4 (C9 vs LOUD, VCT 2026 Americas Kickoff W1, Map 1 Haven, 51:01, 1080p60)
+# frames (R14 live 2180-2209s, 30f, crop 420 origin 38,38): output/v2frames/haven/f_001..030.png
+#   ffmpeg -y -ss 2180 -i output\test-vod-hNUe\haven\VY1eH2ErSTQ.mp4 -t 30 -vf "crop=420:420:38:38,fps=1" -start_number 1 output\v2frames\haven\f_%03d.png
+# YOLO疑似GT: python output\yolo_clip_probe.py haven -> output\yolo-det-haven.json
+& $evalpy ml\synth_minimap\eval_real_2ch.py --new-onnx models\minimap_7ch_team2ch_v2.onnx --old-onnx `
+  --clips haven --sizes 128 160 --primary-thr 0.16 --cross-team-nms-px 8.0 `
+  --out-dir output\test-vod-hNUe\eval_v2_haven\v2 --cache-dir output\test-vod-hNUe\eval_v2_haven\cache --frames-dir output\v2frames
+
+& $evalpy ml\synth_minimap\eval_real_2ch.py --new-onnx models\minimap_7ch_team2ch_v1.onnx --old-onnx `
+  --clips haven --sizes 128 160 --primary-thr 0.30 --cross-team-nms-px 8.0 `
+  --out-dir output\test-vod-hNUe\eval_v2_haven\v1 --cache-dir output\test-vod-hNUe\eval_v2_haven\cache --frames-dir output\v2frames --skip-overlays
+```
+
+- 集計: `output/test-vod-hNUe/eval_v2_haven/{manifest.json, summary.json}`（`build_haven_summary.py`）、
+  診断: `output/test-vod-hNUe/eval_v2_haven/diag/{haven_fp_clusters.png, haven_suspected_gt_miss.png}`、
+  ログ: `output/test-vod-hNUe/haven/{eval_v2.log, eval_v1.log, diag_haven.log, fn_analysis.log, yolo_probe.log}`。
+  レポート: `output/test-vod-hNUe/haven-7th-map-report.md`。
+
 ## 既知の失敗・残課題（v2 時点）
 
 - **YOLO疑似GTのノイズが主要な残差**: Sunset の Omen アイコン（上記、15 FP）と、密集クラスタ・Pearl の赤エージェント密集での
@@ -308,9 +342,13 @@ $extra = "abyss","summit","gc_summit","split"
   decal/グリフのバリエーション拡充が次の一手。GC Summit は閾値 .25 で precision .767、F1 は .74–.78 で平坦。
 - **白リング ATK のチーム推定（Split）**: Split で team acc .9787（白/金リング + 赤矢印の ATK 3件を DEF と誤判定）。
   追加4clip 平均 F1 は .18–.20 で最大（.8448–.8504）だが、推奨閾値は既存4clip基準の .16 を維持。
+- **Haven は recall 型の残差（task-15）**: F1 .7990（v2@.16）は clean7 中 6 位。FN 47件のうち 35件が左 C サイトの赤リング ATK /
+  白リング unknown 集団（x<115）で、GT local max < .15 が 14.2%。FP は 32件と少なく、赤ビーム終端/縁の静的 FP 11件
+  （(280.5,293.7) ATK×9 + (274,259)×2）と C サイト密集の二次ピーク 7件が主。Haven では .10–.14 で F1 .811–.816 と .16（.799）よりやや高いが、
+  閾値は変更していない（1クリップのみの再校正は別途）。team 誤り 1/106 は GT の白リング ATK 誤ラベルで v2 判定が正しい。
 - **別VODの追加**: ローカル未使用VODは `YxStjLERjms.mp4`（VCT Pacific 900-m1 Lotus）のみだったが、対象区間の 420 crop が
-  ミニマップ単独配信レイアウトでなく（プレイヤーHUD付き・ミニマップ約260px）同一契約で評価できず除外。Haven/Bind/Corrode の
-  新規VOD取得・評価は未実施。
+  ミニマップ単独配信レイアウトでなく（プレイヤーHUD付き・ミニマップ約260px）同一契約で評価できず除外。
+  Haven は task-15 で新規DL・評価済み（上記）。Bind/Corrode の新規VOD取得・評価は未実施。
 
 ---
 

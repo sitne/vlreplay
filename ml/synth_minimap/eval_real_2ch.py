@@ -63,10 +63,12 @@ CLIPS = {
     #   summit     = VCT Americas Stage 2 G2-LEV Map 3 (GEPX9M5Qjbk.mp4, R4 live 390-419s)
     #   gc_summit  = VCT Game Changers Summit       (FWETt1Y-UZM.mp4, R3 live 240-269s)
     #   split      = VCT Americas Stage 2 G2-LEV Map 1 (YcLq36MpeWY.mp4, R4 live 350-379s)
+    #   haven      = VCT 2026 Americas Kickoff W1 C9-LOUD Map 1 (VY1eH2ErSTQ.mp4, R14 live 2180-2209s)
     "abyss": "abyss",
     "summit": "summit",
     "gc_summit": "summit",
     "split": "split",
+    "haven": "haven",
 }
 OLD_MODELS = ["models/minimap_7ch_assets.onnx", "models/minimap_7ch_vod.onnx", "models/minimap_7ch.onnx"]
 PRIMARY_THR = 0.30

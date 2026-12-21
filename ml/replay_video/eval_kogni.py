@@ -566,7 +566,7 @@ def eval_kills(replay_round: dict, kogni_round: dict, kogni_kills: list[dict],
 # plant / defuse
 # ---------------------------------------------------------------------------
 def _field_status(kogni_value, v2t_value) -> str:
-    """Status for a metadata field (planter / site / source)."""
+    """Status for a required metadata field (planter / site)."""
     if kogni_value is None and v2t_value is None:
         return "not_applicable"
     if kogni_value is None:
@@ -574,6 +574,32 @@ def _field_status(kogni_value, v2t_value) -> str:
     if v2t_value is None:
         return "not_implemented"
     return "match" if norm_key(kogni_value) == norm_key(v2t_value) else "mismatch"
+
+
+def _source_status(kogni_value, v2t_value) -> str:
+    """Status for ``source``.  It is diagnostic only: a difference is ``diff``.
+
+    kogni and v2t use different observation vocabularies (e.g. kogni
+    ``seen``/``display`` vs v2t ``inferred`` for a defuse derived from round
+    end); a differing label is not a detection error and must not turn an
+    otherwise matching plant/defuse into ``mismatch``.  ``diff`` is still
+    reported in checks, notes and warnings.
+    """
+    status = _field_status(kogni_value, v2t_value)
+    return "diff" if status == "mismatch" else status
+
+
+def _source_diagnostic_note(kind: str, source_status: str, kogni_source, v2t_source) -> str | None:
+    if source_status == "diff":
+        return (
+            "source differs (diagnostic only; not counted as mismatch): "
+            f"kogni={kogni_source!r}, v2t={v2t_source!r}"
+        )
+    if source_status == "unexpected":
+        return (
+            f"v2t {kind} reports source={v2t_source!r} while kogni has none (diagnostic only)"
+        )
+    return None
 
 
 def _v2t_event_time(e: dict, round_t0: float) -> dict:
@@ -706,14 +732,14 @@ def eval_plant(replay_round: dict, kogni_round: dict, names: NameMap,
     else:
         planter_status = "match" if kp_player_key == primary_planter_key else "mismatch"
     site_status = _field_status(norm_site(kp.get("site")), primary["site"])
-    source_status = _field_status(kp.get("source"), primary["source"])
-    statuses = {"time": tcheck["status"], "planter": planter_status, "site": site_status, "source": source_status}
-    if "mismatch" in statuses.values():
+    source_status = _source_status(kp.get("source"), primary["source"])
+    # Required for overall status: presence + time + planter + site.
+    # source is diagnostic only (see _source_status).
+    required = {"time": tcheck["status"], "planter": planter_status, "site": site_status}
+    if "mismatch" in required.values():
         overall = "mismatch"
-    elif all(s in ("match", "not_applicable") for s in statuses.values()):
+    elif tcheck["status"] == "match" and planter_status in ("match", "not_applicable") and site_status in ("match", "not_applicable"):
         overall = "match"
-    elif tcheck["status"] in ("unaligned",):
-        overall = "partial"
     else:
         overall = "partial"
 
@@ -724,6 +750,10 @@ def eval_plant(replay_round: dict, kogni_round: dict, names: NameMap,
         notes.append("v2t plant has no site field: site attribution is not implemented")
     if source_status == "not_implemented":
         notes.append("v2t plant has no source field")
+    else:
+        src_note = _source_diagnostic_note("plant", source_status, kp.get("source"), primary["source"])
+        if src_note:
+            notes.append(src_note)
     if len(vplants) > 1:
         notes.append(f"multiple v2t plant events ({len(vplants)}); evaluated the one nearest kogni")
 
@@ -810,22 +840,26 @@ def eval_defuse(replay_round: dict, kogni_round: dict, names: NameMap,
             "checks": {"presence": {"kogni": False, "v2t": True, "ok": False},
                        "time": _time_check(None, primary["abs_t"], offset, tol_sec),
                        "source": {"kogni": None, "v2t": primary["source"], "status": "unexpected"}},
-            "v2t_end_reference": implied,
+            "v2t_end_reference": None,
             "notes": ["v2t reports a defuse that kogni does not"],
         }
 
     tcheck = _time_check(float(kd["t"]), primary["abs_t"], offset, tol_sec)
-    source_status = _field_status(kd.get("source"), primary["source"])
-    statuses = {"time": tcheck["status"], "source": source_status}
-    if "mismatch" in statuses.values():
+    source_status = _source_status(kd.get("source"), primary["source"])
+    # Required for overall status: presence + time.  source is diagnostic only.
+    if tcheck["status"] == "mismatch":
         overall = "mismatch"
-    elif all(s in ("match", "not_applicable") for s in statuses.values()):
+    elif tcheck["status"] == "match":
         overall = "match"
     else:
         overall = "partial"
     notes = []
     if source_status == "not_implemented":
-        notes.append("v2t defuse has no source field")
+        notes.append("v2t defuse has no source field (diagnostic only; does not affect overall status)")
+    else:
+        src_note = _source_diagnostic_note("defuse", source_status, kd.get("source"), primary["source"])
+        if src_note:
+            notes.append(src_note)
     if len(vdefs) > 1:
         notes.append(f"multiple v2t defuse events ({len(vdefs)}); evaluated the one nearest kogni")
     return {
@@ -838,7 +872,10 @@ def eval_defuse(replay_round: dict, kogni_round: dict, names: NameMap,
             "time": tcheck,
             "source": {"kogni": kd.get("source"), "v2t": primary["source"], "status": source_status},
         },
-        "v2t_end_reference": implied,
+        # An explicit defuse event exists: its own time check is authoritative;
+        # no end-time fallback reference is reported (that is only for rounds
+        # where v2t emits no defuse event, e.g. the baseline).
+        "v2t_end_reference": None,
         "notes": notes,
     }
 
@@ -1025,6 +1062,13 @@ def evaluate_round(replay_data: dict, timing: dict, kogni_data: dict, kogni_map:
     defuse = eval_defuse(replay_round, kogni_round, names, round_t0, offset, boundaries["v2t"]["end_sec"], tol)
 
     warnings = []
+    for kind, section in (("plant", plant), ("defuse", defuse)):
+        src = (section.get("checks") or {}).get("source") or {}
+        if src.get("status") in ("diff", "unexpected"):
+            warnings.append(
+                f"{kind} source differs (diagnostic only; does not affect overall status): "
+                f"kogni={src.get('kogni')!r}, v2t={src.get('v2t')!r}"
+            )
     if names.unmapped_v2t:
         warnings.append("v2t roster names not found in kogni players (add --alias v2t=kogni if these are aliases): " + ", ".join(names.unmapped_v2t))
     if names.kogni_only:
@@ -1334,6 +1378,7 @@ def aggregate_cases(cases: list[dict]) -> dict:
             "source_status_counts": _counter(d["checks"]["source"]["status"] for d in defuse_results),
             "end_reference_within_tol": sum(1 for d in defuse_results if (d.get("v2t_end_reference") or {}).get("within_tol")),
             "end_reference_n": sum(1 for d in defuse_results if (d.get("v2t_end_reference") or {}).get("aligned_residual_sec") is not None),
+            "end_reference_note": "endSec fallback reference is reported only when v2t emits no defuse event (baseline); 0 after defuse events exist",
         },
         "kogni_coverage": {
             "maps": cov_maps,
@@ -1425,9 +1470,9 @@ def render_markdown(doc: dict) -> str:
     rm = agg["round_meta"]
     lines.append(f"| round metadata | winner {rm['winner_match']}/{rm['total']}, winType {rm['win_type_match']}/{rm['total']}, attacker {rm['attacker_team_match']}/{rm['total']}, all OK {rm['round_ok']}/{rm['total']} |")
     p = agg["plant"]
-    lines.append(f"| plant status | {p['status_counts']} — time OK {p['time_ok']}, mismatch {p['time_mismatch']}; planter {p['planter_status_counts']}; site {p['site_status_counts']}; source {p['source_status_counts']} |")
+    lines.append(f"| plant status | {p['status_counts']} — time OK {p['time_ok']}, mismatch {p['time_mismatch']}; planter {p['planter_status_counts']}; site {p['site_status_counts']}; source (diagnostic) {p['source_status_counts']} |")
     d = agg["defuse"]
-    lines.append(f"| defuse status | {d['status_counts']} — time OK {d['time_ok']}, mismatch {d['time_mismatch']}; source {d['source_status_counts']} |")
+    lines.append(f"| defuse status | {d['status_counts']} — time OK {d['time_ok']}, mismatch {d['time_mismatch']}; source (diagnostic) {d['source_status_counts']} |")
     cov = agg["kogni_coverage"]
     lines.append(f"| kogni oracle coverage (map-level, deduped) | rounds read/official {cov['rounds_read']}/{cov['rounds_official']}, kills read/official {cov['kills_read']}/{cov['kills_official']} |")
     lines.append("")
@@ -1549,6 +1594,7 @@ def render_markdown(doc: dict) -> str:
     lines.append("- **Timing**: raw offset = median(kogni − v2t_abs) over matched kills. Residual = (v2t_abs + offset) − kogni; positive = v2t later than kogni (same sign as aligned boundary diffs). The offset itself is a VOD/source timeline constant and is NOT a latency metric.")
     lines.append("- **Start anchor** is v2t `buyEndSec` (= roundT0 + freezetime end) vs kogni `combatStart`, not v2t `roundT0Sec` vs kogni combatStart. Raw boundary diffs include the whole timeline offset; only aligned diffs are meaningful.")
     lines.append("- **Plant/defuse not implemented in v2t (baseline)**: plant events carry `actorId: null` / no site / no source -> field status `not_implemented`; v2t emits no defuse event -> status `not_implemented`. No defuse event is counted; the end-time reference is informational only.")
+    lines.append("- **Source is diagnostic (after-fix replays)**: plant overall status requires presence + time + planter + site; defuse overall status requires presence + time. A source label difference is `checks.source.status=\"diff\"` plus notes/warnings and never turns an otherwise matching event into `mismatch` (kogni `seen`/`display` and v2t `inferred` are measurement-method labels).")
     lines.append("- **2D coordinates** are not part of kogni public data; use `ml/replay_video/eval_tracker_yolo.py` for tracker vs YOLO pseudo-GT.")
     lines.append("")
     return "\n".join(lines)
@@ -1649,6 +1695,7 @@ def main(argv: list[str] | None = None) -> int:
         "parameters": {
             "time_tol": common_opts["time_tol"],
             "kill_scope": common_opts["kill_scope"],
+            "source_policy": "diagnostic: overall plant requires presence+time+planter+site; overall defuse requires presence+time; source differences are checks.source.status='diff' plus notes/warnings and never turn an otherwise matching event into mismatch",
             "kill_offset_definition": "median(kogni_t - v2t_abs_t) over matched kills (per round)",
             "residual_definition": "(v2t_abs_t + offset_sec) - kogni_t; positive = v2t later than kogni",
             "anchor_definition": "(v2t.buyEndSec + offset_sec) - kogni.combatStart",

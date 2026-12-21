@@ -1,0 +1,40 @@
+{
+  "schema": "v2t-kogni-eval-suite/1",
+  "description": "After-fix suite: re-extracted v2t replays with plant planter/site/source + defuse events + winType fix (and overlay fix where it landed). Same 4 rounds / kogni oracle / tolerance / kill scope as kogni_baseline.json, so v2t_eval_after_fix.json can be compared directly to v2t_eval_baseline.json. Inputs are not overwritten; paths use ${V2T_REPO} (sibling v2t repo) and ${V2T_GO_REPO} (this repo).",
+  "time_tol": 1.0,
+  "kill_scope": "counted",
+  "cases": [
+    {
+      "label": "Split R3 after-fix",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/split_r3_plantfix.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/split_r3_plantfix.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-734311.json",
+      "map": "Split",
+      "rounds": [3]
+    },
+    {
+      "label": "Lotus R6 after-fix",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/lotus_r6_plantfix.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/lotus_r6_plantfix.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-742485.json",
+      "map": "Lotus",
+      "rounds": [6]
+    },
+    {
+      "label": "Sunset R6 after-fix",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6_plantfix.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6_plantfix.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-773443.json",
+      "map": "Sunset",
+      "rounds": [6]
+    },
+    {
+      "label": "Pearl R6 after-fix (unseen)",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/pearl_r6_plantfix.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/pearl_r6_plantfix.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-596402.json",
+      "map": "Pearl",
+      "rounds": [6]
+    }
+  ]
+}

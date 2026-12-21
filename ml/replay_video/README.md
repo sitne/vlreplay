@@ -291,6 +291,12 @@ python ml\replay_video\eval_kogni.py `
   --out output\test-vod-hNUe\v2t_eval_baseline.json `
   --markdown output\test-vod-hNUe\v2t_eval_baseline.md
 
+# 修正後4ラウンド（plant/defuse/winType修正の plantfix 再抽出。同じ4ラウンド・同じkogni GT）
+python ml\replay_video\eval_kogni.py `
+  --suite ml\replay_video\eval_suites\kogni_after_fix.json `
+  --out output\test-vod-hNUe\v2t_eval_after_fix.json `
+  --markdown output\test-vod-hNUe\v2t_eval_after_fix.md
+
 # 任意リプレイ＋オラクル（単一ラウンド／複数ラウンド）
 python ml\replay_video\eval_kogni.py `
   --replay <v2t>\outputs\test_hNUe\pearl_r6.json `
@@ -310,8 +316,12 @@ python ml\replay_video\eval_kogni.py `
   start anchor は v2t `buyEndSec` vs kogni `combatStart`（`roundT0Sec` ではない）、
   end は `endSec` vs kogni `end`。
 - plant/defuse はフィールド単位で `match` / `mismatch` / `not_implemented` / `v2t_missing` を出す。
-  ベースライン時点の v2t は plant の planter/site/source 無し（`actorId: null`）→ `partial`、
-  defuse イベント無し → `not_implemented`（v2t end 時刻は reference として併記、defuse扱いしない）。
+  **source は diagnostic**: kogni の `seen`/`display` と v2t の `inferred` は観測手法ラベルの差なので、
+  差は `checks.source.status="diff"` + `notes` + round `warnings` に残し、overall status は
+  plant = presence+time+planter+site、defuse = presence+time で判定する（source 差だけでは mismatch にしない）。
+  JSON `parameters.source_policy` にも明記。ベースライン時点の v2t は plant の planter/site/source 無し
+  （`actorId: null`）→ `partial`、defuse イベント無し → `not_implemented`（v2t end 時刻は defuse が
+  無いラウンドの fallback reference として併記、defuse イベント扱いしない）。
 - `--rounds` は `6` / `1,3` / `1-5` / `all`。`--suite` で複数リプレイを一括（`eval_suites/kogni_baseline.json`
   参照。`${V2T_REPO}` / `${V2T_GO_REPO}` 展開可）。`--kill-scope counted`（既定）は kogni の
   runItBack/teamKill/null-killer を除き `coverage.kills.read` と一致、`all` は全 kill を評価。
@@ -335,7 +345,7 @@ python ml\replay_video\eval_tracker_yolo.py `
   median 3.05px mean 3.61px / identity .972 / team 1.000。Pearl R6 TP222 FP47 FN20 /
   P.825 R.917 F1.869 / median 2.12px mean 2.82px / identity .946 / team 1.000。
 
-### 3. ベースライン（4ラウンド、`v2t_eval_baseline.json`）
+### 3. ベースライン（修正前・4ラウンド、`v2t_eval_baseline.json`）
 
 | ラウンド | kill一致 | 欠落/余分 | weapon | 残差 mean / maxabs | anchorΔ | endΔ | round meta |
 |---|---|---|---|---|---|---|---|
@@ -353,7 +363,29 @@ python ml\replay_video\eval_tracker_yolo.py `
   v2t が `bombExploded` と推定。kill 9/9・weapon 比較8/8は一致。plant は時刻整合（aligned −0.218s）だが
   planter/site/source 未実装 → `partial`、defuse は両者なし。
 - 詳細・使い方・残課題: `output/test-vod-hNUe/eval-harness-report.md`。単体テスト:
-  `python ml\replay_video\test_eval_harness.py`（19 tests、synthetic fixtures）。
+  `python ml\replay_video\test_eval_harness.py`（26 tests、synthetic fixtures）。
+
+### 4. 修正後 after-fix（4ラウンド、`v2t_eval_after_fix.json`）
+
+plant planter/site/source・defuse イベント・winType 修正を反映した再抽出 replay
+（`split_r3_plantfix`, `lotus_r6_plantfix`, `kru_vs_mibr_sunset_r6_plantfix`, `pearl_r6_plantfix`）。
+同じ kogni GT・同じ tolerance / kill scope で比較。overlay修正も反映され Sunset は 8/8。ult武器は未修正。
+
+| ラウンド | kill一致 | weapon | 残差 mean / maxabs | anchorΔ | endΔ | plant | defuse | round meta |
+|---|---|---|---|---|---|---|---|---|
+| Split R3 | 9/9 | 9/9 | +0.025s / 0.398s | −0.263s | −0.363s | match（source diff: kogni inferred / v2t seen） | match（source match） | OK |
+| Lotus R6 | 8/8 | 8/8 | +0.018s / 0.688s | −1.363s | +0.320s | match（source diff） | match（source diff: display / inferred） | OK |
+| Sunset R6 | 8/8 | 7/8 (hunters-fury→phantom) | +0.033s / 0.578s | −1.343s | −0.175s | match（source match: seen） | match（source diff: seen / inferred） | OK |
+| Pearl R6（未見） | 9/9 | 8/8※ | +0.109s / 1.134s | −1.488s | −0.651s | match（Ethan / B / seen） | both_absent | OK（v2t opponentEliminated = kogni elimination） |
+| **合計** | **34/34** (R 1.000 / P 1.000 / F1 1.000) | 32/33 (97.0%)※ | **+0.048s / 1.134s** | mean −1.114s | mean −0.217s | 4/4 match（source diff 2） | 3/3 match + both_absent 1（source diff 2） | **4/4 OK** |
+
+- 修正前 → 修正後: kills 32/34 → **34/34**、missing 2 → **0**、Sunset 6/8 → **8/8**、
+  weapon 30/31 → **32/33**（残る1件は Sunset の hunters-fury→phantom、ult武器は未修正）、
+  residual mean +0.119s → **+0.048s** / maxabs 1.308s → **1.134s**（Pearl mada→OXYの +1.134s は1fps量子化）、
+  round meta 3/4 → **4/4**（Pearl winType 修正）、plant match 0/4 → **4/4**、defuse match 0/3 → **3/3**。
+- source diff は overall match を妨げない（Split/Lotus plant、Lotus/Sunset defuse）。`checks.source.status="diff"`・
+  notes・warnings に残る。kogni GT は 4ラウンドとも counted、coverage は baseline と同じ。
+- 詳細: `output/test-vod-hNUe/v2t_eval_after_fix.md`、`eval-harness-report.md` §9。
 
 ## 残課題
 

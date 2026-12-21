@@ -151,6 +151,35 @@ class PlantDefuseTests(unittest.TestCase):
         self.assertEqual(out["checks"]["site"]["status"], "match")
         self.assertEqual(out["checks"]["source"]["status"], "match")
 
+    def test_plant_source_diff_is_diagnostic(self):
+        # kogni observed via "seen", v2t label may say "inferred" (method label):
+        # source difference must not make an otherwise matching plant a mismatch.
+        kogni_round = {"plant": {"t": 190.2, "site": "A", "player": "trent", "source": "seen"}}
+        rr = {"events": [{"type": "plant", "t": 90000, "actorId": "1", "site": "A", "source": "inferred"}]}
+        out = ek.eval_plant(rr, kogni_round, self.n, round_t0=100.0, offset=0.3, tol_sec=1.0)
+        self.assertEqual(out["status"], "match")
+        self.assertEqual(out["checks"]["time"]["status"], "match")
+        self.assertEqual(out["checks"]["planter"]["status"], "match")
+        self.assertEqual(out["checks"]["site"]["status"], "match")
+        self.assertEqual(out["checks"]["source"]["status"], "diff")
+        self.assertTrue(any("diagnostic" in n and "source differs" in n for n in out["notes"]))
+
+    def test_plant_planter_mismatch_still_mismatch_with_source_diff(self):
+        kogni_round = {"plant": {"t": 190.2, "site": "A", "player": "trent", "source": "seen"}}
+        rr = {"events": [{"type": "plant", "t": 90000, "actorId": "2", "site": "A", "source": "inferred"}]}
+        out = ek.eval_plant(rr, kogni_round, self.n, round_t0=100.0, offset=0.3, tol_sec=1.0)
+        self.assertEqual(out["checks"]["planter"]["status"], "mismatch")
+        self.assertEqual(out["checks"]["source"]["status"], "diff")
+        self.assertEqual(out["status"], "mismatch")
+
+    def test_plant_missing_source_still_match_when_fields_match(self):
+        kogni_round = {"plant": {"t": 190.2, "site": "A", "player": "trent", "source": "seen"}}
+        rr = {"events": [{"type": "plant", "t": 90000, "actorId": "1", "site": "A"}]}
+        out = ek.eval_plant(rr, kogni_round, self.n, round_t0=100.0, offset=0.3, tol_sec=1.0)
+        self.assertEqual(out["status"], "match")
+        self.assertEqual(out["checks"]["source"]["status"], "not_implemented")
+        self.assertTrue(any("v2t plant has no source field" in n for n in out["notes"]))
+
     def test_plant_unimplemented_baseline_shape(self):
         kogni_round = {"plant": {"t": 190.2, "site": "A", "player": "trent", "source": "inferred"}}
         rr = {"events": [{"type": "plant", "t": 90000, "actorId": None, "pos": None}]}
@@ -185,9 +214,47 @@ class PlantDefuseTests(unittest.TestCase):
         self.assertEqual(out["checks"]["source"]["status"], "match")
         self.assertEqual(out["checks"]["presence"]["ok"], True)
 
+    def test_defuse_source_diff_is_diagnostic_sunset_plantfix_values(self):
+        # Real after-fix Sunset R6 values: kogni defuse seen vs v2t end-derived
+        # inferred; residual -0.1755s (within tol) -> overall match, source diff.
+        kogni_round = {"defuse": {"t": 15373.433, "source": "seen"}}
+        rr = {"events": [{"type": "defuse", "t": 133850, "actorId": None, "source": "inferred"}]}
+        out = ek.eval_defuse(rr, kogni_round, self.n, round_t0=579.15, offset=14660.2575, end_sec=713.0, tol_sec=1.0)
+        self.assertEqual(out["status"], "match")
+        self.assertEqual(out["checks"]["time"]["status"], "match")
+        self.assertAlmostEqual(out["checks"]["time"]["aligned_residual_sec"], -0.1755, places=4)
+        self.assertEqual(out["checks"]["source"]["status"], "diff")
+        self.assertTrue(any("source differs" in n and "diagnostic" in n for n in out["notes"]))
+        # an explicit defuse event exists -> no end-time fallback reference
+        self.assertIsNone(out["v2t_end_reference"])
+
+    def test_defuse_time_mismatch_still_mismatch_with_source_diff(self):
+        kogni_round = {"defuse": {"t": 713.433, "source": "seen"}}
+        rr = {"events": [{"type": "defuse", "t": 135850, "source": "inferred"}]}  # abs 715.0 -> +1.567s
+        out = ek.eval_defuse(rr, kogni_round, self.n, round_t0=579.15, offset=0.0, end_sec=713.0, tol_sec=1.0)
+        self.assertEqual(out["checks"]["time"]["status"], "mismatch")
+        self.assertEqual(out["checks"]["source"]["status"], "diff")
+        self.assertEqual(out["status"], "mismatch")
+
+    def test_defuse_missing_source_still_match_when_time_matches(self):
+        kogni_round = {"defuse": {"t": 752.117, "source": "inferred"}}
+        rr = {"events": [{"type": "defuse", "t": 131100, "actorId": None}]}
+        out = ek.eval_defuse(rr, kogni_round, self.n, round_t0=176.9, offset=444.0, end_sec=308.0, tol_sec=1.0)
+        self.assertEqual(out["status"], "match")
+        self.assertEqual(out["checks"]["source"]["status"], "not_implemented")
+        self.assertTrue(any("diagnostic" in n for n in out["notes"]))
+
     def test_defuse_both_absent(self):
         out = ek.eval_defuse({"events": []}, {"defuse": None}, self.n, round_t0=100.0, offset=0.0, end_sec=150.0, tol_sec=1.0)
         self.assertEqual(out["status"], "both_absent")
+
+    def test_source_status_helper(self):
+        self.assertEqual(ek._source_status("seen", "inferred"), "diff")
+        self.assertEqual(ek._field_status("seen", "inferred"), "mismatch")  # required fields stay strict
+        self.assertEqual(ek._source_status("seen", "seen"), "match")
+        self.assertEqual(ek._source_status(None, None), "not_applicable")
+        self.assertEqual(ek._source_status("seen", None), "not_implemented")
+        self.assertEqual(ek._source_status(None, "inferred"), "unexpected")
 
 
 class RoundMetaTests(unittest.TestCase):

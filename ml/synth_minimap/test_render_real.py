@@ -190,3 +190,36 @@ def test_cross_team_nms_suppresses_duplicate_channel_peak() -> None:
     hm2[0, 10, 12] = 0.5
     hm2[0, 10, 14] = 0.4
     assert len(peaks_from_team_heatmap(hm2, threshold=0.3, cross_team_nms_px=8.0)) == 3
+
+
+def test_hard_negative_glyphs_and_crowding_augmentation(renderer: rr.RealAssetMinimapRenderer) -> None:
+    """Hard-negative decoys/decals are drawn as non-targets and crowding packs agents."""
+    import math
+
+    # Real glyph decals: loud/prx only, 4 patches of 28x28 RGB.
+    assert set(renderer.decals) == {"loud_gadget_badge", "prx_redglow_mascot", "prx_tealring_glyph", "prx_redring_mascot"}
+    assert all(v.shape == (28, 28, 3) and v.dtype == np.uint8 for v in renderer.decals.values())
+    # Default training mix draws non-agent decoys + decals (hard negatives).
+    for seed in (4242, 777):
+        lab = renderer.render(seed)["label"]
+        decoys = lab["decoy_glyphs"] + lab["decal_glyphs"]
+        assert len(decoys) >= 1
+        alive = [p for p in lab["players"] if p["alive"]]
+        for x, y, _ in decoys:
+            # decoys never sit on an agent icon: they must not become label targets
+            assert all(math.hypot(x - p["x"], y - p["y"]) >= 15.0 for p in alive)
+        assert 16 <= x <= renderer.size - 16 and 48 <= y <= renderer.size - 14
+    # hard_negative_prob=0 reproduces the legacy v1 data mix (no decoys/decals).
+    legacy = rr.RealAssetMinimapRenderer(hard_negative_prob=0.0)
+    assert legacy.render(4242)["label"]["decoy_glyphs"] == []
+    assert legacy.render(4242)["label"]["decal_glyphs"] == []
+    # Crowding (hard positives): seed 6 packs agents to ~10 px spacing when enabled;
+    # with crowd_prob=0 the same seed keeps the >=15.5 px separation.
+    def min_gap(lab: dict) -> float:
+        alive = [p for p in lab["players"] if p["alive"]]
+        return min(math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for i, a in enumerate(alive) for b in alive[i + 1 :])
+
+    normal = rr.RealAssetMinimapRenderer(crowd_prob=0.0).render(6)["label"]
+    crowded = rr.RealAssetMinimapRenderer(crowd_prob=1.0).render(6)["label"]
+    assert normal["crowd"] is False and crowded["crowd"] is True
+    assert min_gap(normal) >= 15.5 and min_gap(crowded) < 13.0

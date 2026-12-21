@@ -11,6 +11,13 @@ Pipeline
   and Spike / death-X / smoke centre maps.
 * Focal loss (CenterNet style) with head bias init -2.19.
 * NO per-agent-slot assignment / shuffle: the heatmap is just team x position.
+* v2 (2026-12-21): the renderer adds hard-negative non-agent glyphs (procedural
+  teal camera/trap badges, red orbs, agent-like coloured badges + 4 real
+  loud/prx decals; ``--hard-negative-prob``) and balanced spectated teams;
+  optional hard-positive crowding (``--crowd-prob``) packs agents to 9.5..12 px.
+  Validation sweeps 0.10..0.60 and selects the best-F1 checkpoint, saving
+  ``step{N}.pt`` snapshots.  ``--out-onnx`` exports ``best.pt``; use
+  ``--export-only --export-ckpt <ckpt>`` to export a specific step.
 
 Usage (from repo root)::
 
@@ -52,13 +59,27 @@ IGNORE_INDEX = -100
 _W: dict[str, Any] = {}
 
 
-def _init_worker(assets_dir: str | None, frames_dir: str | None, donors_cache: str | None, size: int, maps: list[str] | None) -> None:
+def _init_worker(
+    assets_dir: str | None,
+    frames_dir: str | None,
+    donors_cache: str | None,
+    size: int,
+    maps: list[str] | None,
+    crowd_prob: float = 0.0,
+    hard_negative_prob: float = 0.92,
+) -> None:
     import torch
 
     torch.set_num_threads(1)
     weights = {m: 1.0 for m in maps} if maps else None
     _W["renderer"] = rr.RealAssetMinimapRenderer(
-        assets_dir, frames_dir, real_only_maps=maps, map_weights=weights, donors_cache=donors_cache
+        assets_dir,
+        frames_dir,
+        real_only_maps=maps,
+        map_weights=weights,
+        donors_cache=donors_cache,
+        hard_negative_prob=float(hard_negative_prob),
+        crowd_prob=float(crowd_prob),
     )
     _W["size"] = int(size)
 
@@ -147,7 +168,7 @@ def _gt_from_targets(hm: np.ndarray, frame_size: int = 420) -> list[dict[str, An
     return gts
 
 
-def validate(model: Any, val: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray], weights: dict[str, float], thresholds: tuple[float, ...] = (0.2, 0.3, 0.4), device: Any = None) -> dict[str, Any]:
+def validate(model: Any, val: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray], weights: dict[str, float], thresholds: tuple[float, ...] = (0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.60), device: Any = None) -> dict[str, Any]:
     import torch
 
     dev = device if device is not None else next(model.parameters()).device
@@ -176,6 +197,13 @@ def validate(model: Any, val: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarr
         d = prf(tp, fp, fn)
         d["team_acc"] = round(team_ok / team_n, 4) if team_n else None
         res[f"thr_{thr:.2f}"] = d
+    # Threshold-free-ish model selection: the operating point drifts when hard
+    # negatives change the score calibration, so select by the best F1 over the
+    # threshold sweep (ties broken by F1 at the default 0.30 operating point).
+    cand = [(float(res[f"thr_{thr:.2f}"]["f1"]), float(thr)) for thr in thresholds if f"thr_{thr:.2f}" in res]
+    if cand:
+        best_f1, best_thr = max(cand, key=lambda kv: (kv[0], -abs(kv[1] - 0.30)))
+        res["best"] = {"threshold": round(best_thr, 3), **res[f"thr_{best_thr:.2f}"]}
     model.train()
     return res
 
@@ -239,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--prior-bias", type=float, default=-2.19)
     ap.add_argument("--sigma", type=float, default=3.0)
+    ap.add_argument("--hard-negative-prob", type=float, default=0.92, help="per-frame probability of drawing non-agent glyph decoys/decals")
+    ap.add_argument("--crowd-prob", type=float, default=0.0, help="fraction of frames with tightly packed agents (9.5..12 px, hard positives); 0 disables. Stage-3 experiment used 0.28 (no net real-clip gain).")
     ap.add_argument("--val-every", type=int, default=150)
     ap.add_argument("--val-frames", type=int, default=64)
     ap.add_argument("--time-budget-min", type=float, default=24.0)
@@ -327,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     pool = ctx.Pool(
         processes=max(1, int(args.workers)),
         initializer=_init_worker,
-        initargs=(args.assets_dir, args.frames_dir, args.donors_cache, int(args.size), args.maps),
+        initargs=(args.assets_dir, args.frames_dir, args.donors_cache, int(args.size), args.maps, args.crowd_prob, args.hard_negative_prob),
     )
     try:
         t0 = time.time()
@@ -403,25 +433,28 @@ def main(argv: list[str] | None = None) -> int:
             if step % int(args.val_every) == 0 or step == args.steps:
                 last_val = validate(model, val, weights, device=device)
                 rec = {"event": "val", "step": step, **last_val}
-                print(f"[val] step {step:4d}: loss={last_val['loss']:.4f} frame_max_mean={last_val['frame_max']['mean']} thr0.30={last_val['thr_0.30']} thr0.20={last_val['thr_0.20']}", flush=True)
+                b = last_val.get("best", last_val["thr_0.30"])
+                print(f"[val] step {step:4d}: loss={last_val['loss']:.4f} frame_max_mean={last_val['frame_max']['mean']} best_thr={b.get('threshold', 0.30):.2f} best={dict((k, b[k]) for k in ('precision', 'recall', 'f1', 'tp', 'fp', 'fn'))} thr0.30={last_val['thr_0.30']}", flush=True)
                 log_step(rec)
                 history.append({"step": step, **last_val})
                 v30 = last_val["thr_0.30"]
-                # select by F1 at the default operating threshold (recall alone saturates early
-                # while precision is still poor); recall breaks ties.
-                key = (float(v30["f1"]), float(v30["recall"]))
+                # select by best F1 across the sweep (calibration can drift with hard
+                # negatives); F1@0.30 and recall break ties.
+                key = (float(b["f1"]), float(v30["f1"]), float(v30["recall"]))
                 ckpt = {
                     "model": model.state_dict(),
                     "opt": opt.state_dict() if not args.dry_run else None,
                     "step": step,
-                    "cfg": {"base": args.base, "levels": args.levels, "size": args.size, "prior_bias": args.prior_bias, "sigma": args.sigma, "output_order": list(OUTPUT_ORDER), "team_channels": ["atk_red", "def_teal"]},
+                    "cfg": {"base": args.base, "levels": args.levels, "size": args.size, "prior_bias": args.prior_bias, "sigma": args.sigma, "output_order": list(OUTPUT_ORDER), "team_channels": ["atk_red", "def_teal"], "hard_negative_prob": args.hard_negative_prob, "crowd_prob": args.crowd_prob},
                     "val": last_val,
                 }
                 torch.save(ckpt, args.ckpt_dir / "last.pt")
+                if not args.dry_run:
+                    torch.save(ckpt, args.ckpt_dir / f"step{step}.pt")
                 if key > best_key:
                     best_key, best_val, best_step = key, last_val, step
                     torch.save({**ckpt, "val": last_val}, args.ckpt_dir / "best.pt")
-                    print(f"[val] new best at step {step}: f1@0.30={key[0]:.3f} recall@0.30={key[1]:.3f}", flush=True)
+                    print(f"[val] new best at step {step}: best_f1={key[0]:.3f} (thr {b.get('threshold', 0.30):.2f}) f1@0.30={key[1]:.3f}", flush=True)
     finally:
         pool.close()
         pool.join()

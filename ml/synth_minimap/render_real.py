@@ -23,6 +23,12 @@ evaluation clips:
   ~6..10 alive, dead players as team-coloured X marks,
 * planted Spike (yellow triangle), team dots, smokes, ability glyphs, wall/tracer
   lines, HUD header text, blur / JPEG / noise / photometric jitter.
+* hard negatives (v2): non-agent circular glyphs that mimic real ability/gadget
+  badges — procedural teal camera/trapwire discs, red orbs, blue orbs with red
+  glow, agent-like coloured-ring badges, small pings — plus 4 real glyph decals
+  cropped from the local loud/prx clips only (``make_decals.py``; the unseen
+  Sunset/Pearl VOD frames are never read for training).  Also stronger red
+  beams, balanced spectated-team selection and optional hard-positive crowding.
 
 The 7-channel input matches what ``internal/rectify/rectify.go`` +
 ``internal/adapters/adapters.go::encodeRectifiedTensor7CHW`` feed the Go model:
@@ -82,6 +88,8 @@ DEFAULT_V2T_ASSETS = Path(
     )
 )
 DEFAULT_FRAMES_DIR = _REPO_ROOT / "output" / "v2frames"
+HERE = Path(__file__).resolve().parent
+DEFAULT_DECALS_PATH = HERE / "artifacts" / "hard_negative_decals.npz"
 
 
 # ---------------------------------------------------------------------------
@@ -151,6 +159,22 @@ def load_icon_assets(assets_dir: str | os.PathLike[str] | None = None) -> dict[s
     if not out:
         raise FileNotFoundError(f"no agent icons in {agents_dir}")
     return out
+
+
+def load_decal_assets(path: str | os.PathLike[str] | None = None) -> dict[str, np.ndarray]:
+    """Return ``{name: RGB uint8 [28,28,3]}`` real non-agent glyph decals (made by ``make_decals.py``).
+
+    The decals are cropped from the local loud/prx clips only (never the unseen
+    Sunset VOD) and are pasted as hard negatives by the synthetic renderer.
+    Returns ``{}`` when the artifact is absent so the renderer still works.
+    """
+    p = Path(path) if path is not None else DEFAULT_DECALS_PATH
+    if not p.is_file():
+        return {}
+    z = np.load(p)
+    decals = z["decals"]
+    names = [str(n) for n in z["names"]] if "names" in z.files else [f"decal{i}" for i in range(decals.shape[0])]
+    return {name: np.ascontiguousarray(decals[i]) for i, name in enumerate(names)}
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +494,10 @@ class RealAssetMinimapRenderer:
         blur_sigma: tuple[float, float] = (0.45, 0.95),
         jpeg_prob: float = 0.7,
         donors_cache: str | os.PathLike[str] | None = None,
+        hard_negative_prob: float = 0.92,
+        decals_path: str | os.PathLike[str] | None = None,
+        use_real_decals: bool = True,
+        crowd_prob: float = 0.0,
     ) -> None:
         self.size = int(size)
         self.maps = load_map_assets(assets_dir)
@@ -505,6 +533,17 @@ class RealAssetMinimapRenderer:
         self.use_real_headers = bool(use_real_headers and self.headers)
         self.blur_sigma = blur_sigma
         self.jpeg_prob = jpeg_prob
+        # Hard negatives: non-agent circular glyphs (ability/gadget badges, orb markers)
+        # that dominate the remaining false positives on unseen VODs.  Both the
+        # procedural style families and the real loud/prx decals are enabled per frame
+        # with probability ``hard_negative_prob`` (set 0.0 for the legacy v1 data mix).
+        self.hard_negative_prob = float(hard_negative_prob)
+        self.decals = load_decal_assets(decals_path) if use_real_decals else {}
+        # Hard-positive crowding: with probability ``crowd_prob`` the alive player
+        # icons are packed at 9.5..12 px spacing (real clips show ~9.6 px clusters)
+        # instead of the usual >=15.5 px.  The draw is derived from the seed hash
+        # rather than the frame RNG, so enabling it does not perturb the RNG stream.
+        self.crowd_prob = float(crowd_prob)
         self._font_cache: dict[int, ImageFont.FreeTypeFont] = {}
 
     # -- resources ---------------------------------------------------------
@@ -734,6 +773,262 @@ class RealAssetMinimapRenderer:
         dst = img[y0c:y1c, x0c:x1c].astype(np.float32)
         img[y0c:y1c, x0c:x1c] = np.clip(dst * (1 - a) + small[..., :3] * a, 0, 255).astype(np.uint8)
 
+    # -- hard negatives: non-agent circular glyphs / badges -----------------
+    def _draw_one_decoy(self, img: np.ndarray, rng: np.random.Generator, cx: float, cy: float, style: str) -> None:
+        """Draw one non-agent glyph at (cx, cy) in a 3x supersampled local patch.
+
+        Style families mirror the real minimap distractions seen on unseen VODs:
+        teal camera/trapwire lens badges, red orb markers, blue orbs with a red
+        glow, and agent-like coloured-ring badges whose interior is a simple
+        symbol instead of a portrait.
+        """
+        size = self.size
+        ss = 3
+        half = 24.0
+        x0, y0 = max(0, int(math.floor(cx - half))), max(0, int(math.floor(cy - half)))
+        x1, y1 = min(size, int(math.ceil(cx + half))), min(size, int(math.ceil(cy + half)))
+        if x1 <= x0 or y1 <= y0:
+            return
+        pw, ph = (x1 - x0) * ss, (y1 - y0) * ss
+        layer = np.zeros((ph, pw, 4), dtype=np.float32)
+        ox, oy = (cx - x0) * ss, (cy - y0) * ss
+
+        def P(dx: float, dy: float) -> tuple[int, int]:
+            return int(round(ox + dx * ss)), int(round(oy + dy * ss))
+
+        def R(v: float) -> int:
+            return max(1, int(round(v * ss)))
+
+        def col(base: tuple[float, float, float], jit: float = 8.0) -> tuple[float, float, float]:
+            return tuple(float(np.clip(c + rng.normal(0, jit), 0, 255)) for c in base)
+
+        def disc(dx: float, dy: float, r: float, color: tuple[float, float, float], alpha: float = 255.0) -> None:
+            cv2.circle(layer, P(dx, dy), R(r), (*color, float(alpha)), -1, cv2.LINE_AA)
+
+        def ring(dx: float, dy: float, r: float, color: tuple[float, float, float], th: float, alpha: float = 255.0) -> None:
+            cv2.circle(layer, P(dx, dy), R(r), (*color, float(alpha)), max(1, int(round(th * ss))), cv2.LINE_AA)
+
+        if style in ("teal_cam", "teal_trap"):
+            r = float(rng.uniform(8.6, 11.2))
+            dark = col((24, 46, 44), 8)
+            teal = col((74, 192, 174), 14)
+            disc(0, 0, r + 1.4, (12, 16, 16), 105)
+            disc(0, 0, r, dark, 242)
+            ring(0, 0, r - 0.6, col((62, 112, 104), 10), 1.0, 190)
+            if style == "teal_cam":
+                ang = float(rng.uniform(-math.pi, math.pi))
+                sep = float(rng.uniform(5.6, 8.4))
+                pts = [(-sep * 0.5 * math.cos(ang), -sep * 0.5 * math.sin(ang)), (sep * 0.5 * math.cos(ang), sep * 0.5 * math.sin(ang))]
+                ro = float(rng.uniform(2.9, 3.9))
+                for tx, ty in pts:
+                    ring(tx, ty, ro, teal, float(rng.uniform(1.35, 1.9)), 245)
+                    ring(tx, ty, ro * 0.42, teal, 1.25, 235)
+                if rng.random() < 0.35:
+                    disc(float(rng.uniform(-r * 0.5, r * 0.5)), float(rng.uniform(-r * 0.5, r * 0.5)), float(rng.uniform(0.9, 1.5)), col((212, 196, 84), 12), 220)
+            else:
+                ang = float(rng.uniform(-0.5, 0.5)) + (math.pi if rng.random() < 0.5 else 0.0)
+                sep = float(rng.uniform(6.2, 8.8))
+                pts = [(-sep * 0.5 * math.cos(ang), -sep * 0.5 * math.sin(ang)), (sep * 0.5 * math.cos(ang), sep * 0.5 * math.sin(ang))]
+                ro = float(rng.uniform(2.8, 3.7))
+                cv2.line(layer, P(*pts[0]), P(*pts[1]), (*teal, 235.0), R(float(rng.uniform(1.2, 1.9))), cv2.LINE_AA)
+                for tx, ty in pts:
+                    ring(tx, ty, ro, teal, float(rng.uniform(1.35, 1.85)), 245)
+                    ring(tx, ty, ro * 0.4, teal, 1.2, 230)
+        elif style == "red_orb":
+            r = float(rng.uniform(8.8, 11.4))
+            dark = col((54, 22, 26), 7)
+            hot = col((196, 44, 48), 14)
+            for rr_, a_ in ((r + 5.2, 26.0), (r + 3.6, 34.0), (r + 2.0, 44.0)):
+                disc(0, 0, rr_, (214, 52, 56), a_)
+            disc(0, 0, r + 1.2, (16, 12, 12), 120)
+            disc(0, 0, r, dark, 246)
+            ring(0, 0, r - 1.25, col((156, 50, 56), 14), float(rng.uniform(1.9, 2.6)), 242)
+            br = float(rng.uniform(3.4, 4.9))
+            disc(float(rng.uniform(-0.6, 0.6)), float(rng.uniform(-0.6, 0.6)), br, hot, 238)
+            if rng.random() < 0.75:
+                disc(float(rng.uniform(-1.4, -0.4)), float(rng.uniform(-1.6, -0.4)), float(rng.uniform(1.1, 2.0)), col((236, 92, 92), 10), 210)
+            if rng.random() < 0.5:
+                cv2.line(layer, P(-br * 0.6, 0), P(br * 0.6, 0), (*dark, 170.0), R(1.1), cv2.LINE_AA)
+        elif style == "badge":
+            r_out = float(rng.uniform(8.6, 11.0))
+            thick = float(rng.uniform(2.0, 2.8))
+            kind = rng.random()
+            if kind < 0.42:
+                rc = col((232, 72, 78), 12)
+            elif kind < 0.78:
+                rc = col((72, 206, 184), 12)
+            else:
+                rc = col([(238, 230, 160), (240, 150, 52), (176, 112, 222), (78, 110, 240), (230, 230, 230)][int(rng.integers(0, 5))], 10)
+            dark = col((26, 28, 32), 6)
+            disc(0, 0, r_out + 1.5, (12, 12, 14), 95)
+            disc(0, 0, r_out + 0.4, (20, 22, 24), 230)
+            disc(0, 0, r_out - 0.5, rc, 248)
+            r_in = max(2.2, r_out - thick - 0.3)
+            disc(0, 0, r_in, dark, 250)
+            sym = int(rng.integers(0, 8))
+            sc = col([(232, 232, 226), (250, 224, 110), rc][int(rng.integers(0, 3))], 12)
+            th = float(rng.uniform(1.5, 2.3))
+            q = r_in * float(rng.uniform(0.42, 0.62))
+            if sym == 0:  # two camera-like dots
+                disc(-q * 0.8, 0, q * 0.48, sc, 240)
+                disc(q * 0.8, 0, q * 0.48, sc, 240)
+            elif sym == 1:  # horizontal bar
+                cv2.line(layer, P(-q * 1.15, 0), P(q * 1.15, 0), (*sc, 240.0), R(th), cv2.LINE_AA)
+            elif sym == 2:  # plus
+                cv2.line(layer, P(-q, 0), P(q, 0), (*sc, 240.0), R(th), cv2.LINE_AA)
+                cv2.line(layer, P(0, -q), P(0, q), (*sc, 240.0), R(th), cv2.LINE_AA)
+            elif sym == 3:  # X
+                cv2.line(layer, P(-q, -q), P(q, q), (*sc, 240.0), R(th), cv2.LINE_AA)
+                cv2.line(layer, P(-q, q), P(q, -q), (*sc, 240.0), R(th), cv2.LINE_AA)
+            elif sym == 4:  # concentric ring
+                ring(0, 0, q * 1.1, sc, th * 0.85, 240)
+                disc(0, 0, q * 0.3, sc, 235)
+            elif sym == 5:  # diamond
+                d = q * 1.15
+                cv2.fillConvexPoly(layer, np.array([P(0, -d), P(d, 0), P(0, d), P(-d, 0)], dtype=np.int32), (*sc, 235.0), cv2.LINE_AA)
+            elif sym == 6:  # three dots
+                for a_ in (-0.9, 0.0, 0.9):
+                    disc(q * a_, q * 0.35 * (1 if a_ else -1), q * 0.34, sc, 235)
+            else:  # chevron
+                cv2.line(layer, P(-q, -q * 0.8), P(0, 0), (*sc, 240.0), R(th), cv2.LINE_AA)
+                cv2.line(layer, P(0, 0), P(q, q * 0.8), (*sc, 240.0), R(th), cv2.LINE_AA)
+            if rng.random() < 0.18:  # short tail stub makes some decoys resemble icon wedges
+                ang = float(rng.uniform(0, 2 * math.pi))
+                cv2.line(layer, P(math.cos(ang) * r_out, math.sin(ang) * r_out), P(math.cos(ang) * (r_out + 3.6), math.sin(ang) * (r_out + 3.6)), (*rc, 220.0), R(2.2), cv2.LINE_AA)
+        elif style == "blue_orb":
+            r = float(rng.uniform(8.4, 10.6))
+            for rr_, a_ in ((r + 5.5, 26.0), (r + 3.8, 38.0)):
+                disc(-1.5, -2.0, rr_, (212, 56, 62), a_)
+            disc(0, 0, r + 1.2, (14, 14, 20), 110)
+            disc(0, 0, r, col((44, 48, 132), 12), 246)
+            disc(-r * 0.22, -r * 0.24, r * 0.62, col((88, 100, 214), 14), 220)
+            disc(r * 0.30, r * 0.34, r * 0.45, col((22, 26, 82), 10), 190)
+            for _ in range(int(rng.integers(2, 6))):
+                disc(float(rng.uniform(-r * 0.5, r * 0.5)), float(rng.uniform(-r * 0.5, r * 0.5)), float(rng.uniform(0.6, 1.4)), col((150, 160, 245), 20), 170)
+        else:  # ping: smaller utility markers (rings / diamonds / dots / chevrons)
+            kind = int(rng.integers(0, 5))
+            palette = [(72, 206, 184), (232, 72, 78), (240, 208, 80), (230, 230, 225)]
+            c = col(palette[int(rng.integers(0, 4))], 12)
+            if kind == 0:
+                r = float(rng.uniform(4.5, 7.0))
+                ring(0, 0, r, c, float(rng.uniform(1.3, 2.0)), 235)
+                disc(0, 0, r * 0.32, c, 230)
+            elif kind == 1:
+                r = float(rng.uniform(4.0, 6.2))
+                cv2.fillConvexPoly(layer, np.array([P(0, -r), P(r, 0), P(0, r), P(-r, 0)], dtype=np.int32), (*c, 235.0), cv2.LINE_AA)
+            elif kind == 2:
+                r = float(rng.uniform(2.2, 4.2))
+                disc(0, 0, r + 1.2, (16, 16, 18), 180)
+                disc(0, 0, r, c, 246)
+            elif kind == 3:
+                ang = float(rng.uniform(0, 2 * math.pi))
+                r = float(rng.uniform(5.0, 8.0))
+                cc = col((236, 232, 180), 14)
+                for sgn in (-1.0, 1.0):
+                    cv2.line(layer, P(math.cos(ang + sgn * 0.6) * r, math.sin(ang + sgn * 0.6) * r), P(0, 0), (*cc, 235.0), R(1.8), cv2.LINE_AA)
+            else:
+                r = float(rng.uniform(4.5, 6.5))
+                cc = col((232, 72, 78), 14)
+                ring(0, 0, r, cc, float(rng.uniform(1.3, 1.9)), 230)
+                cv2.line(layer, P(-r * 0.7, 0), P(r * 0.7, 0), (*cc, 230.0), R(1.3), cv2.LINE_AA)
+
+        small = cv2.resize(layer, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+        a = np.clip(small[..., 3:4] / 255.0, 0.0, 1.0)
+        dst = img[y0:y1, x0:x1].astype(np.float32)
+        img[y0:y1, x0:x1] = np.clip(dst * (1 - a) + small[..., :3] * a, 0, 255).astype(np.uint8)
+
+    def _draw_decoys(self, img: np.ndarray, rng: np.random.Generator, pts: list[tuple[float, float]], players: list[dict[str, Any]]) -> list[tuple[float, float, str]]:
+        """Draw 0-6 procedural non-agent glyphs per frame (never agent targets)."""
+        if self.hard_negative_prob <= 0.0 or rng.random() >= self.hard_negative_prob:
+            return []
+        alive = [p for p in players if p["alive"]]
+        n_dec = int(rng.choice([0, 1, 2, 3, 4, 5, 6], p=[0.03, 0.10, 0.20, 0.27, 0.22, 0.12, 0.06]))
+        styles = ["teal_cam", "teal_trap", "red_orb", "badge", "blue_orb", "ping"]
+        probs = [0.19, 0.14, 0.16, 0.31, 0.08, 0.12]
+        placed: list[tuple[float, float, float]] = []
+        out: list[tuple[float, float, str]] = []
+        for _ in range(n_dec):
+            style = str(rng.choice(styles, p=probs))
+            rad = 12.0 if style in ("badge", "red_orb", "teal_cam", "teal_trap", "blue_orb") else 9.0
+            cx = cy = 0.0
+            for _attempt in range(30):
+                u = rng.random()
+                if style in ("teal_cam", "teal_trap", "ping") and u < 0.55:
+                    cx, cy = pts[int(rng.integers(0, len(pts)))]
+                    cx += float(rng.uniform(-14, 14))
+                    cy += float(rng.uniform(-14, 14))
+                elif alive and u < 0.85:
+                    p = alive[int(rng.integers(0, len(alive)))]
+                    ang = float(rng.uniform(0, 2 * math.pi))
+                    dd = float(rng.uniform(19.0, 34.0))
+                    cx, cy = p["x"] + math.cos(ang) * dd, p["y"] + math.sin(ang) * dd
+                else:
+                    cx, cy = pts[int(rng.integers(0, len(pts)))]
+                    cx += float(rng.uniform(-6, 6))
+                    cy += float(rng.uniform(-6, 6))
+                cx = float(np.clip(cx, 16, self.size - 16))
+                cy = float(np.clip(cy, 48, self.size - 14))
+                # keep clear of agent icons so decoys stay hard negatives, not occluders
+                if any(math.hypot(cx - p["x"], cy - p["y"]) < 15.0 for p in alive):
+                    continue
+                if any(math.hypot(cx - qx, cy - qy) < (rad + qr + 2.0) for qx, qy, qr in placed):
+                    continue
+                break
+            self._draw_one_decoy(img, rng, cx, cy, style)
+            placed.append((cx, cy, rad))
+            out.append((round(cx, 1), round(cy, 1), style))
+        return out
+
+    def _paste_decals(self, img: np.ndarray, rng: np.random.Generator, pts: list[tuple[float, float]], players: list[dict[str, Any]]) -> list[tuple[float, float, str]]:
+        """Paste 0-3 real glyph decals (loud/prx only) with a feathered mask."""
+        if not self.decals or self.hard_negative_prob <= 0.0 or rng.random() >= self.hard_negative_prob:
+            return []
+        alive = [p for p in players if p["alive"]]
+        names = sorted(self.decals)
+        n = int(rng.choice([0, 1, 2, 3], p=[0.30, 0.44, 0.20, 0.06]))
+        S = 28
+        yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+        rr2 = np.sqrt((xx - (S - 1) / 2) ** 2 + (yy - (S - 1) / 2) ** 2)
+        feather = np.clip((13.2 - rr2) / 3.2, 0.0, 1.0)
+        feather = feather * feather * (3.0 - 2.0 * feather)
+        out: list[tuple[float, float, str]] = []
+        for _ in range(n):
+            name = str(rng.choice(names))
+            d = self.decals[name]
+            rot = int(rng.integers(0, 4))
+            if rot:
+                d = np.ascontiguousarray(np.rot90(d, rot))
+            if rng.random() < 0.5:
+                d = np.ascontiguousarray(d[:, ::-1])
+            ds = int(round(S * float(rng.uniform(0.86, 1.14))))
+            if ds != S:
+                d = cv2.resize(d, (ds, ds), interpolation=cv2.INTER_LINEAR)
+            cx = cy = 0.0
+            for _attempt in range(30):
+                if alive and rng.random() < 0.45:
+                    p = alive[int(rng.integers(0, len(alive)))]
+                    ang = float(rng.uniform(0, 2 * math.pi))
+                    dd = float(rng.uniform(19.0, 36.0))
+                    cx, cy = p["x"] + math.cos(ang) * dd, p["y"] + math.sin(ang) * dd
+                else:
+                    cx, cy = pts[int(rng.integers(0, len(pts)))]
+                    cx += float(rng.uniform(-8, 8))
+                    cy += float(rng.uniform(-8, 8))
+                cx = float(np.clip(cx, 20, self.size - 20))
+                cy = float(np.clip(cy, 52, self.size - 20))
+                if any(math.hypot(cx - p["x"], cy - p["y"]) < 16.0 for p in alive):
+                    continue
+                break
+            x0 = max(0, min(self.size - ds, int(round(cx - ds / 2))))
+            y0 = max(0, min(self.size - ds, int(round(cy - ds / 2))))
+            f = cv2.resize(feather, (ds, ds), interpolation=cv2.INTER_LINEAR) if ds != S else feather
+            patch = d.astype(np.float32) * float(rng.uniform(0.86, 1.12)) + float(rng.uniform(-10, 10))
+            a = np.clip(f * float(rng.uniform(0.72, 0.98)), 0.0, 1.0)[..., None]
+            dst = img[y0 : y0 + ds, x0 : x0 + ds].astype(np.float32)
+            img[y0 : y0 + ds, x0 : x0 + ds] = np.clip(dst * (1 - a) + patch * a, 0, 255).astype(np.uint8)
+            out.append((round(cx, 1), round(cy, 1), name))
+        return out
+
     def _draw_effects(self, rng: np.random.Generator, img: np.ndarray, alpha: np.ndarray, pts: list[tuple[float, float]], players: list[dict[str, Any]]) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, int]], tuple[float, float] | None]:
         """Draw smokes, wall/tracer lines, team dots, ability glyphs, Spike and death X marks."""
         size = self.size
@@ -757,21 +1052,29 @@ class RealAssetMinimapRenderer:
             ov = ov * (1 - op) + soft * op
             smokes.append((cx, cy, r))
 
-        # --- wall / tracer lines ---
-        for _ in range(int(rng.integers(0, 3))):
-            if rng.random() > 0.5:
+        # --- wall / tracer / beam lines (red beams are a common FP magnet: their
+        #     glow + thickness can look like a red ring or spawn duplicate peaks) ---
+        for _ in range(int(rng.integers(0, 4))):
+            if rng.random() > 0.72:
                 continue
-            kind = rng.choice(["red_wall", "teal_line", "white_line"])
+            kind = str(rng.choice(["red_wall", "red_beam", "teal_line", "white_line"], p=[0.34, 0.24, 0.26, 0.16]))
             p0 = pts[int(rng.integers(0, len(pts)))]
             ang = float(rng.uniform(0, 2 * math.pi))
-            ln = float(rng.uniform(35, 160))
+            ln = float(rng.uniform(35, 180))
             p1 = (float(np.clip(p0[0] + math.cos(ang) * ln, 8, size - 8)), float(np.clip(p0[1] + math.sin(ang) * ln, 42, size - 8)))
             if kind == "red_wall":
                 col, th, op = (226, 46, 54), float(rng.uniform(2.0, 3.4)), 0.9
+            elif kind == "red_beam":
+                col, th, op = (248, 58, 62), float(rng.uniform(3.0, 5.2)), 0.92
             elif kind == "teal_line":
-                col, th, op = (76, 214, 190), float(rng.uniform(1.4, 2.4)), 0.85
+                col, th, op = (76, 214, 190), float(rng.uniform(1.4, 2.6)), 0.85
             else:
                 col, th, op = (236, 236, 228), float(rng.uniform(1.2, 2.2)), 0.75
+            if kind == "red_beam":
+                glow = ov.copy()
+                cv2.line(glow, (int(p0[0]), int(p0[1])), (int(p1[0]), int(p1[1])), (226, 50, 56), int(th * 2.8 + 5), cv2.LINE_AA)
+                glow = cv2.GaussianBlur(glow, (0, 0), 2.4)
+                ov = ov * 0.55 + glow * 0.45
             layer = ov.copy()
             cv2.line(layer, (int(p0[0]), int(p0[1])), (int(p1[0]), int(p1[1])), (10, 10, 12), int(th + 2), cv2.LINE_AA)
             cv2.line(layer, (int(p0[0]), int(p0[1])), (int(p1[0]), int(p1[1])), col, int(max(1, round(th))), cv2.LINE_AA)
@@ -841,6 +1144,9 @@ class RealAssetMinimapRenderer:
     def render(self, seed: int, *, map_name: str | None = None, debug_no_post: bool = False) -> dict[str, Any]:
         rng = np.random.default_rng(int(seed))
         size = self.size
+        h_seed = (int(seed) * 2654435761 + 0x9E3779B9) & 0xFFFFFFFF
+        crowd = (h_seed & 0xFF) < int(round(255.0 * float(np.clip(self.crowd_prob, 0.0, 1.0))))
+        crowd_sep = 9.5 + 2.5 * (((h_seed >> 8) & 0xFF) / 255.0)  # 9.5..12.0 px at s=0.37
         if map_name is None:
             map_name = str(rng.choice(self.map_names, p=self.map_probs))
         map_rgba = self.maps[map_name]
@@ -907,7 +1213,7 @@ class RealAssetMinimapRenderer:
             for attempt in range(80):
                 cand = walk[int(rng.integers(0, len(walk)))]
                 px, py = cand[0] + float(rng.uniform(-2.5, 2.5)), cand[1] + float(rng.uniform(-2.5, 2.5))
-                min_sep = 15.5 * (s / 0.37) * (0.88 if attempt > 40 else 1.0)
+                min_sep = (crowd_sep if crowd else 15.5) * (s / 0.37) * (0.88 if attempt > 40 else 1.0)
                 ok = True
                 for qx, qy in chosen:
                     if (px - qx) ** 2 + (py - qy) ** 2 < min_sep * min_sep:
@@ -921,14 +1227,17 @@ class RealAssetMinimapRenderer:
             positions[slot] = best
             chosen.append(best)
 
-        # spectated player: usually a defender (teal), pale-gold ring, team-coloured wedge
+        # spectated player: either team, pale-gold ring, team-coloured wedge.  The white
+        # ring hides the team colour, so the team channel must learn to read the facing
+        # wedge; keep the spectated team balanced (a 82% defender prior made white-ring
+        # attacker icons default to the DEF channel on real VODs).
         players: list[dict[str, Any]] = []
         alive_players = [i for i in range(10) if i in alive_idx]
         spec_slot = -1
         if rng.random() < 0.88 and alive_players:
             defs = [i for i in alive_players if roster[i][1] == TEAM_DEF]
             atks = [i for i in alive_players if roster[i][1] == TEAM_ATK]
-            pool = defs if (defs and rng.random() < 0.82) or not atks else atks
+            pool = defs if (defs and rng.random() < 0.50) or not atks else atks
             spec_slot = int(pool[int(rng.integers(0, len(pool)))])
         for slot, (agent, team) in enumerate(roster):
             px, py = positions[slot]
@@ -955,6 +1264,12 @@ class RealAssetMinimapRenderer:
 
         # --- effects layer ---
         smokes, glyphs, spike_xy = self._draw_effects(rng, img, map_alpha, walk, players)
+
+        # --- hard negatives: real loud/prx glyph decals + procedural decoy badges ---
+        # Drawn after effects and before player icons (like real minimap ability glyphs,
+        # which sit under the team-ringed portraits).
+        decal_glyphs = self._paste_decals(img, rng, walk, players)
+        decoy_glyphs = self._draw_decoys(img, rng, walk, players)
 
         # --- player icons (shuffled draw order; spectated last) ---
         order = [p for p in players if p["alive"]]
@@ -1005,6 +1320,8 @@ class RealAssetMinimapRenderer:
             "ty": round(ty, 2),
             "rot_deg": round(rot_deg + rot_jitter, 3),
             "opacity": round(opacity, 3),
+            "crowd": bool(crowd),
+            "crowd_sep": round(crowd_sep, 2) if crowd else None,
             "players": [
                 {
                     "slot": p["slot"], "agent": p["agent"], "team": p["team"], "x": p["x"], "y": p["y"],
@@ -1016,6 +1333,8 @@ class RealAssetMinimapRenderer:
             "smokes": [[round(x, 2), round(y, 2), round(r, 2)] for x, y, r in smokes],
             "deaths": [[p["x"], p["y"], p["team"]] for p in players if not p["alive"]],
             "glyphs": [[round(x, 2), round(y, 2), round(r, 2)] for x, y, r in glyphs],
+            "decoy_glyphs": [[x, y, style] for x, y, style in decoy_glyphs],
+            "decal_glyphs": [[x, y, name] for x, y, name in decal_glyphs],
         }
         return {"rgb": img, "label": label, "clean_rgb": clean_rgb, "map_alpha": map_alpha, "M": M}
 

@@ -1,4 +1,4 @@
-# 公式VCT VOD → 2Dリプレイ 横並び比較動画
+﻿# 公式VCT VOD → 2Dリプレイ 横並び比較動画
 
 公式VCTの**フル試合VOD**から既存の v2t フル試合抽出データ（`rib.gg` 互換 2D リプレイ）を描画し、
 元VODのミニマップ切り抜きと**同じ時刻で横並び**にした比較動画を作るツールです。
@@ -481,7 +481,7 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 | **Abyss**（G2 vs LEV, 2nd map） | 22 | **149/149**（R 1.000 / P .987 / F1 .993, miss0/extra2） | **145/149 (97.3%)** | 5 match/3 mismatch/14 absent | **22/22** | +0.453s | validate全0（10,942 snapshots）; plant 13 match/3 mismatch/6 absent; R14 classic→ghost/bulldog、R18 sheriff→stinger×2、R11 plant time +2.83s。R18 attackerTeam反転は `be4a49d` のハーフ内連続性ガードで解消（初回146/149・meta21/22 → 149/149・22/22） |
 | **Summit**（G2 vs LEV, 3rd map） | 21 | **137/137**（R 1.000 / P .993 / F1 .996, miss0/extra1） | **137/137 (100.0%)** | 2 match/19 absent | 20/21（R4 winType） | +0.064s | validate全0（12,898 snapshots）; extra1=R4 spike自己kill; plant 5 match/2 mismatch/1未実装; R7 planter, R18 time −1.10s |
 
-- **6フルマッチ計（123R）: kills 823/831（99.0% recall, missing8/extra23）、weapon 797/818 (97.4%)、exact 797/820 (97.2%)、round meta 119/123 (96.7%)、round-end mean 約+0.20s**。validateはSplit/Pearl/Abyss/Summit exit0全0、Lotus zombie2・Sunset wall_jump1+zombie3のみ（68,943 snapshots）。
+- **6フルマッチ計（123R）: kills 823/831（99.0% recall, missing8/extra20）、weapon 797/821 (97.1%)、exact 797/823 (96.8%)、round meta 119/123 (96.7%)、round-end mean 約+0.20s**。validateはSplit/Pearl/Abyss/Summit exit0全0、Lotus zombie2・Sunset wall_jump1+zombie3のみ（68,943 snapshots）。
 
 - 4R curated final（Split R3 / Lotus R6 / Sunset R6 / Pearl R6）は kills **34/34**・weapon **33/33** の完全一致。フルマッチは全Rで見ると上表の通りで、残差は主に **killer帰属ミス（同時kill: Sunset R4/R5/R10/R24, Pearl R7）**・spike自己killのextra・ability/特殊武器の一部（Lotusのheadhunter/tour/overdrive/shorty等、Pearlのheadhunter/bandit/outlaw、Abyssのclassic→ghost/bulldog・sheriff→stinger）・HUDカットアウェイ区間のend/defuse（Sunset R24、Split R8、Abyss R3/R17/R20）・plant planter（密集）・Lotus R3 plant未検出・winType（Sunset R9, Lotus R3/R4, Summit R4）。**Abyss R18はattackerチームのハーフ内連続性ガード（`be4a49d`）でwinner/attacker/killer帰属すべて解消**。
 - 詳細: `full-match-v2t-eval.md`、`scan-end-fix-report.md`、`ability-override-report.md`。再現は `eval_kogni.py --rounds all` と `v2t validate`。

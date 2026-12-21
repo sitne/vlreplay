@@ -331,7 +331,7 @@ python ml\replay_video\eval_tracker_yolo.py `
   distance median/mean/p90/max、agent identity、team、worst frames を JSON/Markdown 出力。
 - **GTはYOLO疑似GT**（10人中6〜8人しか映らない。Sunset: 205 boxes/30f、Pearl: 242 boxes/30f）で、
   検出漏れはそのまま v2t の FP になるため **Precision は過小評価**。Recall・distance・identity を主に見る。
-- ベースライン（2026-12-21 09:07 JST）: Sunset R6 TP178 FP107 FN27 / P.625 R.868 F1.727 /
+- ベースライン（2026-12-21 09:09 JST）: Sunset R6 TP178 FP107 FN27 / P.625 R.868 F1.727 /
   median 3.05px mean 3.61px / identity .972 / team 1.000。Pearl R6 TP222 FP47 FN20 /
   P.825 R.917 F1.869 / median 2.12px mean 2.82px / identity .946 / team 1.000。
 

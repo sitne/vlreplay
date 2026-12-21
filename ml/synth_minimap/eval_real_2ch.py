@@ -53,9 +53,10 @@ from postproc import (
     summarize_scores,
 )
 
-CLIPS = {"loud": "lotus", "prx": "fracture", "sunset": "sunset"}
+CLIPS = {"loud": "lotus", "prx": "fracture", "sunset": "sunset", "pearl": "pearl"}
 OLD_MODELS = ["models/minimap_7ch_assets.onnx", "models/minimap_7ch_vod.onnx", "models/minimap_7ch.onnx"]
 PRIMARY_THR = 0.30
+CROSS_TEAM_NMS_PX = 8.0  # cross-team duplicate suppression radius; 0 reproduces the v1 decode
 TOL = 10.0
 TOL_FINE = 8.0
 THRESHOLDS_NEW = [0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.60]
@@ -189,7 +190,12 @@ def gt_summary(gts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary_thr: float = PRIMARY_THR) -> dict[str, Any]:
+def evaluate_new(
+    outs: dict[str, np.ndarray],
+    gts: list[dict[str, Any]],
+    primary_thr: float = PRIMARY_THR,
+    cross_team_nms_px: float = CROSS_TEAM_NMS_PX,
+) -> dict[str, Any]:
     hm = outs["team_heatmap"]  # [N,2,H,W]
     ring = outs["ring_logits"]
     n, _, h, w = hm.shape
@@ -206,7 +212,7 @@ def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary
             tp = fp = fn = team_ok = team_n = 0
             all_peak_scores: list[float] = []
             for i in range(n):
-                preds = peaks_from_team_heatmap(hm[i], threshold=thr)
+                preds = peaks_from_team_heatmap(hm[i], threshold=thr, cross_team_nms_px=cross_team_nms_px)
                 all_peak_scores.extend(p["score"] for p in preds)
                 m = match_peaks(preds, gts[i]["agents"], tol=tol)
                 tp += len(m["matches"])
@@ -232,7 +238,7 @@ def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary
     ring_agree = ring_n = 0
     ring_confusion: dict[str, int] = {}
     for i in range(n):
-        preds = peaks_from_team_heatmap(hm[i], threshold=primary_thr)
+        preds = peaks_from_team_heatmap(hm[i], threshold=primary_thr, cross_team_nms_px=cross_team_nms_px)
         m = match_peaks(preds, gts[i]["agents"], tol=TOL)
         all_preds.append(preds)
         matches_all.extend(m["matches"])
@@ -259,7 +265,7 @@ def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary
     detail["score_fp"] = summarize_scores(fp_scores)
     unmatched_gt_scores: list[float] = []
     for i in range(n):
-        preds = peaks_from_team_heatmap(hm[i], threshold=0.05)
+        preds = peaks_from_team_heatmap(hm[i], threshold=0.05, cross_team_nms_px=cross_team_nms_px)
         m = match_peaks(preds, gts[i]["agents"], tol=TOL)
         unmatched_gt_scores.extend(mm["pred"]["score"] for mm in m["matches"])
     detail["score_all_gt_matched_at_0.05"] = summarize_scores(unmatched_gt_scores)
@@ -270,7 +276,7 @@ def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary
     far_fp = 0
     fps_by_frame: dict[int, list[dict[str, Any]]] = {}
     for i in range(n):
-        p_i = peaks_from_team_heatmap(hm[i], threshold=primary_thr)
+        p_i = peaks_from_team_heatmap(hm[i], threshold=primary_thr, cross_team_nms_px=cross_team_nms_px)
         m_i = match_peaks(p_i, gts[i]["agents"], tol=TOL)
         fps_by_frame[i] = m_i["fps"]
         for fp_ in m_i["fps"]:
@@ -322,7 +328,7 @@ def evaluate_new(outs: dict[str, np.ndarray], gts: list[dict[str, Any]], primary
         tp_ = fp_ = fn_ = 0
         for i in range(n):
             subset = [a for a in gts[i]["agents"] if cond(a)]
-            preds_i = peaks_from_team_heatmap(hm[i], threshold=primary_thr)
+            preds_i = peaks_from_team_heatmap(hm[i], threshold=primary_thr, cross_team_nms_px=cross_team_nms_px)
             m_i = match_peaks(preds_i, subset, tol=TOL)
             tp_ += len(m_i["matches"]); fp_ += len(m_i["fps"]); fn_ += len(m_i["fns"])
         res[f"primary_on_{name}"] = prf(tp_, fp_, fn_)
@@ -538,6 +544,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--old-onnx", nargs="*", default=OLD_MODELS)
     ap.add_argument("--sizes", nargs="*", type=int, default=[128, 160, 210], help="new-model input sizes to evaluate")
     ap.add_argument("--primary-size", type=int, default=128)
+    ap.add_argument(
+        "--cross-team-nms-px",
+        type=float,
+        default=CROSS_TEAM_NMS_PX,
+        help="drop a lower-score peak in the opposite team channel within this radius (0 disables)",
+    )
     ap.add_argument("--assets-dir", type=str, default=None)
     ap.add_argument("--frames-dir", type=str, default=None)
     ap.add_argument("--out-dir", type=Path, default=Path("output/v2-synth"))
@@ -563,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
         "new_model": str(args.new_onnx),
         "old_models": [str(p) for p in old_sessions],
         "primary_threshold": PRIMARY_THR,
+        "cross_team_nms_px": args.cross_team_nms_px,
         "tolerance_px": TOL,
         "clips": {},
     }
@@ -579,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
                 clip_res["align"] = ds["align_info"]
             t0 = time.time()
             outs = run_onnx(new_sess, ds["rectify"])
-            res = evaluate_new(outs, gts)
+            res = evaluate_new(outs, gts, cross_team_nms_px=args.cross_team_nms_px)
             res["infer_ms_per_frame"] = round((time.time() - t0) / ds["rectify"].shape[0] * 1000.0, 1)
             clip_res["new_by_size"][str(size)] = res
             if size == args.primary_size:

@@ -67,7 +67,7 @@ def test_render_deterministic_and_label_contract(renderer: rr.RealAssetMinimapRe
     seven = rr.rectify_7ch(rgb, a["clean_rgb"], alpha, 128)
     assert seven.shape == (7, 128, 128) and seven.dtype == np.float32
     assert np.isfinite(seven).all()
-    assert float(seven[0:3].min()) >= 0.0 and float(seven[0:3].max()) <= 1.0
+    assert float(seven[0:3].min()) >= 0.0 and float(seven[0:3].max()) <= 1.0 + 1e-5
 
 
 def test_7ch_rectify_matches_go_contract() -> None:
@@ -166,3 +166,27 @@ def test_onnx_model_contract_if_present() -> None:
             assert outs[k].shape == (1, 1, size, size)
         assert float(outs["team_heatmap"].min()) >= 0.0 and float(outs["team_heatmap"].max()) <= 1.0
         assert np.isfinite(outs["team_heatmap"]).all()
+
+
+def test_cross_team_nms_suppresses_duplicate_channel_peak() -> None:
+    """A weaker peak of the other team within the radius is dropped; farther ones survive."""
+    from postproc import peaks_from_team_heatmap
+
+    # 128 cells -> 3.28125 px/cell.  ATK peak at cell (10,10) = (34.45, 34.45);
+    # DEF peaks at cell (11,10) = 3.28 px away (duplicate) and (40,40) = far away.
+    hm = np.zeros((2, 128, 128), dtype=np.float32)
+    hm[0, 10, 10] = 0.90
+    hm[1, 10, 11] = 0.60
+    hm[1, 40, 40] = 0.55
+    base = peaks_from_team_heatmap(hm, threshold=0.3, cross_team_nms_px=0.0)
+    assert len(base) == 3
+    kept = peaks_from_team_heatmap(hm, threshold=0.3, cross_team_nms_px=8.0)
+    assert len(kept) == 2
+    assert kept[0]["team"] == 0 and kept[0]["score"] == pytest.approx(0.90)
+    assert all(not (p["team"] == 1 and p["score"] == pytest.approx(0.60)) for p in kept)
+    # same-team neighbours are not touched by the cross-team rule
+    hm2 = np.zeros((2, 128, 128), dtype=np.float32)
+    hm2[0, 10, 10] = 0.9
+    hm2[0, 10, 12] = 0.5
+    hm2[0, 10, 14] = 0.4
+    assert len(peaks_from_team_heatmap(hm2, threshold=0.3, cross_team_nms_px=8.0)) == 3

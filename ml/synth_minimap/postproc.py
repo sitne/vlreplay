@@ -36,12 +36,21 @@ def peaks_from_team_heatmap(
     threshold: float = 0.3,
     frame_size: int = 420,
     max_peaks_per_team: int = 12,
+    cross_team_nms_px: float = 8.0,
 ) -> list[dict[str, Any]]:
     """Decode ``team_heatmap`` [2,H,W] -> peaks in frame coordinates.
 
     Channel 0 = ATK (red ring), channel 1 = DEF (teal ring).  Coordinates follow
     the training-target convention: output pixel ``x`` covers frame
     ``[x * frame_size / W, (x + 1) * frame_size / W]``; value is the cell centre.
+
+    ``cross_team_nms_px`` suppresses cross-team duplicate peaks: a lower-scoring
+    peak in the opposite team channel within this radius of an already accepted
+    peak is dropped.  Both channels of one agent can fire (e.g. a red ring with
+    a teal/gold highlight), and those duplicates are almost always false
+    positives; the radius is deliberately smaller than the typical spacing
+    between two distinct agents (~10-15 px).  Set ``0`` to disable and
+    reproduce the original per-channel decode.
     """
     hm = np.asarray(heatmap, dtype=np.float32)
     if hm.ndim != 3 or hm.shape[0] != 2:
@@ -62,7 +71,18 @@ def peaks_from_team_heatmap(
                 }
             )
     out.sort(key=lambda p: -p["score"])
-    return out
+    if cross_team_nms_px <= 0.0 or len(out) < 2:
+        return out
+    kept: list[dict[str, Any]] = []
+    for p in out:
+        duplicate = False
+        for q in kept:
+            if q["team"] != p["team"] and math.hypot(p["x"] - q["x"], p["y"] - q["y"]) < cross_team_nms_px:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(p)
+    return kept
 
 
 def peaks_from_single_map(prob_map: np.ndarray, threshold: float = 0.3, frame_size: int = 420, max_peaks: int = 12) -> list[dict[str, Any]]:

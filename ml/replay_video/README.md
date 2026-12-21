@@ -3,31 +3,68 @@
 公式VCTの**フル試合VOD**から既存の v2t フル試合抽出データ（`rib.gg` 互換 2D リプレイ）を描画し、
 元VODのミニマップ切り抜きと**同じ時刻で横並び**にした比較動画を作るツールです。
 
-v2 の小型 ONNX モデル（`models/minimap_7ch_*.onnx`）はまだ実VODで使える精度に達していないため、
-この動画の右側は **v2t（親プロジェクト）の既存フル試合抽出パイプライン + HTML5 2D ビューア** です。
-「公式VCTをまず確実に」の優先順位に合わせ、既に動く経路で一連の流れを実際に出力したものです。
+この動画の右側は **v2t（親プロジェクト）のフル試合抽出パイプライン + HTML5 2D ビューア** です。
+別系統の 2ch 検出モデル（`models/minimap_7ch_team2ch_v2.onnx`、2026-12-21 に hard-negative 学習で
+クリーン7マップ平均 F1 .8412 まで改善）はまだ Go 本番/動画パイプラインには接続していません
+（`ml/synth_minimap/README_REAL_2CH.md` 参照）。動画・イベント・2D位置は v2t の結果を使います。
 
-## 出力済み（2026-12-19）
+## 出力済み（2026-12-21 最終版: overlay / plant-defuse-winType / ult武器 / tracking 修正後）
+
+最終修正（overlay誤検出修正・plant/defuse/winType・ability武器 hunters-fury・tracking JAWGEMO/valyn修正・
+viewer tail-kill修正）を反映した **final** リプレイで作り直した比較動画です。
+旧動画（2026-12-19、修正前）は上書きせず残しています（末尾の「旧版」参照）。
 
 | 動画 | 試合 / マップ / ラウンド | 長さ | ソースVODの範囲 |
 |---|---|---|---|
-| **`output/vod-v2-replay/split-r3-30fps/split-r3-30fps.mp4`** | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.0s（3061 frames @30fps） | `YcLq36MpeWY.mp4` 03:25.5–05:07.5 |
-| **`output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps.mp4`** | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.5s（1696 frames @30fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
-| `output/vod-v2-replay/v2t_split_r3_compare.mp4`（軽量版） | 同上 | 102.1s（1021 frames @10fps） | 同上 |
-| `output/vod-v2-replay/v2t_lotus_r6_compare.mp4`（軽量版） | 同上 | 56.6s（566 frames @10fps） | 同上 |
-| **`output/vod-v2-replay/sunset-r6-30fps/sunset-r6-30fps.mp4`**（未知VODテスト） | VCT Game Changers Champions · KRU Blaze vs MIBR GC · SUNSET · Round 6 | 105.0s（3151 frames @30fps） | `https://youtu.be/hNUePU-HZmo` 10:07.8–11:52.8 |
+| **`output/vod-v2-replay/sunset-r6-final-30fps/sunset-r6-final-30fps.mp4`** | VCT Game Changers Champions · KRU Blaze vs MIBR GC · SUNSET · Round 6 | 105.3s（3159 frames @30fps） | `hNUePU-HZmo.mp4` 10:07.8–11:53.0 |
+| **`output/vod-v2-replay/split-r3-final-30fps/split-r3-final-30fps.mp4`** | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.5s（3076 frames @30fps） | `YcLq36MpeWY.mp4` 03:25.5–05:08.0 |
+| **`output/vod-v2-replay/pearl-r6-final-30fps/pearl-r6-final-30fps.mp4`**（未見VOD） | VCT Americas Kickoff 2026 · C9 vs NRG · PEARL · Round 6 | 90.6s（2718 frames @30fps） | `pearl/kiYcTvxJuKk.mp4` 17:59.0–19:29.6 |
+| **`output/vod-v2-replay/lotus-r6-final-30fps/lotus-r6-final-30fps.mp4`** | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 58.0s（1741 frames @30fps） | `YxStjLERjms.mp4` 09:58.5–10:56.5 |
+| `output/vod-v2-replay/sunset-r6-final-10fps/sunset-r6-final-10fps.mp4`（軽量版） | 同上 | 105.4s（1054 frames @10fps） | 同上 |
+| `output/vod-v2-replay/split-r3-final-10fps/split-r3-final-10fps.mp4`（軽量版） | 同上 | 102.6s（1026 frames @10fps） | 同上 |
+| `output/vod-v2-replay/pearl-r6-final-10fps/pearl-r6-final-10fps.mp4`（軽量版） | 同上 | 90.7s（907 frames @10fps） | 同上 |
+| `output/vod-v2-replay/lotus-r6-final-10fps/lotus-r6-final-10fps.mp4`（軽量版） | 同上 | 58.1s（581 frames @10fps） | 同上 |
 
-- どちらも **1760×1000 / H.264 / yuv420p / 音声なし**（元のVODファイルに音声トラックが無いため）。
-  30fps版は元VODの動きをそのまま30fpsでキャプチャした本編、10fps版は軽量な確認用です。
-- コンタクトシート: `output/vod-v2-replay/split-r3-30fps/split-r3-30fps_contact.png`,
-  `output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps_contact.png`（10fps版: `output/vod-v2-replay/v2t_*_contact.png`）
-- 未知VODテスト版: `output/vod-v2-replay/sunset-r6-30fps/sunset-r6-30fps_contact.png`
-  （リポジトリ同梱: `ml/replay_video/artifacts/sunset_r6_contact.jpg`）
-- リポジトリ同梱の縮小版: `ml/replay_video/artifacts/split_r3_contact.jpg`, `ml/replay_video/artifacts/lotus_r6_contact.jpg`
-- 元VOD・リプレイJSONは親プロジェクト `..\v2t` にあります:
-  - `outputs/loop/full3/912_m1_split_full.json` + `.timing.json`（23ラウンド）
-  - `outputs/loop/full3_900/900_m1_lotus_full.json` + `.timing.json`（18ラウンド）
-  - 動画: `data/videos/YcLq36MpeWY.mp4`, `data/videos/YxStjLERjms.mp4`
+- 4本とも **1760×1000 / H.264 High / yuv420p / 音声なし**。30fps版は元VODの動きをそのまま30fpsでキャプチャした本編、
+  10fps版は軽量な確認用です。
+- コンタクトシートは各動画と同じディレクトリの `<動画名>_contact.png`。
+  リポジトリ同梱の縮小版（1600×1379 JPEG）: `ml/replay_video/artifacts/final_sunset_r6_contact.jpg`,
+  `final_split_r3_contact.jpg`, `final_pearl_r6_contact.jpg`, `final_lotus_r6_contact.jpg`。
+- 入力は親プロジェクト `..\v2t` の final リプレイ:
+  - `outputs/test_hNUe/sunset_r6_final.json` + `.timing.json`
+  - `outputs/test_hNUe/split_r3_final.json` + `.timing.json`
+  - `outputs/test_hNUe/pearl_r6_final.json` + `.timing.json`
+  - `outputs/test_hNUe/lotus_r6_final.json` + `.timing.json`
+  - 元VOD: `output/test-vod-hNUe/hNUePU-HZmo.mp4`, `data/videos/YcLq36MpeWY.mp4`,
+    `output/test-vod-hNUe/pearl/kiYcTvxJuKk.mp4`, `data/videos/YxStjLERjms.mp4`
+- **旧動画との主な差分**（詳細は `output/test-vod-hNUe/video-refresh-report.md`、QA画像は `output/test-vod-hNUe/video-refresh/`）:
+  - **Sunset**: 旧6/8 → **8/8キル**。旧で欠落していた `waved→tok1o`（704.75s）/ `waved→antG`（707.75s）が
+    HUD alive `ATK 1 v 2 DEF` → `ATK 0 v 2 DEF` と死亡Xで表示。plant 672.0s は Aサイトに金スパイクマーカー、
+    defuse 713.0s は最終フレームで `SPIKE DEFUSED`（旧は defuse 前に終了）。
+  - **Split**: JAWGEMO が 40.3–42.0s の全サンプルで **クラスタ内**（旧は約30–40px下の空き床）。
+    plant 61.5s は Aサイト（trent位置）に金マーカー、defuse 308.0s は最終フレームで `SPIKE DEFUSED`（旧は defuse 前に終了）。
+  - **Pearl**（新規・未見VOD）: **9/9キル**。plant 1151.1s は **Bサイト（Ethan位置）** に金マーカー、
+    終盤3キル（1169.118s）で **`ATK 1 v 0 DEF` = elimination終了**。v2t viewer の tail-kill 修正（v2t `ae7cbf1`）により
+    最終3キルまで表示（旧viewerの clamp では 6/9・2v2 で終わっていた）。
+  - **Lotus**（4本目）: 旧7/8 → **8/8キル**。defuse 655.0s で `SPIKE DEFUSED`、defuse後の trailing kill
+    `iZu→Karon`（656.0s）も表示（`+1.5s` 延長）。
+- 生成コマンド・ffprobe・QA詳細・既知の制約: `output/test-vod-hNUe/video-refresh-report.md`。
+  - 注意: 右パネルのキャプチャには killfeed / 武器アイコン / サイドバーが映らないため、**hunters-fury の修正は動画の見た目には出ません**
+    （JSON weapon と `v2t_eval_final.md` の weapon 8/8 で確認）。plant は金ダイヤの位置（A/B/C）と直上の選手アイコン、
+    elimination は HUD の alive 数（`ATK 1 v 0 DEF`）で確認します（viewer に WIN バナーは無く、Pearl は SPIKE カウントダウンが継続）。
+
+### 旧版（2026-12-19、修正前・参考として残置）
+
+| 動画 | 試合 / マップ / ラウンド | 長さ | ソースVODの範囲 |
+|---|---|---|---|
+| `output/vod-v2-replay/split-r3-30fps/split-r3-30fps.mp4` | VCT Americas · G2 vs LEV · SPLIT · Round 3 | 102.0s（3061 frames @30fps） | `YcLq36MpeWY.mp4` 03:25.5–05:07.5 |
+| `output/vod-v2-replay/lotus-r6-30fps/lotus-r6-30fps.mp4` | VCT Pacific · GEN vs T1 · LOTUS · Round 6 | 56.5s（1696 frames @30fps） | `YxStjLERjms.mp4` 09:58.5–10:55.0 |
+| `output/vod-v2-replay/sunset-r6-30fps/sunset-r6-30fps.mp4` | VCT Game Changers Champions · KRU Blaze vs MIBR GC · SUNSET · Round 6 | 105.0s（3151 frames @30fps） | `https://youtu.be/hNUePU-HZmo` 10:07.8–11:52.8 |
+| `output/vod-v2-replay/v2t_split_r3_compare.mp4` / `v2t_lotus_r6_compare.mp4` | 旧10fps軽量版 | — | 同上 |
+
+- 旧動画の既知の欠落: Sunset 6/8キル・defuseバッジ無し、Lotus 7/8キル、Split JAWGEMOの約30–40pxずれ。
+- 親プロジェクトのフル試合リプレイ（旧版の入力）: `outputs/loop/full3/912_m1_split_full.json`（23R）,
+  `outputs/loop/full3_900/900_m1_lotus_full.json`（18R）。
 
 ## 仕組み
 

@@ -1,0 +1,40 @@
+{
+  "schema": "v2t-kogni-eval-suite/1",
+  "description": "Final suite: the four final re-extracted replays including plant planter/site/source + defuse events + winType fix + ult weapon icon fix (v2t 8aa0832) and final tracking changes (v2t 9648285). Same 4 rounds / kogni oracle / tolerance / kill scope as kogni_baseline.json and kogni_after_fix.json (the pre-ult plantfix snapshot), so v2t_eval_final.json compares directly to both. Inputs are not overwritten; paths use ${V2T_REPO} (sibling v2t repo) and ${V2T_GO_REPO} (this repo).",
+  "time_tol": 1.0,
+  "kill_scope": "counted",
+  "cases": [
+    {
+      "label": "Split R3 final",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/split_r3_final.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/split_r3_final.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-734311.json",
+      "map": "Split",
+      "rounds": [3]
+    },
+    {
+      "label": "Lotus R6 final",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/lotus_r6_final.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/lotus_r6_final.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-742485.json",
+      "map": "Lotus",
+      "rounds": [6]
+    },
+    {
+      "label": "Sunset R6 final",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/sunset_r6_final.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/sunset_r6_final.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-773443.json",
+      "map": "Sunset",
+      "rounds": [6]
+    },
+    {
+      "label": "Pearl R6 final (unseen)",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/pearl_r6_final.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/pearl_r6_final.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-596402.json",
+      "map": "Pearl",
+      "rounds": [6]
+    }
+  ]
+}

@@ -297,6 +297,12 @@ python ml\replay_video\eval_kogni.py `
   --out output\test-vod-hNUe\v2t_eval_after_fix.json `
   --markdown output\test-vod-hNUe\v2t_eval_after_fix.md
 
+# 最終4ラウンド（plant/defuse/winType + ult武器 + tracking最終 の final 再抽出）
+python ml\replay_video\eval_kogni.py `
+  --suite ml\replay_video\eval_suites\kogni_final.json `
+  --out output\test-vod-hNUe\v2t_eval_final.json `
+  --markdown output\test-vod-hNUe\v2t_eval_final.md
+
 # 任意リプレイ＋オラクル（単一ラウンド／複数ラウンド）
 python ml\replay_video\eval_kogni.py `
   --replay <v2t>\outputs\test_hNUe\pearl_r6.json `
@@ -385,7 +391,30 @@ plant planter/site/source・defuse イベント・winType 修正を反映した�
   round meta 3/4 → **4/4**（Pearl winType 修正）、plant match 0/4 → **4/4**、defuse match 0/3 → **3/3**。
 - source diff は overall match を妨げない（Split/Lotus plant、Lotus/Sunset defuse）。`checks.source.status="diff"`・
   notes・warnings に残る。kogni GT は 4ラウンドとも counted、coverage は baseline と同じ。
+- この after-fix は **pre-ult スナップショット**（plantfix 再抽出）として保存。ult武器対応後の最終版は §5。
 - 詳細: `output/test-vod-hNUe/v2t_eval_after_fix.md`、`eval-harness-report.md` §9。
+
+### 5. 最終 final（4ラウンド、`v2t_eval_final.json`）
+
+plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`）＋ tracking最終（v2t `9648285`）を
+含む最終再抽出 replay（`split_r3_final`, `lotus_r6_final`, `sunset_r6_final`, `pearl_r6_final`）。
+`_plantfix` は pre-ult スナップショットとして保持し、after-fix の結果も上書きしていない。
+
+| ラウンド | kill一致 | weapon | 残差 mean / maxabs | anchorΔ | endΔ | plant | defuse | round meta |
+|---|---|---|---|---|---|---|---|---|
+| Split R3 | 9/9 | 9/9 | +0.025s / 0.398s | −0.263s | −0.363s | match（source diff: inferred / seen） | match（source match） | OK |
+| Lotus R6 | 8/8 | 8/8 | +0.018s / 0.688s | −1.363s | +0.320s | match（source diff） | match（source diff: display / inferred） | OK |
+| Sunset R6 | 8/8 | **8/8**（hunters-fury修正） | +0.033s / 0.578s | −1.343s | −0.175s | match（source match: seen） | match（source diff: seen / inferred） | OK |
+| Pearl R6（未見） | 9/9 | 8/8※ | +0.109s / 1.134s | −1.488s | −0.651s | match（Ethan / B / seen） | both_absent | OK（opponentEliminated = elimination） |
+| **合計** | **34/34** (R 1.000 / P 1.000 / F1 1.000) | **33/33 (100.0%)**※ | **+0.048s / 1.134s**（±1s 33/34） | mean −1.114s | mean −0.217s | **4/4 match**（source diff 2） | **3/3 match** + both_absent（source diff 2） | **4/4 OK** |
+
+- 修正前 → after-fix（pre-ult）→ **final**: kills 32/34 → 34/34 → **34/34**、weapon 30/31 → 32/33 → **33/33**、
+  exact 30/32 → 32/34 → **33/34**（唯一の非exactは Pearl の kogni weapon null 1件）、
+  round meta 3/4 → 4/4 → **4/4**、plant 0/4 → 4/4 → **4/4**、defuse 0/3 → 3/3 → **3/3**。
+- after-fix からの差分は Sunset R6 の `ponix→mizzy` が `phantom`→`hunters-fury` になった点のみ
+  （Sunset weapon 7/8→8/8、exact 7/8→8/8、全体 weapon 32/33→33/33・exact 32/34→33/34）。他3ラウンドの core metrics は同一。
+- source diff は diagnostic のまま overall match（Split/Lotus plant、Lotus/Sunset defuse）。残差 max 1.134s は Pearl の1fps量子化。
+- 詳細: `output/test-vod-hNUe/v2t_eval_final.md`、`eval-harness-report.md` §10。
 
 ## 残課題
 

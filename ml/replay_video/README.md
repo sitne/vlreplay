@@ -300,18 +300,18 @@ Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2
   動画生成で**API課金は0円**。2 VOD/日でも追加コストは電気代・ストレージ程度。
 - v2t の既存 `extract` を回す場合は 1試合あたり数分（既存出力がある場合は export-viewer だけで可）。
 
-## これは v2 小型モデルの完成ではない
+## 小型2chモデルの現在地（2026-12-21）
 
-- `models/minimap_7ch_assets.onnx` / `minimap_7ch_vod.onnx` を実クリップに当てると、
-  `agent_heatmaps` の最大値平均は 0.15〜0.26 で、`PeakThreshold=0.3` を超えるピークは実質なく、
-  CLI 出力の `players` は 2本とも **全フレーム空**（2026-12-19 時点、`v2-baseline-*.jsonl`）。
-- したがってこの動画の右パネルは v2 の7chモデルではなく、**既存の v2t（YOLO + 追跡 + 補正）** の結果です。
-  「公式VCTをまず確実に」は既存経路で動画まで到達できました。
-- **その後、実アセット合成データ + 2chチームヒートマップで小型モデルを再学習**しました（2026-12-19）。
-  step600（Colab T4）の実クリップ評価は loud **F1 0.7005** / prx **F1 0.8937**（@128px, thr0.30,
-  YOLO疑似GT・10px）、チーム一致率 1.00（対応が取れた組）。旧7chはF1 0.02前後だったので大幅改善ですが、
-  **Goのv2 CLIへの接続は未実装**で、赤(ATK)の再現率が低い・loudに定在FPがある等、まだ本番投入前です。
-  詳細: `ml/synth_minimap/README_REAL_2CH.md`、`output/v2-synth/report.md`。
+- 旧 `models/minimap_7ch_assets.onnx` / `minimap_7ch_vod.onnx`（10スロット）は実VODで全フレーム空（2026-12-19）。
+  その後、実アセット合成データ + 2chチームヒートマップへ変更し、2026-12-21 に **hard-negative 合成**（非エージェントの
+  円形グリフ、実loud/prx由来decal、赤ビーム等）・spectatedチーム50/50化・cross-team NMS を追加して再学習しました。
+- 最終モデル **`models/minimap_7ch_team2ch_v2.onnx`**（step1100, 128px, 8.8MB, CPU 16–17ms/frame, 推奨閾値 **.16**）。
+  **クリーン未知7マップ平均 F1 .8412（v1 .7308）**: Abyss .9052 / Pearl .8935 / Summit .8694 / Sunset .8421 /
+  Split .8364 / Haven .7990 / GC Summit .7426（YOLO疑似GT 10px）。ドナー付き loud .8756 / prx .9261。
+  Sunset/Pearl/Abyss/Summit/GC Summit/Split/Haven の実フレームは学習・val・decalに不使用。
+- **この動画の右パネルは引き続き v2t（NCC/顔マッチ + 追跡 + 補正）の結果**で、2ch v2 はまだ Go 本番/動画パイプラインに
+  接続していません。2chはチームヒートマップのみ（選手ID・視線・ロールなし）なので、既存YOLOやv2t trackerとの統合設計が必要です。
+  詳細: `ml/synth_minimap/README_REAL_2CH.md`、`output/test-vod-hNUe/model-2ch-report.md`。
 
 ## イベント精度の回帰評価ハーネス（kogniオラクル / YOLO疑似GT、2026-12-21）
 
@@ -453,14 +453,29 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 - source diff は diagnostic のまま overall match（Split/Lotus plant、Lotus/Sunset defuse）。残差 max 1.134s は Pearl の1fps量子化。
 - 詳細: `output/test-vod-hNUe/v2t_eval_final.md`、`eval-harness-report.md` §10。
 
+### 6. 追加検証（2026-12-21）: 7マップ・フルマッチ・2ch v2
+
+- **追加マップ（kogniオラクル、最終コード）**:
+  - **Abyss R2–4**: kills **21/21**（旧19/21）、weapon 20/21、plant 2/2、残差 +0.106 / max 0.740s（旧 +0.66/3.65s）。R2の武器差は kogni `Neon→valyn headhunter`（agent能力名として不整合） vs v2t `classic` の1件。
+  - **Summit R2–4**: kills **25/25**（+ spike自己kill 1件は counted外）、weapon **25/25**（ability誤認修正後）、plant 2/2、残差 −0.030 / 0.762s、roundOK 3/3。
+  - **Haven R8/13/14/18**（新規未見VOD `VY1eH2ErSTQ` 51:01, C9 vs LOUD, kogni `vlr-596398`）: counted kills **25/25**（extra 3 = R14 spike爆発死）/ `--kill-scope all` で **28/28**、weapon 24/25（R18 classic→marshalのみ）、site 3/3、planter 2/4（R8/R13のC密集で誤帰属）、validate全0、roundOK 4/4。新銃 outlaw/bandit は一致。
+  - 全詳細: `extra-maps-v2t-eval.md`、`haven-7th-map-report.md`。
+- **Split 全23Rフルマッチ**（fresh scan, `split_all23_scan_final.json`）:
+  - 2D GT: **recall 96.89% / median 7.13px / RMSE 53.59px**（同一full3 23R: 96.95% / 7.23 / 74.24px。旧READMEの98.8/6.83/118.33は別抽出）。
+  - events: **kills 148/149（R .993 / P .967 / F1 .980, missing 1, extra 5）**、weapon 139/148（93.9%）、exact 139/148、残差 +0.013 / max 1.386s。plant 17/17 present（site 17/17, planter 15/17, time 14/17）。defuse は 2 match / 4 mismatch。
+  - 発見: `scan_rounds` の fine窓が post-plant の `non_game` で早期に切れ、一部ラウンドの `endSec` が 6–12s 早い（Haven R13/R14/R18、Split R10/R11/R18/R19 等）。→ task-16 で修正・検証（`scan-end-fix-report.md`、修正後の数値は同レポート参照）。
+  - **Split R3（full final replay）**: kills 9/9、JAWGEMO 40.8s = (702,466)（GT 710,476）、42.0s = (702,466)（GT 705,473）。R3 2D: **recall 99.88% / median 7.84px / RMSE 15.95px**。
+- **2ch v2 追加クリーン評価**: 上記7マップ平均 **.8412**（v1 .7308）。Havenは .12–.14 で最高 .811–.816 だが単一閾値 .16 を維持（記録のみ）。GC Summit .7426 は GC配信のテール二重丸グリフ/ビームFPが主因、Havenは左Cサイト密集 recall .770、Splitは白リングATK team .979。詳細 `model-2ch-report.md` §4.5。
+- **動画**: §「出力済み（2026-12-21 最終版）」参照。Sunset 8/8、Split JAWGEMO修正、Pearl 9/9（viewer tail-kill修正）、Lotus 8/8（旧7/8）。
+
 ## 残課題
 
 1. **v2 小型モデルのGo接続**: 2ch `team_heatmap` を `perceive`/`solver` に接続（`Peak.Class` はチーム、
-   選手IDは顔マッチ等で別途）。赤(ATK)再現率・loudの定在FP・実clipでのチェックポイント選択も要改善。
-2. **コンパクトHUD区間**: 放送のチームコムス/リプレイ挿入ではミニマップが縮小・移動する。
-   親 v2t の `MinimapNormalizer` 相当を左パネルの抽出にも入れるか、区間を避ける。
-3. **ラウンド境界/タイムベース**: 今回は `roundT0Sec` と `freezetimeEndT` を手で渡した。
-   任意ラウンドを一括生成するオーケストレータにすると楽。
-4. **音声**: ソースVODに音声があれば mux 対応する（現在の2本は無音VOD）。
-5. **公式VCTの網羅**: 今回の2本は既存のフル試合抽出済みデータ。他の試合/大会のHUD差分
-   （ミニマップ位置・回転・コンパクトHUD）は未検証。行ごとに `transform` とHUD区間の確認が必要。
+   選手IDは顔マッチ等で別途）。v2でF1は大きく改善したが、Go未接続。他VODでの閾値再校正・単一seedも残る。
+2. **1fps量子化**: キル残差 max 1.13s（Pearl）、plant max ±2s、tail killがdurationMs+1–2s（viewer修正済み）。2fps化・補間が候補。
+3. **round-end検出**: post-plant `non_game` でfine窓が切れる問題（task-16で修正中）。defuse時刻・end差・winTypeに影響。
+4. **2D追跡の残差**: Split R4 valynの既存decoy誤追跡、R3 valyn 17–25s、all23 worst RMSE R5 222.7px。viewer stale-hold仕様も別件。
+5. **イベント残差**: Haven R8/R13 planter（C密集）、R18 classic→marshal、Abyss R2 kogni headhunter不整合、Split all23 plant time 3件/R4・R12 planter、R17 winType、Lotus R3 plant検出漏れ（全41R中1）。
+6. **未検証マップ**: Bind / Corrode / Breeze / Ascent 等。Havenまでで7マップ（Split/Lotus/Sunset/Pearl/Abyss/Summit/Haven）。フルマッチ評価はSplit all23のみ。
+7. **kogni Pro 2Dトラックは未検証**（401・アカウント必要）。kogniの2Dはマッチリプレイ（ゲームデータ）由来でVOD CVとは別物。
+8. **音声**: ソースVODに音声があれば mux 対応（現在は無音VOD）。

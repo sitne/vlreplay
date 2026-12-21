@@ -53,7 +53,21 @@ from postproc import (
     summarize_scores,
 )
 
-CLIPS = {"loud": "lotus", "prx": "fracture", "sunset": "sunset", "pearl": "pearl"}
+CLIPS = {
+    "loud": "lotus",
+    "prx": "fracture",
+    "sunset": "sunset",
+    "pearl": "pearl",
+    # extra clean/held-out real VOD clips (2026-12-21, task-12; frames in output/v2frames/<clip>):
+    #   abyss      = VCT Americas Stage 2 G2-LEV Map 2 (JxTSHo5nRqs.mp4, R3 live 250-279s)
+    #   summit     = VCT Americas Stage 2 G2-LEV Map 3 (GEPX9M5Qjbk.mp4, R4 live 390-419s)
+    #   gc_summit  = VCT Game Changers Summit       (FWETt1Y-UZM.mp4, R3 live 240-269s)
+    #   split      = VCT Americas Stage 2 G2-LEV Map 1 (YcLq36MpeWY.mp4, R4 live 350-379s)
+    "abyss": "abyss",
+    "summit": "summit",
+    "gc_summit": "summit",
+    "split": "split",
+}
 OLD_MODELS = ["models/minimap_7ch_assets.onnx", "models/minimap_7ch_vod.onnx", "models/minimap_7ch.onnx"]
 PRIMARY_THR = 0.30
 CROSS_TEAM_NMS_PX = 8.0  # cross-team duplicate suppression radius; 0 reproduces the v1 decode
@@ -92,25 +106,37 @@ def load_gt(clip: str) -> list[dict[str, Any]]:
 
 
 def _select_transforms(frames_rgb: list[np.ndarray], map_rgba: np.ndarray) -> tuple[list[np.ndarray], list[str], dict[str, Any]]:
-    """ORB-align each frame; keep per-frame transform if close to clip median, else median."""
+    """ORB-align each frame; keep per-frame transform if close to clip median, else median.
+
+    The map centre in frame coordinates is ``tx + 512*(c - s), ty + 512*(s + c)`` for
+    an affine ``[[c, -s, tx], [s, c, ty]]``.  Taking the median of the *centre*
+    (rather than assuming ``rot ~ 0``) keeps rotated map assets working: Abyss and
+    Split need a 90-degree asset rotation (``rot_k=1`` in the v2t transform), while
+    Sunset/Pearl/Summit are upright.  The old ``tx + 512*scale`` formula placed
+    90-degree-rotated maps off-screen (blank rectified input -> zero detections).
+    """
     raw = [rr.estimate_map_transform(f, map_rgba) for f in frames_rgb]
-    scales = np.array([math.hypot(M[0, 0], M[1, 0]) for M in raw])
-    txs = np.array([M[0, 2] for M in raw])
-    tys = np.array([M[1, 2] for M in raw])
-    rots = np.array([math.degrees(math.atan2(M[1, 0], M[0, 0])) for M in raw])
-    med = (float(np.median(scales)), float(np.median(txs)), float(np.median(tys)), float(np.median(rots)))
-    Mmed = rr._affine_from_scale_rot(med[0], math.radians(med[3]), med[1] + 512.0 * med[0], med[2] + 512.0 * med[0])
+    scales, cxs, cys, rots = [], [], [], []
+    for M in raw:
+        c, s = float(M[0, 0]), float(M[1, 0])
+        scales.append(math.hypot(c, s))
+        rots.append(math.degrees(math.atan2(s, c)))
+        cxs.append(float(M[0, 2]) + 512.0 * (c - s))
+        cys.append(float(M[1, 2]) + 512.0 * (s + c))
+    scales_a, cxs_a, cys_a, rots_a = (np.array(v) for v in (scales, cxs, cys, rots))
+    med = (float(np.median(scales_a)), float(np.median(cxs_a)), float(np.median(cys_a)), float(np.median(rots_a)))
+    Mmed = rr._affine_from_scale_rot(med[0], math.radians(med[3]), med[1], med[2])
     chosen: list[np.ndarray] = []
     how: list[str] = []
-    for sc, tx, ty, rot, M in zip(scales, txs, tys, rots, raw):
-        ok = abs(sc - med[0]) / med[0] < 0.012 and abs(tx - med[1]) < 2.5 and abs(ty - med[2]) < 2.5 and abs(rot - med[3]) < 1.0
+    for sc, cx, cy, rot, M in zip(scales, cxs, cys, rots, raw):
+        ok = abs(sc - med[0]) / med[0] < 0.012 and abs(cx - med[1]) < 2.5 and abs(cy - med[2]) < 2.5 and abs(rot - med[3]) < 1.0
         if ok:
-            chosen.append(rr._affine_from_scale_rot(float(sc), math.radians(float(rot)), float(tx) + 512.0 * float(sc), float(ty) + 512.0 * float(sc)))
+            chosen.append(M)
             how.append("orb")
         else:
             chosen.append(Mmed)
             how.append("median")
-    info = {"median_scale": round(med[0], 5), "median_tx": round(med[1], 2), "median_ty": round(med[2], 2), "median_rot_deg": round(med[3], 3), "orb_used": how.count("orb"), "median_used": how.count("median")}
+    info = {"median_scale": round(med[0], 5), "median_tx": round(float(Mmed[0, 2]), 2), "median_ty": round(float(Mmed[1, 2]), 2), "median_rot_deg": round(med[3], 3), "orb_used": how.count("orb"), "median_used": how.count("median")}
     return chosen, how, info
 
 

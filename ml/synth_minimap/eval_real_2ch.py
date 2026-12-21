@@ -59,7 +59,7 @@ PRIMARY_THR = 0.30
 CROSS_TEAM_NMS_PX = 8.0  # cross-team duplicate suppression radius; 0 reproduces the v1 decode
 TOL = 10.0
 TOL_FINE = 8.0
-THRESHOLDS_NEW = [0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.60]
+THRESHOLDS_NEW = [0.10, 0.12, 0.14, 0.15, 0.16, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.60]
 THRESHOLDS_OLD = [0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30]
 
 TEAM_NAME = {0: "ATK", 1: "DEF", None: "?"}
@@ -462,7 +462,7 @@ def _apply_colormap(hm: np.ndarray, size: int) -> np.ndarray:
     return cv2.cvtColor(col, cv2.COLOR_BGR2RGB)
 
 
-def make_overlays(clip: str, ds: dict[str, Any], gts: list[dict[str, Any]], new_outs: dict[str, np.ndarray], new_res: dict[str, Any], old_assets_outs: dict[str, np.ndarray] | None, out_dir: Path, frame_indices: list[int]) -> list[str]:
+def make_overlays(clip: str, ds: dict[str, Any], gts: list[dict[str, Any]], new_outs: dict[str, np.ndarray], new_res: dict[str, Any], old_assets_outs: dict[str, np.ndarray] | None, out_dir: Path, frame_indices: list[int], primary_thr: float = PRIMARY_THR) -> list[str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     font = _font(13)
     small = _font(11)
@@ -481,7 +481,7 @@ def make_overlays(clip: str, ds: dict[str, Any], gts: list[dict[str, Any]], new_
         im, dr, sc = _base_canvas(rgb, 2)
         _draw_gt(dr, gt, sc, font, mode="full")
         _draw_preds(dr, preds, gt, sc, font, style="new")
-        dr.text((8, im.height - 22), f"{clip} f_{fi+1:03d} | new 2ch team model @thr {PRIMARY_THR:.2f} | GT boxes: white/yt | circles=TP, orange X=unmatched", fill=(255, 255, 255), font=small)
+        dr.text((8, im.height - 22), f"{clip} f_{fi+1:03d} | new 2ch team model @thr {primary_thr:.2f} | GT boxes: white/yt | circles=TP, orange X=unmatched", fill=(255, 255, 255), font=small)
         p = out_dir / f"{clip}_f{fi+1:03d}_new.png"
         im.save(p); saved.append(str(p))
         # ---- GT-only + old + new 3-panel ----
@@ -500,7 +500,7 @@ def make_overlays(clip: str, ds: dict[str, Any], gts: list[dict[str, Any]], new_
         im2, dr2, sc2 = _base_canvas(rgb, 2)
         _draw_gt(dr2, gt, sc2, font, mode="boxes")
         _draw_preds(dr2, preds, gt, sc2, font, style="new")
-        dr2.text((8, im2.height - 22), f"NEW minimap_7ch_team2ch_v1 @thr {PRIMARY_THR:.2f} ({len(preds)} peaks)", fill=(255, 255, 255), font=font)
+        dr2.text((8, im2.height - 22), f"NEW {Path(new_outs.get('_model_name', 'minimap_7ch_team2ch')).name} @thr {primary_thr:.2f} ({len(preds)} peaks)", fill=(255, 255, 255), font=font)
         panels.append(im2)
         wsum = sum(p.width for p in panels)
         comp = Image.new("RGB", (wsum, panels[0].height))
@@ -545,6 +545,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sizes", nargs="*", type=int, default=[128, 160, 210], help="new-model input sizes to evaluate")
     ap.add_argument("--primary-size", type=int, default=128)
     ap.add_argument(
+        "--primary-thr",
+        type=float,
+        default=PRIMARY_THR,
+        help="operating threshold for the detailed metrics/overlays (default 0.30 = v1 protocol; v2 is calibrated around 0.15)",
+    )
+    ap.add_argument(
         "--cross-team-nms-px",
         type=float,
         default=CROSS_TEAM_NMS_PX,
@@ -574,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
     results: dict[str, Any] = {
         "new_model": str(args.new_onnx),
         "old_models": [str(p) for p in old_sessions],
-        "primary_threshold": PRIMARY_THR,
+        "primary_threshold": args.primary_thr,
         "cross_team_nms_px": args.cross_team_nms_px,
         "tolerance_px": TOL,
         "clips": {},
@@ -592,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
                 clip_res["align"] = ds["align_info"]
             t0 = time.time()
             outs = run_onnx(new_sess, ds["rectify"])
-            res = evaluate_new(outs, gts, cross_team_nms_px=args.cross_team_nms_px)
+            res = evaluate_new(outs, gts, primary_thr=args.primary_thr, cross_team_nms_px=args.cross_team_nms_px)
             res["infer_ms_per_frame"] = round((time.time() - t0) / ds["rectify"].shape[0] * 1000.0, 1)
             clip_res["new_by_size"][str(size)] = res
             if size == args.primary_size:
@@ -618,8 +624,9 @@ def main(argv: list[str] | None = None) -> int:
             ds0 = build_real_inputs(clip, maps[CLIPS[clip]], args.primary_size, args.cache_dir, Path(args.frames_dir) if args.frames_dir else None)
             new_res = dict(cr["new_by_size"][str(args.primary_size)])
             new_res["_peaks"] = cr.pop("_peaks")
+            new_res["_model_name"] = Path(str(args.new_onnx)).name
             old_outs = cr.pop("_old_assets_outs", None)
-            overlay_paths += make_overlays(clip, ds0, gts_all[clip], cr.pop("_primary_outs"), new_res, old_outs, out_dir / "overlays", list(args.overlay_frames))
+            overlay_paths += make_overlays(clip, ds0, gts_all[clip], cr.pop("_primary_outs"), new_res, old_outs, out_dir / "overlays", list(args.overlay_frames), primary_thr=args.primary_thr)
     results["overlays"] = overlay_paths
     # drop private numpy arrays before JSON serialisation (kept when --skip-overlays)
     for clip in clip_names:
@@ -636,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         for size in args.sizes:
             r = cr["new_by_size"][str(size)]
             p = r["primary"]
-            print(f"  NEW size={size}: frame_max mean={r['frame_max']['mean']} | @thr {PRIMARY_THR}: P={p['precision']} R={p['recall']} F1={p['f1']} team_acc={p['team_accuracy']} (n={p['team_pairs']}) | thr0.25: {r['sweep']['0.25@10px']} | thr0.40: {r['sweep']['0.40@10px']}")
+            print(f"  NEW size={size}: frame_max mean={r['frame_max']['mean']} | @thr {args.primary_thr}: P={p['precision']} R={p['recall']} F1={p['f1']} team_acc={p['team_accuracy']} (n={p['team_pairs']}) | thr0.15: {r['sweep']['0.15@10px']} | thr0.25: {r['sweep']['0.25@10px']} | thr0.40: {r['sweep']['0.40@10px']}")
         for name, r in cr["old_rectify"].items():
             best = max(r["sweep"].items(), key=lambda kv: (kv[1]["f1"], kv[1]["recall"]))
             print(f"  OLD(rectify) {name}: frame_max={r['frame_max']} | best {best[0]}: {best[1]} | thr0.10@10px: {r['sweep']['0.10@10px']}")

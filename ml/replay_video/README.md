@@ -490,7 +490,7 @@ plant/defuse/winType（v2t `d69bc00`）＋ ult武器アイコン（v2t `8aa0832`
 
 1. **v2 小型モデルのGo接続**: 2ch `team_heatmap` を `perceive`/`solver` に接続（`Peak.Class` はチーム、
    選手IDは顔マッチ等で別途）。v2でF1は大きく改善したが、Go未接続。他VODでの閾値再校正・単一seedも残る。
-2. **1fps量子化**: curated 4Rのキル残差 max 1.13s（Pearl）、full-match max 10.531s（Abyss R18の帰属崩れ）・5.202s（Sunset）・2.153s（Lotus）・1.685s（Pearl）、plant max ±2s、tail killがdurationMs+1–2s（viewer修正済み）。2fps化・補間が候補。
+2. **1fps量子化**: curated 4Rのキル残差 max 1.13s（Pearl）、full-match max **10.531s（Abyss R17）**・5.202s（Sunset）・2.153s（Lotus）・1.685s（Pearl）・1.386s（Split）・1.050s（Summit）、plant max ±2s、tail killがdurationMs+1–2s（viewer修正済み）。2fps化・補間が候補。
 3. **round-end検出**: post-plant `non_game` でfine窓が切れる問題は `5a5931d`+`863f460` で修正済み（Haven 4R 全±1s、Split defuse 6/6・end mean +0.035s）。残: Split R8 (−3.56s; 次R9のbuyが異常に長くshiftガード拒否)、Sunset R24 (−1.23s)、Sunset R9 (end +4.2s→winType残差)。
 4. **2D追跡の残差**: Split R4 valynの既存decoy誤追跡、R3 valyn 17–25s、all23 worst RMSE R5 222.7px。viewer stale-hold仕様も別件。
 5. **イベント残差**: Haven R8/R13 planter（C密集）、R18 classic→marshal、Abyss R2 kogni headhunter不整合、Split R4/R12 planter・plant time R1/R10/R22、Lotus R3 plant未検出（R5はoracle post-endアーティファクト疑い）・R4 zombie kills、Abyss R18 winner/attacker逆・killer帰属崩れ、Summit R4 winType（elim 44.38s vs det 44.0sの境界トレードオフ）、各試合の残差は `full-match-v2t-eval.md` 参照。

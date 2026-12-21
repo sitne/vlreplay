@@ -276,6 +276,85 @@ Sliggy VODS のリアクション付き配信、56:00・1080p60）で、既存v2
   **Goのv2 CLIへの接続は未実装**で、赤(ATK)の再現率が低い・loudに定在FPがある等、まだ本番投入前です。
   詳細: `ml/synth_minimap/README_REAL_2CH.md`、`output/v2-synth/report.md`。
 
+## イベント精度の回帰評価ハーネス（kogniオラクル / YOLO疑似GT、2026-12-21）
+
+v2t の改善（overlay誤検出、plant/defuse、ult武器、2D追跡など）を即検証するための再利用CLI。
+どちらも stdlib のみ・システムの Python 3.10+ で動く（`eval_kogni.py` は v2t リポジトリ不要、
+`eval_tracker_yolo.py` は地図メタデータだけ sibling `v2t/data/assets/{maps,agents}.json` を読む）。
+
+### 1. kogni.pro オラクル比較: `eval_kogni.py`
+
+```powershell
+# ベースライン（Split R3 / Lotus R6 / Sunset R6 / Pearl R6 の4ラウンド）
+python ml\replay_video\eval_kogni.py `
+  --suite ml\replay_video\eval_suites\kogni_baseline.json `
+  --out output\test-vod-hNUe\v2t_eval_baseline.json `
+  --markdown output\test-vod-hNUe\v2t_eval_baseline.md
+
+# 任意リプレイ＋オラクル（単一ラウンド／複数ラウンド）
+python ml\replay_video\eval_kogni.py `
+  --replay <v2t>\outputs\test_hNUe\pearl_r6.json `
+  --timing <v2t>\outputs\test_hNUe\pearl_r6.timing.json `
+  --kogni output\test-vod-hNUe\kogni\kogni-match-vlr-596402.json `
+  --map Pearl --rounds 6 --out result.json --markdown result.md
+```
+
+- 比較内容: round の winner / winType / attacker（kogni `elimination/defuse/spike/time` ↔ v2t
+  `opponentEliminated/bombDefused/bombExploded/timeExpired` を正規化）、kill の killer/victim/weapon と時刻、
+  plant の time/planter/site/source、defuse の time/source、kill の recall/precision/F1、kogni 自身の
+  coverage（read/official）と confidence/endSource。roster ID→name は自動、`JAWGEMO`/`jawgemo` 等は
+  case-insensitive、`spikeziN`→`spike` は既定alias（`--alias v2t=kogni` で追加可）。
+- **時刻**: `offset = median(kogni_t − v2t_abs_t)`（v2t abs = `roundT0Sec + t/1000`）、
+  `residual = (v2t_abs_t + offset) − kogni_t`（**+ = v2tが後ろ**）。offset 自体は VOD/配信の
+  timeline 差なので精度指標ではなく、residual と aligned boundary diff を見る。
+  start anchor は v2t `buyEndSec` vs kogni `combatStart`（`roundT0Sec` ではない）、
+  end は `endSec` vs kogni `end`。
+- plant/defuse はフィールド単位で `match` / `mismatch` / `not_implemented` / `v2t_missing` を出す。
+  ベースライン時点の v2t は plant の planter/site/source 無し（`actorId: null`）→ `partial`、
+  defuse イベント無し → `not_implemented`（v2t end 時刻は reference として併記、defuse扱いしない）。
+- `--rounds` は `6` / `1,3` / `1-5` / `all`。`--suite` で複数リプレイを一括（`eval_suites/kogni_baseline.json`
+  参照。`${V2T_REPO}` / `${V2T_GO_REPO}` 展開可）。`--kill-scope counted`（既定）は kogni の
+  runItBack/teamKill/null-killer を除き `coverage.kills.read` と一致、`all` は全 kill を評価。
+
+### 2. 2Dトラッカー vs YOLO疑似GT: `eval_tracker_yolo.py`
+
+```powershell
+python ml\replay_video\eval_tracker_yolo.py `
+  --suite ml\replay_video\eval_suites\tracker_yolo_baseline.json `
+  --out output\test-vod-hNUe\v2t_tracker_yolo_baseline.json `
+  --markdown output\test-vod-hNUe\v2t_tracker_yolo_baseline.md
+# 単一クリップ: --replay/--timing/--yolo/--round/--map/--start-sec/--crop-x/--crop-y/--tol
+```
+
+- 旧 `compare_v2t_vs_yolo_sunset.py` の一般化（world→正規化→回転/scale/offset→crop px、
+  スナップショット線形補間、greedy 1-to-1・`tol=10px`・Spike除外）。TP/FP/FN、P/R/F1、
+  distance median/mean/p90/max、agent identity、team、worst frames を JSON/Markdown 出力。
+- **GTはYOLO疑似GT**（10人中6〜8人しか映らない。Sunset: 205 boxes/30f、Pearl: 242 boxes/30f）で、
+  検出漏れはそのまま v2t の FP になるため **Precision は過小評価**。Recall・distance・identity を主に見る。
+- ベースライン（2026-12-21 09:07 JST）: Sunset R6 TP178 FP107 FN27 / P.625 R.868 F1.727 /
+  median 3.05px mean 3.61px / identity .972 / team 1.000。Pearl R6 TP222 FP47 FN20 /
+  P.825 R.917 F1.869 / median 2.12px mean 2.82px / identity .946 / team 1.000。
+
+### 3. ベースライン（4ラウンド、`v2t_eval_baseline.json`）
+
+| ラウンド | kill一致 | 欠落/余分 | weapon | 残差 mean / maxabs | anchorΔ | endΔ | round meta |
+|---|---|---|---|---|---|---|---|
+| Split R3 | 9/9 | 0/0 | 9/9 | +0.158s / 1.308s | −0.353s | −0.453s | OK |
+| Lotus R6 | 8/8 | 0/0 | 8/8 | +0.079s / 0.986s | −1.427s | +0.256s | OK |
+| Sunset R6 | 6/8 | 2/0 | 5/6 (hunters-fury→phantom) | +0.085s / 0.632s | −1.288s | −0.121s | OK |
+| Pearl R6（未見） | 9/9 | 0/0 | 8/8（kogni 1件 weapon null） | +0.137s / 1.050s | −1.572s | −0.735s | **winType NG** (v2t bombExploded / kogni elimination) |
+| 合計 | **32/34** (R .941 / P 1.000 / F1 .970) | 2/0 | 30/31 (96.8%) | +0.119s / 1.308s | mean −1.160s | mean −0.263s | 3/4 OK |
+
+- 3本の既存ラウンドは `kogni-comparison.md` の手動比較（23/25、+0.16/+0.08/+0.09s、
+  max 1.31/0.99/0.63s、anchor −0.35/−1.43/−1.29s、end −0.45/+0.26/−0.12s）と一致。
+  `dbg_nooverlay_r6` の検算も 8/8・残差 mean +0.033s / max 0.578s・anchor −1.343s・end −0.175s で
+  メモの overlay 修正後行と一致（`v2t_eval_overlay_off_reference.json`）。
+- Pearl R6 の **winType mismatch** は実バグ候補: spike planted 後に elimination で終了したラウンドを
+  v2t が `bombExploded` と推定。kill 9/9・weapon 比較8/8は一致。plant は時刻整合（aligned −0.218s）だが
+  planter/site/source 未実装 → `partial`、defuse は両者なし。
+- 詳細・使い方・残課題: `output/test-vod-hNUe/eval-harness-report.md`。単体テスト:
+  `python ml\replay_video\test_eval_harness.py`（19 tests、synthetic fixtures）。
+
 ## 残課題
 
 1. **v2 小型モデルのGo接続**: 2ch `team_heatmap` を `perceive`/`solver` に接続（`Peak.Class` はチーム、

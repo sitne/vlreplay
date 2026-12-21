@@ -1,0 +1,32 @@
+{
+  "schema": "v2t-tracker-yolo-suite/1",
+  "description": "Tracker-vs-YOLO pseudo-GT baseline for the two clips with YOLO detections: Sunset R6 (unseen co-stream, 612-641s) and Pearl R6 (unseen, 1084-1113s). Paths use ${V2T_REPO} (sibling v2t repo) / ${V2T_GO_REPO} (this repo), expanded by eval_tracker_yolo.py. Both clips use crop origin (38,38), tol 10px, 1 fps, and greedy 1-to-1 distance matching (legacy semantics).",
+  "cases": [
+    {
+      "label": "Sunset R6 (tracker vs YOLO pseudo-GT)",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6.timing.json",
+      "yolo": "${V2T_GO_REPO}/output/yolo-det-sunset.json",
+      "round": 6,
+      "map": "sunset",
+      "start_sec": 612.0,
+      "tol": 10.0,
+      "crop_x": 38.0,
+      "crop_y": 38.0,
+      "worst_n": 6
+    },
+    {
+      "label": "Pearl R6 (tracker vs YOLO pseudo-GT)",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/pearl_r6.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/pearl_r6.timing.json",
+      "yolo": "${V2T_GO_REPO}/output/yolo-det-pearl.json",
+      "round": 6,
+      "map": "pearl",
+      "start_sec": 1084.0,
+      "tol": 10.0,
+      "crop_x": 38.0,
+      "crop_y": 38.0,
+      "worst_n": 6
+    }
+  ]
+}

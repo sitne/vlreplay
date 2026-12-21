@@ -1,0 +1,40 @@
+{
+  "schema": "v2t-kogni-eval-suite/1",
+  "description": "Baseline suite: the three original VOD rounds + the unseen Pearl R6 (C9 vs NRG, VCT Americas Kickoff 2026 W1D3; kogni vlr-596402). Paths use ${V2T_REPO} (sibling v2t repo) and ${V2T_GO_REPO} (this repo), expanded by eval_kogni.py; absolute paths also work. Replay/timing artifacts are the current v2t outputs (do not overwrite them).",
+  "time_tol": 1.0,
+  "kill_scope": "counted",
+  "cases": [
+    {
+      "label": "Split R3",
+      "replay": "${V2T_REPO}/outputs/loop/full3/912_m1_split_full.json",
+      "timing": "${V2T_REPO}/outputs/loop/full3/912_m1_split_full.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-734311.json",
+      "map": "Split",
+      "rounds": [3]
+    },
+    {
+      "label": "Lotus R6",
+      "replay": "${V2T_REPO}/outputs/loop/full3_900/900_m1_lotus_full.json",
+      "timing": "${V2T_REPO}/outputs/loop/full3_900/900_m1_lotus_full.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-742485.json",
+      "map": "Lotus",
+      "rounds": [6]
+    },
+    {
+      "label": "Sunset R6",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/kru_vs_mibr_sunset_r6.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-773443.json",
+      "map": "Sunset",
+      "rounds": [6]
+    },
+    {
+      "label": "Pearl R6 (unseen)",
+      "replay": "${V2T_REPO}/outputs/test_hNUe/pearl_r6.json",
+      "timing": "${V2T_REPO}/outputs/test_hNUe/pearl_r6.timing.json",
+      "kogni": "${V2T_GO_REPO}/output/test-vod-hNUe/kogni/kogni-match-vlr-596402.json",
+      "map": "Pearl",
+      "rounds": [6]
+    }
+  ]
+}
